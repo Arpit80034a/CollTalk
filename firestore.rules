@@ -1,0 +1,261 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened primitive helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidStringArray(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isValidRole(role) {
+      return role in [
+        'College Student',
+        'School Student',
+        'Alumni',
+        'Faculty or Researcher',
+        'Club Representative',
+        'Placement Cell',
+        'Institution Representative',
+        'Recruiter',
+        'Sponsor'
+      ];
+    }
+
+    function isValidThemeMode(mode) {
+      return mode in ['system', 'light', 'dark'];
+    }
+
+    // Client writes can NEVER self-assign 'Verified' status
+    function isValidClientVerificationStatus(status) {
+      return status in ['Unverified', 'Pending Verification'];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
+        data.role is string && isValidRole(data.role) &&
+        data.institution is string && data.institution.size() >= 1 && data.institution.size() <= 120 &&
+        (!('campus' in data) || (data.campus is string && data.campus.size() <= 120)) &&
+        (!('faculty' in data) || (data.faculty is string && data.faculty.size() <= 120)) &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 120)) &&
+        (!('programme' in data) || (data.programme is string && data.programme.size() <= 120)) &&
+        (!('graduationYear' in data) || (data.graduationYear is string && data.graduationYear.size() <= 16)) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 300)) &&
+        (!('githubUrl' in data) || (data.githubUrl is string && data.githubUrl.size() <= 200)) &&
+        (!('skills' in data) || isValidStringArray(data.skills, 20)) &&
+        (!('interests' in data) || isValidStringArray(data.interests, 20)) &&
+        data.verificationStatus is string && isValidClientVerificationStatus(data.verificationStatus) &&
+        data.themeMode is string && isValidThemeMode(data.themeMode) &&
+        data.onboardingCompleted is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.conversationId is string && data.conversationId.size() >= 1 && data.conversationId.size() <= 64 &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        data.fromSelf is bool &&
+        data.attachmentType is string && data.attachmentType in ['none', 'pdf', 'project', 'opportunity', 'event', 'image'] &&
+        (!('attachmentTitle' in data) || (data.attachmentTitle is string && data.attachmentTitle.size() <= 160)) &&
+        (!('attachmentSubtitle' in data) || (data.attachmentSubtitle is string && data.attachmentSubtitle.size() <= 200)) &&
+        (!('attachmentRefId' in data) || (data.attachmentRefId is string && data.attachmentRefId.size() <= 64)) &&
+        (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 300)) &&
+        (!('reaction' in data) || (data.reaction is string && data.reaction.size() <= 16)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSocialPost(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.authorHandle is string && data.authorHandle.size() >= 1 && data.authorHandle.size() <= 50 &&
+        data.institution is string && data.institution.size() >= 1 && data.institution.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 2000 &&
+        (!('mediaKey' in data) || (data.mediaKey is string && data.mediaKey.size() <= 64)) &&
+        (!('repoLink' in data) || (data.repoLink is string && data.repoLink.size() <= 200)) &&
+        (!('skills' in data) || isValidStringArray(data.skills, 10)) &&
+        data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserRecord(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.recordType is string && data.recordType in [
+          'saved',
+          'event_registration',
+          'opportunity_application',
+          'project_application',
+          'community_membership',
+          'custom_folder',
+          'anonymous_question',
+          'mentorship_request',
+          'sponsorship_proposal',
+          'verification_request',
+          'report',
+          'chat_meta'
+        ] &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 240)) &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 80)) &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 40 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'fullName', 'username', 'role', 'institution',
+          'verificationStatus', 'themeMode', 'onboardingCompleted', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'fullName', 'username', 'role', 'institution', 'campus', 'faculty',
+          'department', 'programme', 'graduationYear', 'bio', 'githubUrl', 'skills',
+          'interests', 'verificationStatus', 'themeMode', 'onboardingCompleted', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'username', 'role', 'institution', 'campus', 'faculty',
+            'department', 'programme', 'graduationYear', 'bio', 'githubUrl',
+            'skills', 'interests', 'verificationStatus', 'themeMode',
+            'onboardingCompleted', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll([
+            'userId', 'conversationId', 'senderName', 'text', 'fromSelf',
+            'attachmentType', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'conversationId', 'senderName', 'text', 'fromSelf',
+            'attachmentType', 'attachmentTitle', 'attachmentSubtitle',
+            'attachmentRefId', 'replyToText', 'reaction', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidChatMessage(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(messageId) &&
+          isValidChatMessage(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'reaction', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      match /posts/{postId} {
+        allow get: if isOwner(userId) && isValidId(postId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(postId) &&
+          incoming().keys().hasAll([
+            'userId', 'authorName', 'authorHandle', 'institution', 'category',
+            'caption', 'likesCount', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'authorName', 'authorHandle', 'institution', 'category',
+            'caption', 'mediaKey', 'repoLink', 'skills', 'likesCount', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidSocialPost(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(postId) &&
+          isValidSocialPost(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'likesCount', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(postId);
+      }
+
+      match /records/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(recordId) &&
+          incoming().keys().hasAll([
+            'userId', 'recordType', 'targetId', 'title', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'recordType', 'targetId', 'title', 'subtitle', 'category',
+            'status', 'notes', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidUserRecord(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(recordId) &&
+          isValidUserRecord(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().recordType == existing().recordType &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'status', 'notes', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+    }
+  }
+}

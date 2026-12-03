@@ -1,0 +1,6 @@
+{
+  "name": "CollTalk",
+  "description": "Verified academic social networking ecosystem uniting campus messaging, visual discovery, official notices, career opportunities, and AI academic assistance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

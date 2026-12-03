@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6</string>
+    <string name="recaptcha_site_key" translatable="false">6LfLkT4uAAAAAPmlG_ZSCnLvZbju8H6y3Qd-zTK7</string>
+</resources>

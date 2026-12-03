@@ -1,0 +1,787 @@
+package com.example.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.data.demo.DemoDataAdapter
+import com.example.data.firebase.authStateFlow
+import com.example.data.firebase.signOutUser
+import com.example.data.model.*
+import com.example.data.repository.AiAssistantRepository
+import com.example.data.repository.CollTalkRepository
+import com.example.ui.components.CollTalkLogoMark
+import com.example.ui.components.ThinHairlineDivider
+import com.example.ui.screens.*
+import com.example.ui.theme.CollTalkTheme
+import com.example.ui.theme.LocalCollTalkColors
+import com.example.ui.viewmodel.AiAssistantViewModel
+import com.example.ui.viewmodel.CollTalkUiState
+import com.example.ui.viewmodel.CollTalkViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+sealed interface ActiveOverlay {
+    data object None : ActiveOverlay
+    data class Conversation(val conversationId: String) : ActiveOverlay
+    data class CampusModule(
+        val module: CampusSubModule,
+        val notice: OfficialNoticeItem? = null,
+        val event: CampusEventItem? = null
+    ) : ActiveOverlay
+
+    data class CareerModule(
+        val module: CareerSubModule,
+        val opportunity: OpportunityItem? = null,
+        val project: ProjectItem? = null
+    ) : ActiveOverlay
+
+    data object AiAssistant : ActiveOverlay
+    data object UniversalSearch : ActiveOverlay
+    data object Notifications : ActiveOverlay
+}
+
+@Composable
+fun CollTalkRoot() {
+    val currentUser by remember { Firebase.auth.authStateFlow() }
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    val user = currentUser
+    if (user == null) {
+        CollTalkTheme(themeMode = "system") {
+            AuthScreen(onAuthSuccess = {})
+        }
+        return
+    }
+
+    key(user.uid) {
+        val collTalkViewModel: CollTalkViewModel = viewModel(
+            key = user.uid,
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY])
+                    val db = FirebaseFirestore.getInstance(
+                        app.getString(R.string.firestore_database_id)
+                    )
+                    CollTalkViewModel(
+                        repository = CollTalkRepository(db),
+                        currentUserId = user.uid,
+                        userDisplayName = user.displayName,
+                        userEmail = user.email
+                    )
+                }
+            }
+        )
+
+        val aiViewModel: AiAssistantViewModel = viewModel(
+            key = "ai_${user.uid}",
+            factory = viewModelFactory {
+                initializer {
+                    AiAssistantViewModel(AiAssistantRepository())
+                }
+            }
+        )
+
+        val uiState by collTalkViewModel.uiState.collectAsStateWithLifecycle()
+
+        CollTalkTheme(themeMode = uiState.profile.themeMode) {
+            when {
+                uiState.isLoading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CollTalkLogoMark(size = 64.dp)
+                            CircularProgressIndicator(strokeWidth = 2.5.dp)
+                            Text(
+                                text = "Syncing CollTalk...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LocalCollTalkColors.current.textSecondary
+                            )
+                        }
+                    }
+                }
+
+                !uiState.profile.onboardingCompleted -> {
+                    OnboardingSetupScreen(
+                        initialProfile = uiState.profile,
+                        onComplete = { fullName, username, role, institution, faculty, programme, gradYear, interests ->
+                            collTalkViewModel.saveOnboarding(
+                                fullName = fullName,
+                                username = username,
+                                role = role,
+                                institution = institution,
+                                faculty = faculty,
+                                programme = programme,
+                                graduationYear = gradYear,
+                                interests = interests
+                            )
+                        }
+                    )
+                }
+
+                else -> {
+                    CollTalkMainShell(
+                        uiState = uiState,
+                        collTalkViewModel = collTalkViewModel,
+                        aiViewModel = aiViewModel
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollTalkMainShell(
+    uiState: CollTalkUiState,
+    collTalkViewModel: CollTalkViewModel,
+    aiViewModel: AiAssistantViewModel
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val ext = LocalCollTalkColors.current
+
+    // Default screen after login is strictly Chats
+    var currentTab by remember { mutableStateOf(MainTab.CHATS) }
+    var activeOverlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
+    var splitSelectedChatId by remember { mutableStateOf("conv_terravue") }
+    var openProfileSettings by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.snackbarMessage) {
+        val msg = uiState.snackbarMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
+            collTalkViewModel.clearSnackbar()
+        }
+    }
+
+    LaunchedEffect(uiState.errorMessage) {
+        val err = uiState.errorMessage
+        if (err != null) {
+            snackbarHostState.showSnackbar(message = err, duration = SnackbarDuration.Long)
+            collTalkViewModel.clearError()
+        }
+    }
+
+    fun openConversation(convId: String, isExpanded: Boolean) {
+        val conv = uiState.conversations.find { it.id == convId }
+        if (conv != null && conv.unreadCount > 0) {
+            collTalkViewModel.updateChatMeta(conv, "read")
+        }
+        splitSelectedChatId = convId
+        if (isExpanded) {
+            currentTab = MainTab.CHATS
+            activeOverlay = ActiveOverlay.None
+        } else {
+            activeOverlay = ActiveOverlay.Conversation(convId)
+        }
+    }
+
+    fun openProjectById(projectId: String) {
+        val proj = DemoDataAdapter.projects.find { it.id == projectId } ?: DemoDataAdapter.projects.first()
+        activeOverlay = ActiveOverlay.CareerModule(
+            module = CareerSubModule.PROJECT_MARKETPLACE,
+            project = proj
+        )
+    }
+
+    fun openOpportunityById(oppId: String) {
+        val opp = DemoDataAdapter.opportunities.find { it.id == oppId } ?: DemoDataAdapter.opportunities.first()
+        activeOverlay = ActiveOverlay.CareerModule(
+            module = CareerSubModule.OPPORTUNITY_ENGINE,
+            opportunity = opp
+        )
+    }
+
+    fun openEventById(eventId: String) {
+        val ev = DemoDataAdapter.campusEvents.find { it.id == eventId } ?: DemoDataAdapter.campusEvents.first()
+        activeOverlay = ActiveOverlay.CampusModule(
+            module = CampusSubModule.EVENT_HUB,
+            event = ev
+        )
+    }
+
+    fun openNoticeById(noticeId: String) {
+        val notice = DemoDataAdapter.officialNotices.find { it.id == noticeId } ?: DemoDataAdapter.officialNotices.first()
+        activeOverlay = ActiveOverlay.CampusModule(
+            module = CampusSubModule.OFFICIAL_NEWS,
+            notice = notice
+        )
+    }
+
+    val totalUnreadChats = remember(uiState.conversations) {
+        uiState.conversations.filter { !it.archived }.sumOf { it.unreadCount }
+    }
+
+    val studentContextSummary = remember(uiState.profile) {
+        val p = uiState.profile
+        "${p.fullName} (${p.role}) · ${p.institution}, ${p.faculty} · ${p.programme} (Batch ${p.graduationYear}) · Interests: ${p.interests.joinToString(", ")}"
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        val isExpanded = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                if (!isExpanded && activeOverlay == ActiveOverlay.None) {
+                    CollTalkBottomBar(
+                        currentTab = currentTab,
+                        unreadChatsCount = totalUnreadChats,
+                        onSelectTab = { currentTab = it }
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (isExpanded) {
+                    CollTalkNavigationRail(
+                        currentTab = currentTab,
+                        unreadChatsCount = totalUnreadChats,
+                        onSelectTab = { tab ->
+                            currentTab = tab
+                            activeOverlay = ActiveOverlay.None
+                        },
+                        onOpenAi = { activeOverlay = ActiveOverlay.AiAssistant }
+                    )
+                    VerticalDivider(thickness = 0.75.dp, color = ext.divider)
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    when (val overlay = activeOverlay) {
+                        is ActiveOverlay.Conversation -> {
+                            val conv = uiState.conversations.find { it.id == overlay.conversationId }
+                                ?: uiState.conversations.first()
+                            ConversationScreen(
+                                conversation = conv,
+                                messages = collTalkViewModel.messagesForConversation(conv.id),
+                                showBackButton = true,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onSendMessage = { text, type, title, subtitle, refId, reply ->
+                                    collTalkViewModel.sendChatMessage(
+                                        conversationId = conv.id,
+                                        text = text,
+                                        attachmentType = type,
+                                        attachmentTitle = title,
+                                        attachmentSubtitle = subtitle,
+                                        attachmentRefId = refId,
+                                        replyToText = reply
+                                    )
+                                },
+                                onReactToMessage = { msg, emoji -> collTalkViewModel.reactToMessage(msg, emoji) },
+                                onOpenProject = { openProjectById(it) },
+                                onOpenOpportunity = { openOpportunityById(it) }
+                            )
+                        }
+
+                        is ActiveOverlay.CampusModule -> {
+                            CampusModuleScreen(
+                                module = overlay.module,
+                                uiState = uiState,
+                                initialNotice = overlay.notice,
+                                initialEvent = overlay.event,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onToggleSave = { id, title, subtitle, category ->
+                                    collTalkViewModel.toggleSaved(id, title, subtitle, category)
+                                },
+                                onToggleCommunity = { collTalkViewModel.toggleCommunityMembership(it) },
+                                onOpenChatById = { openConversation(it, isExpanded) },
+                                onRegisterEvent = { ev, team -> collTalkViewModel.registerForEvent(ev, team) },
+                                onPostAnonymousQuestion = { cat, title, body ->
+                                    collTalkViewModel.postAnonymousQuestion(cat, title, body)
+                                },
+                                onReportContent = { target ->
+                                    collTalkViewModel.submitReport(target, "Flagged from Campus module")
+                                }
+                            )
+                        }
+
+                        is ActiveOverlay.CareerModule -> {
+                            CareerModuleScreen(
+                                module = overlay.module,
+                                uiState = uiState,
+                                initialOpportunity = overlay.opportunity,
+                                initialProject = overlay.project,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onApplyOpportunity = { opp, note -> collTalkViewModel.applyToOpportunity(opp, note) },
+                                onToggleSave = { id, title, subtitle, category ->
+                                    collTalkViewModel.toggleSaved(id, title, subtitle, category)
+                                },
+                                onApplyProject = { proj, role, pitch ->
+                                    collTalkViewModel.applyToProject(proj, role, pitch)
+                                },
+                                onRequestMentorship = { mentor, obj ->
+                                    collTalkViewModel.requestMentorship(mentor, obj)
+                                },
+                                onSubmitSponsorship = { sponsor, eventName, details ->
+                                    collTalkViewModel.submitSponsorshipProposal(sponsor, eventName, details)
+                                },
+                                onOpenChatById = { openConversation(it, isExpanded) },
+                                onShareToChat = { title, subtitle, type, refId ->
+                                    collTalkViewModel.sendChatMessage(
+                                        conversationId = "conv_terravue",
+                                        text = "Shared $title from Career Hub",
+                                        attachmentType = type,
+                                        attachmentTitle = title,
+                                        attachmentSubtitle = subtitle,
+                                        attachmentRefId = refId
+                                    )
+                                    openConversation("conv_terravue", isExpanded)
+                                }
+                            )
+                        }
+
+                        ActiveOverlay.AiAssistant -> {
+                            AiAssistantScreen(
+                                viewModel = aiViewModel,
+                                studentContextSummary = studentContextSummary,
+                                onBack = { activeOverlay = ActiveOverlay.None }
+                            )
+                        }
+
+                        ActiveOverlay.UniversalSearch -> {
+                            UniversalSearchScreen(
+                                uiState = uiState,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onOpenChat = { openConversation(it, isExpanded) },
+                                onOpenProject = { openProjectById(it) },
+                                onOpenOpportunity = { openOpportunityById(it) },
+                                onOpenNotice = { openNoticeById(it) }
+                            )
+                        }
+
+                        ActiveOverlay.Notifications -> {
+                            NotificationsScreen(
+                                notifications = uiState.notifications,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onMarkAllRead = { collTalkViewModel.markAllNotificationsRead() },
+                                onOpenNotification = { item ->
+                                    collTalkViewModel.markNotificationRead(item.id)
+                                    when {
+                                        item.targetId?.startsWith("conv_") == true -> {
+                                            openConversation(item.targetId, isExpanded)
+                                        }
+                                        item.targetId?.startsWith("notice_") == true -> {
+                                            openNoticeById(item.targetId)
+                                        }
+                                        item.targetId?.startsWith("opp_") == true -> {
+                                            openOpportunityById(item.targetId)
+                                        }
+                                        item.targetId?.startsWith("event_") == true -> {
+                                            openEventById(item.targetId)
+                                        }
+                                        else -> {
+                                            currentTab = item.targetTab
+                                            activeOverlay = ActiveOverlay.None
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        ActiveOverlay.None -> {
+                            when (currentTab) {
+                                MainTab.CHATS -> {
+                                    if (isExpanded) {
+                                        Row(modifier = Modifier.fillMaxSize()) {
+                                            Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
+                                                ChatsScreen(
+                                                    uiState = uiState,
+                                                    selectedConversationId = splitSelectedChatId,
+                                                    onOpenConversation = { conv ->
+                                                        openConversation(conv.id, isExpanded = true)
+                                                    },
+                                                    onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
+                                                    onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
+                                                    onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
+                                                    onOpenSettings = {
+                                                        openProfileSettings = true
+                                                        currentTab = MainTab.PROFILE
+                                                    },
+                                                    onChatAction = { conv, action ->
+                                                        collTalkViewModel.updateChatMeta(conv, action)
+                                                    },
+                                                    onAddCustomFolder = { collTalkViewModel.addCustomFolder(it) },
+                                                    onCreateConversation = { name, kind ->
+                                                        val created = collTalkViewModel.startNewConversation(name, kind)
+                                                        openConversation(created.id, isExpanded = true)
+                                                    }
+                                                )
+                                            }
+                                            VerticalDivider(thickness = 0.75.dp, color = ext.divider)
+                                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                                val activeConv = uiState.conversations.find { it.id == splitSelectedChatId }
+                                                    ?: uiState.conversations.first()
+                                                ConversationScreen(
+                                                    conversation = activeConv,
+                                                    messages = collTalkViewModel.messagesForConversation(activeConv.id),
+                                                    showBackButton = false,
+                                                    onBack = {},
+                                                    onSendMessage = { text, type, title, subtitle, refId, reply ->
+                                                        collTalkViewModel.sendChatMessage(
+                                                            conversationId = activeConv.id,
+                                                            text = text,
+                                                            attachmentType = type,
+                                                            attachmentTitle = title,
+                                                            attachmentSubtitle = subtitle,
+                                                            attachmentRefId = refId,
+                                                            replyToText = reply
+                                                        )
+                                                    },
+                                                    onReactToMessage = { msg, emoji ->
+                                                        collTalkViewModel.reactToMessage(msg, emoji)
+                                                    },
+                                                    onOpenProject = { openProjectById(it) },
+                                                    onOpenOpportunity = { openOpportunityById(it) }
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        ChatsScreen(
+                                            uiState = uiState,
+                                            selectedConversationId = null,
+                                            onOpenConversation = { conv ->
+                                                openConversation(conv.id, isExpanded = false)
+                                            },
+                                            onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
+                                            onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
+                                            onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
+                                            onOpenSettings = {
+                                                openProfileSettings = true
+                                                currentTab = MainTab.PROFILE
+                                            },
+                                            onChatAction = { conv, action ->
+                                                collTalkViewModel.updateChatMeta(conv, action)
+                                            },
+                                            onAddCustomFolder = { collTalkViewModel.addCustomFolder(it) },
+                                            onCreateConversation = { name, kind ->
+                                                val created = collTalkViewModel.startNewConversation(name, kind)
+                                                openConversation(created.id, isExpanded = false)
+                                            }
+                                        )
+                                    }
+                                }
+
+                                MainTab.EXPLORE -> {
+                                    ExploreScreen(
+                                        uiState = uiState,
+                                        onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
+                                        onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
+                                        onToggleLike = { collTalkViewModel.toggleLikePost(it) },
+                                        onAddComment = { id, text -> collTalkViewModel.addCommentToPost(id, text) },
+                                        onToggleSave = { post ->
+                                            collTalkViewModel.toggleSaved(
+                                                targetId = post.id,
+                                                title = post.caption.take(48),
+                                                subtitle = "${post.authorName} · ${post.category}",
+                                                category = "Explore"
+                                            )
+                                        },
+                                        onCreatePost = { category, caption, mediaKey, repoLink, skills ->
+                                            collTalkViewModel.createSocialPost(
+                                                category = category,
+                                                caption = caption,
+                                                mediaKey = mediaKey,
+                                                repoLink = repoLink,
+                                                skillsText = skills
+                                            )
+                                        },
+                                        onMarkStorySeen = { collTalkViewModel.markStorySeen(it) },
+                                        onOpenProject = { openProjectById(it) },
+                                        onOpenEvent = { openEventById(it) },
+                                        onReportPost = { title ->
+                                            collTalkViewModel.submitReport(title, "Reported from Explore feed")
+                                        }
+                                    )
+                                }
+
+                                MainTab.CAMPUS -> {
+                                    CampusScreen(
+                                        uiState = uiState,
+                                        onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
+                                        onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
+                                        onOpenModule = { module ->
+                                            activeOverlay = ActiveOverlay.CampusModule(module = module)
+                                        },
+                                        onOpenNoticeDetail = { notice ->
+                                            activeOverlay = ActiveOverlay.CampusModule(
+                                                module = CampusSubModule.OFFICIAL_NEWS,
+                                                notice = notice
+                                            )
+                                        },
+                                        onToggleSaveNotice = { notice ->
+                                            collTalkViewModel.toggleSaved(
+                                                targetId = notice.id,
+                                                title = notice.headline,
+                                                subtitle = notice.publisher,
+                                                category = "Official News"
+                                            )
+                                        },
+                                        onOpenEventDetail = { event ->
+                                            activeOverlay = ActiveOverlay.CampusModule(
+                                                module = CampusSubModule.EVENT_HUB,
+                                                event = event
+                                            )
+                                        }
+                                    )
+                                }
+
+                                MainTab.CAREER -> {
+                                    CareerHubScreen(
+                                        uiState = uiState,
+                                        onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
+                                        onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
+                                        onOpenModule = { module ->
+                                            activeOverlay = ActiveOverlay.CareerModule(module = module)
+                                        },
+                                        onOpenOpportunityDetail = { opp ->
+                                            activeOverlay = ActiveOverlay.CareerModule(
+                                                module = CareerSubModule.OPPORTUNITY_ENGINE,
+                                                opportunity = opp
+                                            )
+                                        },
+                                        onToggleSaveOpportunity = { opp ->
+                                            collTalkViewModel.toggleSaved(
+                                                targetId = opp.id,
+                                                title = opp.title,
+                                                subtitle = opp.organization,
+                                                category = "Opportunity"
+                                            )
+                                        }
+                                    )
+                                }
+
+                                MainTab.PROFILE -> {
+                                    ProfileScreen(
+                                        uiState = uiState,
+                                        openSettingsInitially = openProfileSettings,
+                                        onSettingsConsumed = { openProfileSettings = false },
+                                        onUpdateProfile = { fullName, username, institution, programme, bio, github, skills ->
+                                            collTalkViewModel.updateProfileDetails(
+                                                fullName = fullName,
+                                                username = username,
+                                                institution = institution,
+                                                programme = programme,
+                                                bio = bio,
+                                                githubUrl = github,
+                                                skillsCsv = skills
+                                            )
+                                        },
+                                        onChangeThemeMode = { collTalkViewModel.setThemeMode(it) },
+                                        onSubmitVerification = { email, enrollId ->
+                                            collTalkViewModel.submitVerificationRequest(email, enrollId)
+                                        },
+                                        onOpenProject = { proj ->
+                                            activeOverlay = ActiveOverlay.CareerModule(
+                                                module = CareerSubModule.PROJECT_MARKETPLACE,
+                                                project = proj
+                                            )
+                                        },
+                                        onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
+                                        onSignOut = {
+                                            signOutUser(credentialManager = credentialManager, scope = scope)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class NavTabMeta(
+    val tab: MainTab,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
+private val PrimaryTabs = listOf(
+    NavTabMeta(MainTab.CHATS, Icons.Rounded.Forum, Icons.Outlined.Forum),
+    NavTabMeta(MainTab.EXPLORE, Icons.Rounded.Explore, Icons.Outlined.Explore),
+    NavTabMeta(MainTab.CAMPUS, Icons.Rounded.School, Icons.Outlined.School),
+    NavTabMeta(MainTab.CAREER, Icons.Rounded.Work, Icons.Outlined.WorkOutline),
+    NavTabMeta(MainTab.PROFILE, Icons.Rounded.Person, Icons.Outlined.PersonOutline)
+)
+
+@Composable
+private fun CollTalkBottomBar(
+    currentTab: MainTab,
+    unreadChatsCount: Int,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val ext = LocalCollTalkColors.current
+    Column(modifier = Modifier.background(MaterialTheme.colorScheme.background)) {
+        ThinHairlineDivider()
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
+            windowInsets = WindowInsets.navigationBars
+        ) {
+            PrimaryTabs.forEach { item ->
+                val selected = currentTab == item.tab
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = { onSelectTab(item.tab) },
+                    modifier = Modifier.testTag("nav_tab_${item.tab.name.lowercase()}"),
+                    icon = {
+                        if (item.tab == MainTab.CHATS && unreadChatsCount > 0 && !selected) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = Color.White
+                                    ) {
+                                        Text(
+                                            text = if (unreadChatsCount > 99) "99+" else unreadChatsCount.toString(),
+                                            fontSize = 9.sp
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = item.unselectedIcon,
+                                    contentDescription = item.tab.label,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                contentDescription = item.tab.label,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    label = {
+                        Text(
+                            text = item.tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            maxLines = 1
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        unselectedIconColor = ext.textSecondary,
+                        unselectedTextColor = ext.textSecondary,
+                        indicatorColor = Color.Transparent
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollTalkNavigationRail(
+    currentTab: MainTab,
+    unreadChatsCount: Int,
+    onSelectTab: (MainTab) -> Unit,
+    onOpenAi: () -> Unit
+) {
+    val ext = LocalCollTalkColors.current
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.background,
+        header = {
+            Column(
+                modifier = Modifier.padding(top = 12.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CollTalkLogoMark(size = 40.dp)
+                FilledTonalIconButton(
+                    onClick = onOpenAi,
+                    modifier = Modifier.testTag("rail_ai_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.AutoAwesome,
+                        contentDescription = "CollTalk AI Assistant",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    ) {
+        PrimaryTabs.forEach { item ->
+            val selected = currentTab == item.tab
+            NavigationRailItem(
+                selected = selected,
+                onClick = { onSelectTab(item.tab) },
+                modifier = Modifier.testTag("rail_tab_${item.tab.name.lowercase()}"),
+                icon = {
+                    if (item.tab == MainTab.CHATS && unreadChatsCount > 0 && !selected) {
+                        BadgedBox(
+                            badge = {
+                                Badge(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White
+                                ) {
+                                    Text(unreadChatsCount.toString(), fontSize = 9.sp)
+                                }
+                            }
+                        ) {
+                            Icon(item.unselectedIcon, contentDescription = item.tab.label)
+                        }
+                    } else {
+                        Icon(
+                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                            contentDescription = item.tab.label
+                        )
+                    }
+                },
+                label = { Text(item.tab.label, style = MaterialTheme.typography.labelSmall) },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    unselectedIconColor = ext.textSecondary,
+                    unselectedTextColor = ext.textSecondary,
+                    indicatorColor = ext.primarySoft
+                )
+            )
+        }
+    }
+}

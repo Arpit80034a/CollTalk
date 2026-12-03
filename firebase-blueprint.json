@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user academic identity, profile portfolio metadata, and app appearance preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "fullName": { "type": "string", "description": "Display full name." },
+        "username": { "type": "string", "description": "CollTalk handle without @." },
+        "role": {
+          "type": "string",
+          "enum": [
+            "College Student",
+            "School Student",
+            "Alumni",
+            "Faculty or Researcher",
+            "Club Representative",
+            "Placement Cell",
+            "Institution Representative",
+            "Recruiter",
+            "Sponsor"
+          ]
+        },
+        "institution": { "type": "string" },
+        "campus": { "type": "string" },
+        "faculty": { "type": "string" },
+        "department": { "type": "string" },
+        "programme": { "type": "string" },
+        "graduationYear": { "type": "string" },
+        "bio": { "type": "string" },
+        "githubUrl": { "type": "string" },
+        "skills": { "type": "array" },
+        "interests": { "type": "array" },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["Unverified", "Pending Verification", "Verified"]
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["system", "light", "dark"]
+        },
+        "onboardingCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "fullName", "username", "role", "institution", "verificationStatus", "themeMode", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "User-persisted chat message inside a CollTalk conversation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "fromSelf": { "type": "boolean" },
+        "attachmentType": {
+          "type": "string",
+          "enum": ["none", "pdf", "project", "opportunity", "event", "image"]
+        },
+        "attachmentTitle": { "type": "string" },
+        "attachmentSubtitle": { "type": "string" },
+        "attachmentRefId": { "type": "string" },
+        "replyToText": { "type": "string" },
+        "reaction": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "conversationId", "senderName", "text", "fromSelf", "attachmentType", "createdAt", "updatedAt"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "User-authored CollTalk social post or project showcase.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorHandle": { "type": "string" },
+        "institution": { "type": "string" },
+        "category": { "type": "string" },
+        "caption": { "type": "string" },
+        "mediaKey": { "type": "string" },
+        "repoLink": { "type": "string" },
+        "skills": { "type": "array" },
+        "likesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "authorName", "authorHandle", "institution", "category", "caption", "likesCount", "createdAt", "updatedAt"]
+    },
+    "UserRecord": {
+      "title": "UserRecord",
+      "description": "User activity record for saved content, event registrations, applications, memberships, custom folders, mentorship, anonymous help, verification requests, and reports.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recordType": {
+          "type": "string",
+          "enum": [
+            "saved",
+            "event_registration",
+            "opportunity_application",
+            "project_application",
+            "community_membership",
+            "custom_folder",
+            "anonymous_question",
+            "mentorship_request",
+            "sponsorship_proposal",
+            "verification_request",
+            "report",
+            "chat_meta"
+          ]
+        },
+        "targetId": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "recordType", "targetId", "title", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner-scoped academic profile and appearance preferences."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Owner-scoped cloud-persisted chat messages across CollTalk conversations."
+    },
+    "/users/{userId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/SocialPost" },
+      "description": "Owner-scoped user-authored social posts and project showcases."
+    },
+    "/users/{userId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/UserRecord" },
+      "description": "Owner-scoped activity records for saves, registrations, applications, folders, mentorship, help posts, and reports."
+    }
+  }
+}

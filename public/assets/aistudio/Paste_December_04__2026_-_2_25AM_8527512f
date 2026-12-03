@@ -1,0 +1,2861 @@
+# COLLTALK — MASTER APPLICATION DEVELOPMENT PROMPT
+
+## 1. Your role and responsibilities
+
+Act as a senior product designer, UI/UX architect, full-stack software engineer, mobile application developer, database architect and social networking platform specialist.
+
+Design and develop a complete, modern, scalable, mobile-first application called **CollTalk**.
+
+Do not create merely a landing page, a static dashboard, a generic social media template or a collection of disconnected screens. Create an interconnected, functional application with realistic navigation, user interactions, persistent data, reusable components and a modular architecture.
+
+The application should combine the best interaction patterns of:
+
+- **WhatsApp:** Simple, intuitive and reliable personal communication.
+- **Telegram:** Advanced messaging, chat folders, channels, communities and large-scale group communication.
+- **Instagram:** Visual discovery, social feeds, profiles, stories and content exploration.
+- **LinkedIn:** Professional networking, internships, recruitment, alumni connections and career development.
+- **Discord:** Structured academic communities, topic-specific discussions and collaborative spaces.
+
+However, CollTalk must have its own original visual identity, terminology, features and product architecture. Do not directly copy existing application logos, branding or proprietary visual assets.
+
+---
+
+# 2. PRODUCT VISION
+
+## Application name
+
+CollTalk
+
+## Suggested tagline
+
+Connect. Collaborate. Grow.
+
+## Product definition
+
+CollTalk is a verified academic social networking ecosystem designed to connect people throughout their educational and professional journeys.
+
+Unlike conventional social networking platforms, CollTalk organizes users around educational institutions, academic interests, skills, career objectives and verified identities.
+
+It connects:
+
+- School students
+- Undergraduate students
+- Postgraduate students
+- Research scholars
+- Seniors and juniors
+- Alumni
+- Professors
+- Faculty members
+- Researchers
+- College clubs
+- Student societies
+- Placement cells
+- Universities
+- Educational institutions
+- Recruiters
+- Companies
+- Sponsors
+- Mentors
+- Startup founders
+
+The application must allow a student to communicate, explore, learn, discover opportunities, build projects, seek mentorship, interact with alumni and develop professional relationships from a single platform.
+
+## Problems CollTalk aims to solve
+
+1. College communication is fragmented across WhatsApp groups, Telegram channels, Instagram pages and email.
+2. Students struggle to discover relevant internships and placement opportunities.
+3. Juniors have limited access to experienced seniors.
+4. Students rarely interact with alumni effectively.
+5. Club and society announcements are scattered across multiple platforms.
+6. Students miss important academic deadlines.
+7. Finding suitable teammates for projects and hackathons is difficult.
+8. School students lack reliable access to information from current university students.
+9. Recruiters struggle to reach relevant verified student communities.
+10. Colleges lack a unified academic communication ecosystem.
+11. Existing social networks prioritize popularity instead of meaningful contribution.
+12. Students have difficulty finding authentic information about institutions, courses, career paths and academic experiences.
+
+CollTalk should address these problems through a unified, structured and trustworthy platform.
+
+---
+
+# 3. FUNDAMENTAL PRODUCT PRINCIPLES
+
+CollTalk must be built around the following core pillars.
+
+## 3.1 Verified Identity
+
+Users should be associated with authentic academic or professional identities.
+
+Verification methods:
+
+- Institutional email verification.
+- Student identity card verification.
+- University enrollment verification.
+- Faculty verification.
+- Alumni verification.
+- Company email verification.
+- Manual administrator approval.
+
+A user can browse approved public content with limited access before verification.
+
+Sensitive academic communities, restricted channels and institution-specific resources must require appropriate verification.
+
+Verification badges should clearly distinguish:
+
+- Verified Student
+- Verified Alumni
+- Verified Faculty
+- Verified Institution
+- Verified Recruiter
+- Verified Organization
+- Official Placement Cell
+- Official Club or Society
+
+Do not allow users to assign themselves trusted verification badges.
+
+## 3.2 Official Layer and Social Layer
+
+This separation is a fundamental requirement of CollTalk.
+
+The application must have two independent information layers.
+
+### Official Layer
+
+Contains authenticated institutional communication:
+
+- University notices
+- Examination updates
+- Academic schedules
+- Department announcements
+- Placement notifications
+- Official event announcements
+- Scholarship notices
+- Administrative circulars
+- Official academic resources
+- Registration deadlines
+
+Only authorized representatives can publish official content.
+
+Official content must have a distinct visual appearance, verified publisher information and appropriate audience restrictions.
+
+### Social Layer
+
+Contains community-generated content:
+
+- College experiences
+- Student discussions
+- Campus photography
+- Memes
+- Personal updates
+- Projects
+- Achievements
+- Technical discussions
+- Research content
+- Questions
+- Student-created videos
+- Community recommendations
+
+Official information must not be buried underneath entertainment content.
+
+## 3.3 Academic Reputation
+
+CollTalk must prioritize meaningful academic participation rather than popularity.
+
+Replace the traditional follower-count-centric identity with a contribution-oriented Academic Reputation System.
+
+Reputation should reflect:
+
+- Helpful answers
+- Mentorship
+- Project participation
+- Verified achievements
+- Academic contributions
+- Community support
+- Research participation
+- Event contributions
+- Technical skills
+- Community endorsements
+
+Do not make followers or likes the primary measure of a student's worth.
+
+## 3.4 Structured Academic Networking
+
+The platform must organize users into a configurable academic hierarchy.
+
+Country → University → Campus → Faculty → Department → Programme → Year → Communities
+
+Example:
+
+India
+
+→ University of Delhi
+
+→ North Campus
+
+→ Faculty of Technology
+
+→ Department of Computer Science and Engineering
+
+→ B.Tech CSE
+
+→ Batch of 2028
+
+→ Academic Groups, Clubs and Communities
+
+Do not hardcode the application to one university.
+
+Institutions, departments, courses, batches and campuses should be dynamically configurable.
+
+---
+
+# 4. APPLICATION DESIGN SYSTEM
+
+## 4.1 Overall design philosophy
+
+Design CollTalk as a premium, modern social networking application.
+
+It should feel like a product intended for millions of users, rather than a college software assignment.
+
+The interface should be:
+
+- Clean
+- Modern
+- Minimal
+- Youth-oriented
+- Professional
+- Fast
+- Accessible
+- Responsive
+- Visually consistent
+- Content-focused
+- Intuitive for first-time users
+
+Avoid excessive cards, unnecessary gradients, oversized headings, heavy shadows and cluttered layouts.
+
+Do not design the application like a traditional enterprise management dashboard.
+
+The primary experience must feel like a real mobile social media and messaging application.
+
+## 4.2 Suggested colour palette
+
+Primary brand colour: #635BFF
+
+Primary dark: #4338CA
+
+Primary light: #EEF2FF
+
+Secondary accent: #14B8A6
+
+Light background: #FFFFFF
+
+Secondary background: #F7F8FC
+
+Primary text: #111827
+
+Secondary text: #6B7280
+
+Border colour: #E5E7EB
+
+Success: #16A34A
+
+Warning: #F59E0B
+
+Error: #EF4444
+
+Dark mode background: #0B0F19
+
+Dark mode surface: #151A26
+
+Dark mode text: #F3F4F6
+
+The purple-indigo brand identity should distinguish CollTalk from WhatsApp, Telegram, Instagram and LinkedIn.
+
+Use the primary brand colour selectively for:
+
+- Active navigation
+- Primary actions
+- Selected tabs
+- Unread indicators
+- Important interactive elements
+
+Official announcements may use a restrained blue accent.
+
+Verified badges should remain small and unobtrusive.
+
+## 4.3 Typography
+
+Use Inter, Manrope or a similarly clean modern sans-serif font.
+
+Suggested sizing:
+
+- Screen titles: 24–28 px.
+- Section headings: 18–20 px.
+- Chat names: 15–16 px.
+- Body text: 14–16 px.
+- Message previews: 13–14 px.
+- Metadata: 11–12 px.
+- Buttons: 14–16 px.
+
+Use font weight and spacing to establish hierarchy rather than making everything visually large.
+
+## 4.4 Components
+
+Create a reusable component library containing:
+
+- Primary buttons
+- Secondary buttons
+- Icon buttons
+- Search bars
+- Filter chips
+- User avatars
+- Verification badges
+- Reputation indicators
+- Message bubbles
+- Chat rows
+- Media grids
+- Post components
+- Opportunity cards
+- Event cards
+- Announcement cards
+- Community rows
+- Modal dialogs
+- Bottom sheets
+- Toast notifications
+- Loading skeletons
+- Empty states
+- Error states
+- Confirmation dialogs
+- File attachments
+- Progress indicators
+
+Use consistent iconography such as Lucide or Material Symbols.
+
+Use an 8-point spacing system.
+
+Maintain accessible touch targets of approximately 44–48 px.
+
+---
+
+# 5. MAIN APPLICATION NAVIGATION
+
+The mobile application should have five persistent bottom-navigation sections.
+
+1. Chats
+2. Explore
+3. Campus
+4. Career Hub
+5. Profile
+
+Use simple outlined icons.
+
+The active icon should use the primary brand colour.
+
+The bottom navigation should disappear when entering immersive screens such as individual conversations, full-screen media viewers and video calls.
+
+Preserve scroll position and navigation state when switching between sections.
+
+## Primary launch behaviour
+
+After authentication, open the Chats screen.
+
+CollTalk is communication-first rather than entertainment-first.
+
+## Global actions
+
+Depending on the current screen, provide contextual actions for:
+
+- Universal Search
+- Notifications
+- Create Content
+- AI Assistant
+- Settings
+
+The AI Assistant should be accessible throughout the application without permanently occupying valuable navigation space.
+
+Do not put all application modules into the bottom navigation bar.
+
+Organize secondary features within their relevant primary sections.
+
+---
+
+# 6. AUTHENTICATION & VERIFICATION
+
+## 6.1 Splash screen
+
+Design a minimal splash screen.
+
+Elements:
+
+- Original CollTalk logo.
+- Subtle animated brand symbol.
+- Application name.
+- Tagline: Connect. Collaborate. Grow.
+- Loading indicator.
+
+Avoid unnecessary introductory animations.
+
+## 6.2 Welcome screen
+
+Display a visually appealing introduction explaining the academic network.
+
+Main actions:
+
+- Create Account
+- Log In
+
+Include optional onboarding slides describing:
+
+- Connect with your campus.
+- Discover opportunities.
+- Learn from seniors and alumni.
+- Collaborate on meaningful projects.
+
+Allow users to skip introductory slides.
+
+## 6.3 Role selection
+
+Allow users to select:
+
+- School Student
+- College Student
+- Alumni
+- Faculty or Researcher
+- Club or Society Representative
+- Placement Cell Representative
+- Institution Representative
+- Recruiter
+- Sponsor
+
+Users may have multiple approved roles.
+
+For example, a verified student may also be a club administrator.
+
+## 6.4 Registration
+
+Collect only information relevant to the selected role.
+
+Student registration:
+
+- Full name
+- Username
+- Email
+- Password or supported passwordless authentication
+- Country
+- Institution
+- Campus
+- Department
+- Course
+- Academic year
+- Graduation year
+- Interests
+- Skills
+
+School student registration:
+
+- School
+- Grade or class
+- Subjects
+- Academic interests
+- Preferred career areas
+- Target universities
+
+Professional registration:
+
+- Organization
+- Designation
+- Professional email
+- Relevant role information
+
+Implement age-appropriate registration, communication restrictions and consent requirements wherever necessary.
+
+## 6.5 Verification process
+
+Create verification screens with:
+
+- Institutional email verification
+- Document upload
+- Verification instructions
+- Submission confirmation
+- Verification status tracking
+
+Possible states:
+
+- Unverified
+- Pending Verification
+- Verified
+- Rejected
+- Additional Information Required
+
+After verification, users should become eligible for appropriate university and departmental communities.
+
+Do not automatically expose student ID documents, personal email addresses or private verification details to other users.
+
+---
+
+# 7. CHAT SYSTEM — WHATSAPP + TELEGRAM EXPERIENCE
+
+The Chat System is the central communication engine of CollTalk.
+
+Its design should combine WhatsApp's simplicity with Telegram's flexibility and community organization.
+
+## 7.1 Main Chats screen
+
+The top header should contain:
+
+- CollTalk wordmark on the left.
+- Search icon.
+- Notifications icon.
+- Overflow menu.
+
+Below the header, display horizontally scrollable chat folders.
+
+Default folders:
+
+- All
+- Unread
+- Personal
+- Campus
+- Communities
+- Channels
+- Archived
+
+Allow users to create custom folders such as:
+
+- Projects
+- Friends
+- Internships
+- Research
+- Clubs
+- Academic
+
+The folders should behave like Telegram chat tabs.
+
+Users should be able to reorder folders.
+
+## 7.2 Conversation list
+
+Every conversation row must contain:
+
+- Circular profile or group image.
+- Conversation name.
+- Verification or official badge where applicable.
+- Latest message preview.
+- Timestamp.
+- Unread message count.
+- Muted indicator.
+- Pinned indicator.
+- Delivery or read status where appropriate.
+- Draft indicator if an unsent message exists.
+
+Group conversations should display the latest sender's name.
+
+Example conversations:
+
+- Ashi — Personal Message
+- B.Tech CSE 2028
+- Faculty of Technology Lounge
+- Robotics Society
+- Official Placement Cell
+- Machine Learning Community
+- TerraVue Research Team
+- Alumni Mentorship Group
+- Saved Messages
+
+Pinned conversations appear above regular conversations.
+
+Unread conversations should use slightly stronger typography.
+
+Do not wrap every chat inside a separate floating card.
+
+Use compact messenger-style list rows with subtle separators.
+
+## 7.3 Conversation actions
+
+On long press or context menu:
+
+- Pin
+- Unpin
+- Mark as Read
+- Mark as Unread
+- Mute
+- Archive
+- Add to Folder
+- Delete Conversation
+- View Information
+
+Support swipe actions on mobile.
+
+## 7.4 Compose action
+
+Display a floating compose button.
+
+On tapping, open a bottom sheet containing:
+
+- New Message
+- New Group
+- New Community
+- New Channel
+- New Voice Room
+- Invite Friends
+
+Actions requiring special permission should only be available to eligible roles.
+
+## 7.5 Individual chat interface
+
+Use a familiar messaging layout.
+
+Header:
+
+- Back button
+- Contact avatar
+- Contact name
+- Verification badge
+- Online status or last-seen information, subject to privacy settings
+- Voice call
+- Video call
+- More options
+
+Conversation area:
+
+- Left-aligned received messages
+- Right-aligned sent messages
+- Rounded message bubbles
+- Subtle conversation background
+- Date separators
+- Message timestamps
+- Delivery indicators
+- Read indicators
+- Reply previews
+- Forwarded labels
+- Edited labels
+- Reactions
+- Unread message divider
+- Jump-to-latest-message button
+
+Suggested bubble colours:
+
+- Received message: neutral light grey.
+- Sent message: soft indigo.
+- Dark mode received message: dark slate.
+- Dark mode sent message: muted indigo.
+
+Maintain sufficient text contrast.
+
+## 7.6 Message composer
+
+The bottom message composer should include:
+
+- Emoji button
+- Expandable text input
+- Attachment button
+- Camera shortcut
+- Microphone button
+- Send button
+
+When text is entered, transition the microphone button into the send action.
+
+Attachment options:
+
+- Photos
+- Videos
+- Camera
+- Documents
+- PDF files
+- Audio
+- Contact card
+- Event
+- Opportunity
+- Project
+- Poll
+- Location, only with appropriate user permission
+
+Allow sharing CollTalk content directly into chats.
+
+Example: A student discovers an internship in Career Hub and shares it with a group.
+
+The shared message should display a rich preview rather than a plain URL.
+
+## 7.7 Message actions
+
+Support:
+
+- Reply
+- Forward
+- Copy
+- Edit
+- Delete for Self
+- Delete for Everyone, subject to policy
+- React
+- Pin
+- Bookmark
+- Report
+- Select Multiple Messages
+
+Support swipe-to-reply.
+
+Provide message search with filters for:
+
+- Text
+- Photos
+- Videos
+- Documents
+- Links
+- Audio
+- Shared Opportunities
+- Shared Projects
+
+## 7.8 Group chat
+
+Group chats should contain:
+
+- Group name
+- Group photograph
+- Description
+- Members
+- Administrators
+- Group permissions
+- Invite links
+- Join requests
+- Pinned messages
+- Shared media
+- Polls
+- Group events
+- Shared files
+
+Group permissions:
+
+- Who can send messages
+- Who can add members
+- Who can pin messages
+- Who can change group information
+- Who can share files
+- Who can start calls
+
+Add threaded discussions for large academic groups.
+
+## 7.9 Channels
+
+Channels are one-to-many communication spaces.
+
+Examples:
+
+- University Official News
+- Placement Cell Updates
+- Department Notices
+- Research Opportunities
+- Scholarship Alerts
+- Technical Club Announcements
+
+Channel features:
+
+- Publisher identity
+- Subscribers
+- Announcement posts
+- Optional reactions
+- Optional discussion threads
+- Pinned announcements
+- Notification preferences
+- Scheduled publishing
+- Announcement search
+
+Official channels require institutional authorization.
+
+Do not confuse discussion groups with announcement channels.
+
+## 7.10 Campus lounges
+
+Create large institution-specific discussion spaces.
+
+Examples:
+
+- University Lounge
+- Campus Lounge
+- Department Lounge
+- Batch Lounge
+- Hostel Lounge
+- Research Lounge
+- Coding Lounge
+
+These should be organized by academic hierarchy and community membership.
+
+Users should not need to manually discover every institutional group.
+
+After appropriate verification, recommend relevant official communities and allow users to join eligible spaces.
+
+## 7.11 Voice and stage rooms
+
+Provide an architecture for:
+
+- Audio discussion rooms
+- Study rooms
+- Public academic talks
+- Faculty discussions
+- Alumni sessions
+- Interview preparation
+- Community debates
+- Technical workshops
+
+Include speaker, listener, moderator and host roles.
+
+Voice and video functionality must only be marked working after integrating a real communications service.
+
+---
+
+# 8. EXPLORE — INSTAGRAM-INSPIRED DISCOVERY EXPERIENCE
+
+Explore should be the primary social discovery section of CollTalk.
+
+It should allow users to discover campus life, student content, academic communities, projects, people and opportunities.
+
+It must visually resemble the familiarity of Instagram Explore while remaining distinctly academic.
+
+## 8.1 Explore home
+
+Top section:
+
+- Title: Explore
+- Prominent search bar
+- Notification shortcut
+- Create-content shortcut
+
+Below the search bar, display horizontally scrollable categories.
+
+Suggested categories:
+
+- For You
+- My Campus
+- Trending
+- Academics
+- Technology
+- Research
+- Projects
+- Campus Life
+- Clubs
+- Achievements
+- Events
+- Opportunities
+- Memes
+
+Do not display too many categories at once. Support horizontal scrolling.
+
+## 8.2 Visual discovery grid
+
+Create an Instagram-style three-column media grid.
+
+Include:
+
+- Photography
+- Campus videos
+- Student projects
+- Research demonstrations
+- Event photographs
+- Club activities
+- Hackathon achievements
+- Technical explainers
+- Student artwork
+- Sports activities
+- Campus culture
+
+Use a combination of square tiles and occasional larger featured tiles.
+
+Content-type icons:
+
+- Video indicator
+- Multiple-photo indicator
+- Project indicator
+- Event indicator
+- Achievement indicator
+
+Use edge-to-edge media with small gaps between tiles.
+
+Avoid unnecessary descriptions underneath every grid tile.
+
+On tapping an item, open the full content view.
+
+## 8.3 Full post view
+
+Display:
+
+- Author avatar
+- Author name
+- Institution
+- Verification badge if applicable
+- Post category
+- Publication timestamp
+- Image or video
+- Caption
+- Reactions
+- Comments
+- Share
+- Save
+- More options
+
+Support pinch-to-zoom for images.
+
+For carousels, display a page indicator.
+
+Allow users to navigate through related posts by scrolling vertically.
+
+## 8.4 Social Feed
+
+Provide a feed view accessible from Explore.
+
+Feed modes:
+
+- For You
+- Connections
+- My Campus
+- Communities
+
+Support:
+
+- Text posts
+- Image posts
+- Video posts
+- Carousel posts
+- Polls
+- Academic questions
+- Project showcases
+- Achievement announcements
+- Research updates
+- Event recaps
+
+Posts should be categorized by their purpose.
+
+A project showcase must support repository links and skills.
+
+An event post must support event registration.
+
+An academic question must support helpful-answer indicators.
+
+## 8.5 Stories
+
+Introduce a temporary story format for campus-related content.
+
+Stories can contain:
+
+- Campus updates
+- Event highlights
+- Club activities
+- Daily experiences
+- Project progress
+- Polls
+- Questions
+
+Display stories as circular avatars in the Social Feed.
+
+Do not require users to view stories before accessing other sections.
+
+Provide story privacy controls:
+
+- Connections
+- My Campus
+- Selected Audience
+- Public, where permitted
+
+## 8.6 Short-form videos
+
+Support vertical short-form video content.
+
+Examples:
+
+- Technical explanations
+- Campus tours
+- Student achievements
+- Project demonstrations
+- Hackathon experiences
+- Internship advice
+- Research highlights
+
+Full-screen video interface:
+
+- Video playback
+- Author details
+- Caption
+- React
+- Comment
+- Share
+- Save
+- Mute or unmute
+- Report
+
+Avoid designing the product entirely around addictive short-form video consumption.
+
+Academic usefulness and user control should remain priorities.
+
+## 8.7 Universal Search
+
+Search across:
+
+- People
+- Institutions
+- Communities
+- Posts
+- Projects
+- Events
+- Opportunities
+- Alumni
+- Mentors
+- Clubs
+- Official News
+
+Include:
+
+- Recent searches
+- Search suggestions
+- Search filters
+- Trending academic topics
+- Institution filters
+- Skills filters
+- User-role filters
+
+Example query:
+
+“Computer vision research”
+
+Results may include:
+
+- Computer vision student projects.
+- Relevant researchers.
+- Research communities.
+- Research internships.
+- Alumni working in computer vision.
+- Technical posts.
+- Upcoming workshops.
+
+## 8.8 Recommendation system
+
+Recommend content based on:
+
+- Institution
+- Academic programme
+- User interests
+- Skills
+- Career objectives
+- Community membership
+- Saved posts
+- Explicit user preferences
+
+Allow users to:
+
+- Hide content
+- Mark as Not Interested
+- Mute topics
+- Reset recommendation preferences
+- Choose a chronological feed
+
+Do not rely entirely on engagement maximization.
+
+---
+
+# 9. CAMPUS — VERIFIED ACADEMIC ECOSYSTEM
+
+The Campus section is the institutional center of CollTalk.
+
+It should be distinct from Explore.
+
+Explore is primarily social discovery.
+
+Campus is primarily structured academic and institutional information.
+
+## 9.1 Campus home
+
+Display:
+
+- University logo
+- Institution name
+- Verified institution badge
+- Campus selector
+- Department and academic year
+
+Provide a quick-access navigation area containing:
+
+- Official News
+- Communities
+- Event Hub
+- Clubs & Societies
+- Academic Resources
+- Anonymous Help
+- School Bridge
+- Faculty Directory
+
+Use compact icons and clearly labeled shortcuts.
+
+## 9.2 Official News
+
+Display authenticated institutional announcements.
+
+Announcement categories:
+
+- General Notices
+- Academics
+- Examinations
+- Placement
+- Administration
+- Scholarships
+- Admissions
+- Events
+- Research
+
+Each announcement should display:
+
+- Official publisher
+- Publisher badge
+- Headline
+- Description
+- Publication date
+- Applicable audience
+- Priority
+- Deadline, if applicable
+- Attachments
+- Save action
+- Share action
+
+Important announcements should support pinning.
+
+Urgent announcements should have an appropriate priority indicator.
+
+Provide PDF previews.
+
+Allow authorized staff to schedule and publish announcements.
+
+Official news must remain independent of ordinary social posts.
+
+## 9.3 Communities
+
+Communities should function as organized academic ecosystems.
+
+Community types:
+
+- University Communities
+- Campus Communities
+- Department Communities
+- Batch Communities
+- Technical Communities
+- Research Communities
+- Interest-Based Communities
+- Inter-College Communities
+- Club Communities
+
+A community may contain:
+
+- Discussion groups
+- Announcement channels
+- Topic-specific discussions
+- Voice rooms
+- Shared resources
+- Events
+- Projects
+- Member directory
+
+Community detail page:
+
+- Cover image
+- Community icon
+- Name
+- Description
+- Membership count
+- Verification status
+- Join or Request to Join
+- Community rules
+- Tabs for Discussions, Channels, Resources, Events and Members
+
+Support public, private, institution-restricted and invitation-only communities.
+
+## 9.4 Clubs & Societies
+
+Create official pages for student clubs.
+
+Examples:
+
+- Robotics Society
+- Coding Club
+- Entrepreneurship Cell
+- Cultural Society
+- Photography Club
+- Research Club
+- Sports Society
+
+Club profile should include:
+
+- Club branding
+- Description
+- Faculty coordinator
+- Student coordinators
+- Members
+- Recruitment status
+- Upcoming events
+- Previous activities
+- Projects
+- Announcements
+- Apply to Join
+- Contact Club
+
+Club administrators should be able to manage membership applications and publish updates.
+
+## 9.5 Academic Resources
+
+Provide a structured repository for approved academic materials.
+
+Content categories:
+
+- Notes
+- Lecture slides
+- Previous-year question papers
+- Study guides
+- Reference books and lawful links
+- Practical manuals
+- Research resources
+- Open educational materials
+
+Organize resources by:
+
+- Institution
+- Department
+- Programme
+- Semester
+- Subject
+
+Include:
+
+- Search
+- Filters
+- Preview
+- Bookmark
+- Download, when permitted
+- Upload
+- Report incorrect or infringing content
+
+## 9.6 Faculty Directory
+
+Display verified faculty profiles.
+
+Information may include:
+
+- Name
+- Designation
+- Department
+- Research interests
+- Public professional contact details
+- Publications
+- Office hours
+- Mentorship availability
+- Approved messaging options
+
+Respect faculty privacy and contact preferences.
+
+---
+
+# 10. EVENT HUB
+
+Create a centralized event discovery and management module.
+
+## Event categories
+
+- Hackathons
+- Technical workshops
+- Seminars
+- Conferences
+- Cultural festivals
+- Sports events
+- Webinars
+- Research presentations
+- Career fairs
+- Alumni meetups
+- Club recruitment drives
+- Competitions
+
+## Event Hub home
+
+Display:
+
+- Featured events
+- Upcoming events
+- Events at My Campus
+- Inter-College Events
+- Recommended Events
+- Saved Events
+- My Registrations
+
+Allow switching between list and calendar views.
+
+## Event detail page
+
+Display:
+
+- Event banner
+- Event name
+- Organizer
+- Verified organizer status
+- Event type
+- Date
+- Time
+- Venue
+- Online meeting link, where authorized
+- Registration deadline
+- Eligibility
+- Description
+- Event schedule
+- Speakers
+- Rules
+- Registration fee, if applicable
+- Participant limit
+- Registration button
+- Save
+- Share
+
+Support team-based registrations.
+
+## Event management
+
+Authorized organizers should be able to:
+
+- Create events
+- Edit events
+- Publish events
+- Manage registrations
+- Approve applicants
+- Send announcements
+- Track attendance
+- Generate QR attendance credentials
+- Share certificates where supported
+- Publish event results
+- Manage event feedback
+
+---
+
+# 11. CAREER HUB
+
+Career Hub should be the professional growth center of CollTalk.
+
+Its experience should combine professional networking with verified student opportunities.
+
+Avoid making it look like a corporate job portal disconnected from the rest of the application.
+
+## Career Hub navigation
+
+Provide modules for:
+
+- Opportunity Engine
+- Placement Module
+- Alumni Network
+- Mentorship
+- Project Marketplace
+- Sponsor Marketplace
+- Applications
+- Saved Opportunities
+
+## 11.1 Opportunity Engine
+
+The Opportunity Recommendation Engine should discover and recommend relevant academic and professional opportunities.
+
+Opportunity categories:
+
+- Internships
+- Full-Time Jobs
+- Research Internships
+- Research Assistantships
+- Scholarships
+- Fellowships
+- Hackathons
+- Competitions
+- Startup Opportunities
+- Open-Source Contributions
+- Exchange Programmes
+- Higher Education Opportunities
+
+Opportunity cards should display:
+
+- Role or opportunity title
+- Organization
+- Verified publisher indicator
+- Location
+- Remote, hybrid or onsite status
+- Required skills
+- Eligibility
+- Duration
+- Application deadline
+- Compensation, where provided
+- Save
+- Apply
+
+Recommended opportunities should include a clear explanation of relevance.
+
+Examples:
+
+- Matches your Python skills.
+- Open to your academic year.
+- Matches your computer vision interests.
+- Recommended for your research preferences.
+
+Never fabricate eligibility, compensation, deadlines or an application result.
+
+## 11.2 Placement Module
+
+Create an institution-specific placement management system.
+
+Students should be able to access:
+
+- Placement announcements
+- Company profiles
+- Recruitment drives
+- Eligibility criteria
+- Placement schedules
+- Application deadlines
+- Required documents
+- Application status
+- Interview schedules
+- Placement preparation resources
+
+Placement cell administrators should be able to:
+
+- Create placement drives
+- Define eligibility
+- Publish notices
+- Manage applicants
+- Shortlist candidates
+- Schedule interviews
+- Upload selection results
+- Share preparation material
+- Generate placement reports
+
+Sensitive placement information must be restricted to authorized users.
+
+## 11.3 Alumni Network
+
+The Alumni Network should connect current students with graduates of their institutions.
+
+Alumni directory filters:
+
+- Institution
+- Department
+- Graduation year
+- Company
+- Industry
+- Job role
+- Location
+- Skills
+- Mentorship availability
+
+Alumni profile:
+
+- Name
+- Verified alumni badge
+- Graduation year
+- Current role
+- Organization
+- Professional journey
+- Skills
+- Academic background
+- Achievements
+- Mentorship availability
+- Contact preferences
+
+Available actions:
+
+- Connect
+- Request Guidance
+- Request Mentorship
+- Ask a Question
+- Request a Referral, if enabled by the alumnus
+- Save Profile
+
+Prevent mass messaging and spam.
+
+## 11.4 Mentorship
+
+Create a structured mentorship system.
+
+Mentorship categories:
+
+- Academic Guidance
+- Research Guidance
+- Career Guidance
+- Higher Education
+- Interview Preparation
+- Technical Skills
+- Startup Guidance
+- Personal Academic Development
+
+Allow mentors to define:
+
+- Expertise
+- Availability
+- Session duration
+- Accepted mentee categories
+- Communication method
+- Maximum number of mentees
+
+Students should submit a request explaining:
+
+- Their objective
+- Relevant background
+- What help they need
+- Preferred communication method
+
+Mentors should be able to accept, reject or reschedule requests.
+
+Mentorship dashboard:
+
+- Upcoming sessions
+- Active mentors
+- Pending requests
+- Session history
+- Goals
+- Shared resources
+
+---
+
+# 12. PROJECT MARKETPLACE
+
+The Project Marketplace is a collaboration platform where students discover projects, find teammates and work with people across institutions.
+
+It is not primarily a commercial marketplace.
+
+## Project categories
+
+- Artificial Intelligence
+- Machine Learning
+- Computer Vision
+- Web Development
+- Mobile Development
+- Robotics
+- Embedded Systems
+- Cybersecurity
+- Research
+- Data Science
+- Open Source
+- Engineering
+- Design
+- Business
+- Social Impact
+
+## Project listing
+
+Each project should display:
+
+- Project title
+- Project owner
+- Institution
+- Project category
+- Project description
+- Required skills
+- Available roles
+- Team size
+- Current team members
+- Project stage
+- Expected duration
+- Collaboration mode
+- Repository or portfolio links
+- Apply to Join
+
+## Project details
+
+Include:
+
+- Problem statement
+- Objectives
+- Technical requirements
+- Proposed architecture
+- Required skill sets
+- Team roles
+- Expected contributions
+- Milestones
+- Project updates
+- Resources
+- Discussion group
+- Repository links
+
+## Example project
+
+Project name: TerraVue
+
+Category: Computer Vision and 3D Reconstruction
+
+Objective: Develop a geometry-guided monocular depth and 3D reconstruction system.
+
+Required skills:
+
+- Python
+- C++
+- OpenCV
+- PyTorch
+- OpenGL
+- Computer Vision
+- Projective Geometry
+
+Open roles:
+
+- Machine Learning Developer
+- Mathematical Modelling Researcher
+- Graphics Developer
+
+Actions:
+
+- View Project
+- Request to Join
+- Contact Team
+- Save Project
+
+When an applicant is accepted, allow them to join the project's private collaboration community.
+
+## Project management
+
+Support:
+
+- Project creation
+- Member applications
+- Member approval
+- Team roles
+- Milestones
+- Shared resources
+- Project discussion
+- Progress updates
+- Project showcase
+- Completion status
+
+Allow completed projects to appear in user portfolios with appropriately verified contribution information.
+
+---
+
+# 13. SCHOOL BRIDGE — SCHOOL-TO-COLLEGE CONNECTION
+
+School Bridge connects school students with verified university students, alumni, faculty and approved educational mentors.
+
+Its purpose is to help students understand higher education and career paths.
+
+## School Bridge features
+
+- University discovery
+- Course exploration
+- Academic programme comparisons
+- Campus experience discussions
+- Admission information
+- Career guidance
+- Verified student Q&A
+- University community introductions
+- College preparation
+- Scholarship discovery
+- Mentorship sessions
+- Entrance examination guidance
+
+## University discovery page
+
+Display:
+
+- Institution name
+- University logo
+- Verified profile
+- Location
+- Courses
+- Departments
+- Official admission resources
+- Campus photographs
+- Public events
+- Verified student experiences
+- Approved discussion spaces
+
+Distinguish personal student experiences from official institution information.
+
+Do not present unverified admission claims as official facts.
+
+## Safety requirements
+
+Because School Bridge may include minors:
+
+- Restrict unsolicited private messaging from unknown adults.
+- Provide moderated Q&A spaces.
+- Apply age-appropriate content filters.
+- Use approved mentorship pathways.
+- Provide prominent reporting and blocking tools.
+- Do not expose school students' private contact details.
+- Restrict precise location sharing.
+- Provide appropriate consent and privacy mechanisms.
+
+---
+
+# 14. SPONSOR MARKETPLACE
+
+Create a marketplace connecting verified sponsors, organizations, institutions and student clubs.
+
+## Use cases
+
+- Hackathon sponsorship
+- Technical festival sponsorship
+- Cultural festival sponsorship
+- Student conference sponsorship
+- Workshop sponsorship
+- Equipment support
+- Research support
+- Educational partnerships
+
+## Sponsor listing
+
+Display:
+
+- Sponsor name
+- Verified organization status
+- Industry
+- Sponsorship interests
+- Eligible event categories
+- Geographic preferences
+- Partnership requirements
+- Contact through the platform
+
+## Event sponsorship request
+
+Club administrators should be able to submit:
+
+- Event name
+- Institution
+- Event description
+- Expected audience
+- Sponsorship requirement
+- Sponsorship tiers
+- Proposed benefits
+- Event dates
+- Supporting proposal
+- Organizer details
+
+## Sponsorship dashboard
+
+Track:
+
+- Submitted proposals
+- Pending discussions
+- Accepted partnerships
+- Rejected proposals
+- Sponsorship agreements
+- Communication history
+
+Do not expose sensitive financial agreements publicly.
+
+Transactions, contracts and financial verification require properly implemented services.
+
+---
+
+# 15. USER PROFILE
+
+The profile should combine Instagram's visual familiarity with a meaningful academic portfolio.
+
+## 15.1 Profile header
+
+Display:
+
+- Profile photograph
+- Cover image, optional
+- Full name
+- Username
+- Verification badge
+- Academic or professional role
+- Institution
+- Department
+- Graduation year
+- Short biography
+
+Main actions:
+
+- Connect
+- Message
+- Request Mentorship, when available
+- Share Profile
+
+For the user's own profile:
+
+- Edit Profile
+- Share Profile
+- Settings
+
+## 15.2 Academic identity
+
+Display:
+
+- Institution
+- Programme
+- Department
+- Academic year
+- Areas of interest
+- Research interests
+- Skills
+- Education history
+
+## 15.3 Profile statistics
+
+Prioritize:
+
+- Projects
+- Contributions
+- Connections
+- Verified Achievements
+
+Do not use follower counts as the primary profile metric.
+
+## 15.4 Profile content tabs
+
+Provide:
+
+- Posts
+- Projects
+- Achievements
+- Contributions
+- About
+
+For the user's own profile, provide private access to Saved content.
+
+## 15.5 Portfolio
+
+Allow users to add:
+
+- Academic projects
+- GitHub repositories
+- Research papers
+- Publications
+- Certifications
+- Hackathon achievements
+- Work experience
+- Internship experience
+- Volunteer contributions
+- Technical skills
+- Portfolio websites
+
+Clearly distinguish self-reported achievements from verified achievements.
+
+## 15.6 Profile privacy
+
+Allow users to control visibility of:
+
+- Academic information
+- Email
+- Contact details
+- Online status
+- Last seen
+- Connections
+- Portfolio
+- Achievements
+- Activity
+- Messaging availability
+
+---
+
+# 16. ACADEMIC REPUTATION SYSTEM
+
+Develop a transparent reputation system reflecting meaningful academic and community contribution.
+
+Possible reputation dimensions:
+
+- Academic Contribution
+- Project Collaboration
+- Mentorship
+- Community Participation
+- Verified Achievement
+
+Example badges:
+
+- Helpful Contributor
+- Community Builder
+- Research Explorer
+- Project Collaborator
+- Verified Mentor
+- Event Organizer
+- Open Source Contributor
+- Technical Contributor
+
+Reputation should reward meaningful actions such as:
+
+- Providing accepted helpful answers
+- Completing mentorship activities
+- Participating in verified projects
+- Contributing academic resources
+- Receiving legitimate community endorsements
+- Completing verified achievements
+
+Do not assign reputation solely from likes, posting frequency or follower counts.
+
+Include:
+
+- Duplicate-action prevention
+- Spam detection
+- Abuse detection
+- Reputation audit history
+- Appeal mechanism
+- Transparent explanations
+
+Reputation must not automatically determine access to education or employment.
+
+Avoid public leaderboards that create unnecessary academic pressure.
+
+---
+
+# 17. ANONYMOUS HELP SECTION
+
+Create a protected help environment where students can ask sensitive academic or campus-related questions without publicly revealing their identity.
+
+Example categories:
+
+- Academic Difficulties
+- Examination Questions
+- Career Confusion
+- College Experiences
+- Campus Concerns
+- Senior Guidance
+- Placement Preparation
+- Student Support
+
+Allow users to:
+
+- Create anonymous questions
+- Browse existing discussions
+- Receive answers
+- Mark helpful answers
+- Report content
+- Request moderator assistance
+
+Anonymity should hide the identity from other ordinary users, not imply that the platform cannot enforce safety rules.
+
+Explain moderation and anonymity limitations clearly.
+
+Do not allow anonymous harassment, targeted abuse, doxxing or false accusations against identifiable people.
+
+---
+
+# 18. AI-POWERED ACADEMIC ASSISTANT
+
+Integrate Gemini or another supported AI model through a secure server-side architecture.
+
+The assistant should understand the CollTalk academic ecosystem.
+
+It should help with:
+
+- Academic questions
+- Study planning
+- Career exploration
+- Internship recommendations
+- Research topic discovery
+- Project ideas
+- Skill development
+- Interview preparation
+- Resume feedback
+- Learning roadmaps
+- Community discovery
+- Event recommendations
+- Official announcement summaries
+- University exploration
+
+Example queries:
+
+“Find research internships related to computer vision.”
+
+“Help me find students interested in robotics.”
+
+“Summarize important announcements from my department.”
+
+“Create a learning roadmap for machine learning.”
+
+“Find upcoming hackathons that I am eligible for.”
+
+“Recommend alumni who are available for mentorship.”
+
+## Assistant interface
+
+Use a clean conversational interface.
+
+Include:
+
+- User prompts
+- AI responses
+- Suggested questions
+- Rich content cards
+- Relevant source references
+- Opportunity links
+- Community links
+- Project links
+
+The AI should distinguish actual CollTalk database results from generated suggestions.
+
+Never invent opportunities, users, official notices or university information.
+
+The AI may suggest actions but must request confirmation before submitting applications, posting content or contacting other users.
+
+Do not send private conversations or sensitive academic records to external AI services without appropriate authorization and disclosure.
+
+---
+
+# 19. NOTIFICATION SYSTEM
+
+Create a centralized notification center.
+
+Notification categories:
+
+- Messages
+- Mentions
+- Community Updates
+- Official Announcements
+- Event Reminders
+- Opportunity Deadlines
+- Project Requests
+- Mentorship Requests
+- Connection Requests
+- Verification Updates
+- Placement Updates
+
+Allow users to configure notifications independently.
+
+Provide:
+
+- Read and unread states
+- Mark all as read
+- Deep links to relevant content
+- Muted conversations
+- Quiet hours
+- Push notification preferences
+- In-app notifications
+
+Prioritize urgent official notices appropriately without bypassing user settings indiscriminately.
+
+---
+
+# 20. SETTINGS AND PRIVACY
+
+Create a comprehensive settings page.
+
+Sections:
+
+## Account
+
+- Edit profile
+- Change password
+- Manage email
+- Manage verified roles
+- Account verification
+- Active sessions
+
+## Privacy
+
+- Profile visibility
+- Online status
+- Last seen
+- Read receipts
+- Messaging permissions
+- Blocked users
+- Muted accounts
+
+## Notifications
+
+- Messages
+- Communities
+- Official notices
+- Events
+- Opportunities
+- Mentorship
+- Quiet hours
+
+## Appearance
+
+- Light mode
+- Dark mode
+- System default
+- Text size
+- Reduced motion
+
+## Data and storage
+
+- Media download preferences
+- Storage management
+- Data export
+- Account deletion
+
+## Support
+
+- Help Center
+- Report a Problem
+- Community Guidelines
+- Terms of Service
+- Privacy Policy
+
+---
+
+# 21. ADMIN PANEL
+
+Build a separate permission-controlled administrative interface.
+
+The Admin Panel is not part of ordinary student navigation.
+
+Administrative responsibilities:
+
+- User verification
+- Role approval
+- Institution management
+- Community management
+- Content moderation
+- User reports
+- Recruiter verification
+- Sponsor verification
+- Official publisher authorization
+- Account suspension
+- Reputation review
+- Audit logs
+
+Dashboard metrics:
+
+- Total users
+- Verified users
+- Active institutions
+- Active communities
+- Pending verifications
+- Reported content
+- Active opportunities
+- Event participation
+
+Avoid exposing unnecessary private user data.
+
+Every sensitive administrative action should generate an audit record.
+
+---
+
+# 22. INSTITUTION PORTAL
+
+Provide a web-compatible portal for approved institution representatives.
+
+Institution administrators should be able to:
+
+- Manage institution profile
+- Create campuses
+- Create faculties
+- Create departments
+- Create academic programmes
+- Manage official communities
+- Manage student verification
+- Authorize faculty accounts
+- Authorize placement cell representatives
+- Approve official clubs
+- Publish official announcements
+- Manage events
+- Access appropriate aggregate analytics
+
+An institution administrator must not automatically have access to students' private personal messages.
+
+---
+
+# 23. ROLE-BASED ACCESS CONTROL
+
+Implement permissions on the backend.
+
+Do not rely only on hiding interface elements.
+
+Student:
+
+- Chat
+- Join eligible communities
+- Create social posts
+- Discover opportunities
+- Apply to projects
+- Request mentorship
+
+Faculty:
+
+- Faculty profile
+- Approved academic communities
+- Academic resources
+- Mentorship
+- Authorized announcements
+
+Alumni:
+
+- Alumni profile
+- Alumni networking
+- Mentorship
+- Approved professional opportunities
+
+Club Administrator:
+
+- Club page management
+- Membership applications
+- Club announcements
+- Club events
+
+Placement Cell Administrator:
+
+- Placement announcements
+- Recruitment drives
+- Applicant management
+- Placement schedules
+
+Recruiter:
+
+- Verified organization profile
+- Opportunity publishing
+- Applicant management
+- Approved recruitment communication
+
+Sponsor:
+
+- Organization profile
+- Sponsorship opportunities
+- Partnership proposals
+
+Institution Administrator:
+
+- Institution configuration
+- Institutional verification
+- Official publishing permissions
+- Institution-specific administration
+
+Platform Administrator:
+
+- Global administration
+- Moderation
+- Verification policies
+- Security and audit management
+
+All permissions must be scoped to appropriate users and institutions.
+
+---
+
+# 24. MODERATION AND SAFETY
+
+Implement:
+
+- User reporting
+- Content reporting
+- Message reporting
+- Blocking
+- Muting
+- Spam prevention
+- Rate limiting
+- Duplicate content detection
+- Harmful content moderation
+- Scam reporting
+- Impersonation reporting
+- False opportunity reporting
+- Account restrictions
+- Moderation appeals
+
+Reports should contain:
+
+- Report category
+- Relevant content reference
+- Optional explanation
+- Submission timestamp
+- Review status
+
+Do not reveal a reporter's identity to the reported user.
+
+Use appropriate automated checks with human review for consequential moderation decisions.
+
+---
+
+# 25. TECHNICAL ARCHITECTURE
+
+The long-term target is a mobile-first Flutter application with Android and iOS support.
+
+For the initial Google AI Studio implementation, build a responsive, functional application using the supported environment.
+
+If generating a web application, use:
+
+- React
+- TypeScript
+- Responsive CSS or Tailwind CSS
+- Reusable components
+- Structured routing
+- Modular service architecture
+
+Design the web application to closely resemble a mobile native experience at mobile screen widths.
+
+Preserve separation between presentation, business logic and data services so that functionality can later be implemented in Flutter.
+
+Suggested production architecture:
+
+Frontend:
+
+- Flutter mobile application
+- Web administration portal
+- Shared design tokens
+
+Backend:
+
+- Firebase or another appropriately configured backend service
+- Authentication
+- Cloud database
+- Server-side business logic
+- Real-time messaging
+- Object storage
+- Push notifications
+
+AI:
+
+- Gemini API through a server-side service
+- Structured tool interfaces
+- Permission-aware data retrieval
+- Source-grounded recommendations
+
+Media:
+
+- Secure object storage
+- Thumbnail generation
+- Image compression
+- Media validation
+- Access-controlled documents
+
+Search:
+
+- Indexed search
+- Institution-aware filtering
+- Pagination
+- Full-text search through a suitable search service
+
+Calls:
+
+- WebRTC or an appropriate communications provider
+- Authorized room tokens
+- Call signaling
+- STUN/TURN infrastructure where required
+
+Do not place API secrets in client-side code.
+
+---
+
+# 26. DATABASE DESIGN
+
+Design an extensible database schema.
+
+Required entities:
+
+## Identity and institutions
+
+- Users
+- UserProfiles
+- UserRoles
+- VerificationRequests
+- Institutions
+- Campuses
+- Faculties
+- Departments
+- Programmes
+- AcademicBatches
+- InstitutionMemberships
+- UserPrivacySettings
+
+## Communication
+
+- Conversations
+- ConversationMembers
+- Messages
+- MessageAttachments
+- MessageReactions
+- MessageReceipts
+- ChatFolders
+- CommunityChannels
+- ChannelSubscriptions
+
+## Social networking
+
+- Posts
+- PostMedia
+- Comments
+- Reactions
+- Stories
+- Connections
+- SavedContent
+
+## Communities
+
+- Communities
+- CommunityMembers
+- CommunityRoles
+- Clubs
+- ClubMembershipRequests
+
+## Academic information
+
+- OfficialAnnouncements
+- AnnouncementAudiences
+- AcademicResources
+
+## Career and collaboration
+
+- Opportunities
+- OpportunityApplications
+- PlacementDrives
+- PlacementApplications
+- AlumniProfiles
+- MentorshipRequests
+- MentorshipSessions
+- Projects
+- ProjectMembers
+- ProjectApplications
+- ProjectMilestones
+
+## Events and sponsors
+
+- Events
+- EventRegistrations
+- EventAttendance
+- Sponsors
+- SponsorshipProposals
+- SponsorshipAgreements
+
+## Reputation and safety
+
+- Achievements
+- ReputationEvents
+- ReputationBadges
+- Reports
+- ModerationActions
+- BlockedUsers
+- AuditLogs
+
+## System
+
+- Notifications
+- NotificationPreferences
+- AIConversations
+- UserSessions
+
+Every entity should use:
+
+- Unique identifier
+- Creation timestamp
+- Update timestamp
+- Ownership information
+- Appropriate access control
+- Institution association where relevant
+
+Implement pagination and efficient indexes.
+
+Do not download entire message histories or entire social feeds in a single request.
+
+---
+
+# 27. REAL-TIME MESSAGING REQUIREMENTS
+
+Messaging must support:
+
+- Instant message updates
+- Conversation subscriptions
+- Optimistic message sending
+- Pending message state
+- Failed message state
+- Retry
+- Message ordering
+- Server-generated timestamps
+- Typing indicators
+- Read receipts
+- Unread counts
+- Pagination
+- Offline handling
+- Attachment uploads
+
+Message lifecycle:
+
+Pending → Sent → Delivered → Read
+
+Only display Delivered or Read when supported by actual backend events.
+
+Generate unique message identifiers to prevent duplicate messages during retry.
+
+Implement authorization for every conversation membership.
+
+Do not claim end-to-end encryption unless a correctly designed and audited encryption implementation is actually integrated.
+
+---
+
+# 28. RESPONSIVE DESIGN
+
+## Mobile
+
+Target mobile widths from approximately 320 px to 480 px.
+
+Use:
+
+- Bottom navigation
+- Full-screen conversations
+- Touch-friendly controls
+- Bottom sheets
+- Scrollable content
+- Mobile-safe keyboard behaviour
+- Safe-area support
+
+## Tablet
+
+Use adaptive layouts.
+
+Chats may use:
+
+- Conversation list on the left
+- Active conversation on the right
+
+## Desktop
+
+Create a three-panel layout where useful.
+
+Left panel:
+
+- Brand
+- Primary navigation
+- Account
+
+Center panel:
+
+- Current section
+- Feed or conversation
+
+Right panel:
+
+- Contextual information
+- Community information
+- Profile details
+- Upcoming events
+- Relevant recommendations
+
+Do not simply stretch the mobile application across the entire desktop width.
+
+---
+
+# 29. REQUIRED SCREENS
+
+Implement at minimum the following screens:
+
+1. Splash Screen
+2. Welcome Screen
+3. Login
+4. Registration
+5. Role Selection
+6. Institution Selection
+7. Verification Submission
+8. Verification Status
+9. Interest Selection
+10. Chats Home
+11. Personal Conversation
+12. Group Conversation
+13. New Message
+14. Create Group
+15. Chat Information
+16. Chat Search
+17. Shared Media
+18. Archived Chats
+19. Chat Folder Management
+20. Channel View
+21. Community Chat
+22. Voice Room Interface
+23. Explore Grid
+24. Social Feed
+25. Post Detail
+26. Create Post
+27. Comments
+28. Story Viewer
+29. Create Story
+30. Short Video Viewer
+31. Universal Search
+32. Search Results
+33. Campus Home
+34. Official News
+35. Official Announcement Detail
+36. Community Discovery
+37. Community Detail
+38. Club Directory
+39. Club Profile
+40. Academic Resources
+41. Resource Detail
+42. Faculty Directory
+43. Event Hub
+44. Event Details
+45. Event Registration
+46. My Events
+47. Career Hub
+48. Opportunity Listings
+49. Opportunity Details
+50. My Applications
+51. Placement Module
+52. Alumni Directory
+53. Alumni Profile
+54. Mentorship Discovery
+55. Mentorship Request
+56. Mentorship Dashboard
+57. Project Marketplace
+58. Project Details
+59. Create Project
+60. Project Applications
+61. Project Workspace
+62. School Bridge
+63. University Discovery
+64. University Profile
+65. Sponsor Marketplace
+66. Sponsorship Proposal
+67. Anonymous Help
+68. Anonymous Question Detail
+69. AI Assistant
+70. Notifications
+71. User Profile
+72. Edit Profile
+73. Academic Portfolio
+74. Reputation Details
+75. Saved Content
+76. Settings
+77. Privacy Settings
+78. Notification Settings
+79. Blocked Users
+80. Report Content
+81. Institution Portal
+82. Admin Dashboard
+83. User Verification Management
+84. Moderation Management
+
+Each screen must be connected to appropriate navigation and actions.
+
+---
+
+# 30. DEMONSTRATION DATA
+
+Populate the prototype with realistic fictional demonstration data.
+
+Use the University of Delhi as one example institution, without implying that CollTalk is officially affiliated with it.
+
+Example institutional hierarchy:
+
+University of Delhi
+
+→ Faculty of Technology
+
+→ Computer Science and Engineering
+
+→ B.Tech CSE
+
+→ Batch of 2028
+
+Example communities:
+
+- Faculty of Technology Lounge
+- B.Tech CSE 2028
+- AI & Machine Learning
+- Computer Vision Research
+- Robotics and Automation
+- Open Source Developers
+- Internship Preparation
+- Alumni Connect
+
+Example projects:
+
+- TerraVue: Monocular Depth and 3D Reconstruction
+- Space Debris Detection using Deep Learning
+- Intelligent Schedule Manager
+- Autonomous Robotics Platform
+- Satellite Image Analysis
+
+Example opportunities:
+
+- Computer Vision Research Internship
+- Software Development Internship
+- Robotics Research Assistant
+- Open Source Fellowship
+- Data Science Internship
+
+Use fictional opportunity deadlines, organizations and application results clearly marked as demonstration data.
+
+Example chat messages:
+
+“Has anyone completed the computer networks assignment?”
+
+“Registration for the robotics workshop closes tomorrow.”
+
+“I am looking for a teammate for a computer vision project.”
+
+“The department has uploaded a new official circular.”
+
+“Can someone share their research internship experience?”
+
+Use diverse fictional profiles and realistic campus-related content.
+
+---
+
+# 31. PERFORMANCE REQUIREMENTS
+
+Ensure:
+
+- Fast initial rendering
+- Lazy loading
+- Image optimization
+- Media caching
+- Paginated feeds
+- Paginated conversations
+- Search debouncing
+- Efficient database subscriptions
+- Appropriate loading indicators
+- Smooth scrolling
+- Minimal unnecessary re-rendering
+
+Provide clear handling for:
+
+- No internet connection
+- Slow network
+- Upload failures
+- Expired sessions
+- Empty search results
+- Permission errors
+- Failed messages
+- Deleted content
+
+---
+
+# 32. FUNCTIONAL REQUIREMENTS FOR THE GENERATED PROTOTYPE
+
+Every visible primary interaction should perform a meaningful action.
+
+Examples:
+
+- Clicking a conversation opens the correct conversation.
+- Sending a message inserts it into the conversation.
+- Chat folders filter appropriate conversations.
+- Creating a post updates the social feed.
+- Saving a post adds it to Saved Content.
+- Clicking an Explore tile opens its content.
+- Joining a community updates membership state.
+- Searching returns relevant results.
+- Applying to a project creates an application record.
+- Registering for an event updates My Events.
+- Applying to an opportunity updates My Applications.
+- Editing a profile updates profile information.
+- Changing appearance updates the entire application.
+- Notifications navigate to their associated content.
+
+Do not create buttons that do nothing.
+
+If a feature requires an unconfigured external service, clearly indicate that the integration is not yet connected.
+
+Never simulate successful authentication, document verification, video calls, payments or actual job applications as though they were completed by a real production service.
+
+Use a dedicated mock-data adapter during demonstration mode.
+
+Separate mock data from production data.
+
+---
+
+# 33. DEVELOPMENT PHASES
+
+## Phase 1 — Design foundation
+
+Build:
+
+- Design tokens
+- Component library
+- Navigation
+- Responsive layouts
+- Light and dark themes
+- Authentication screens
+- Shared application state
+
+## Phase 2 — Core social and communication experience
+
+Build:
+
+- Chat System
+- Group chats
+- Channels
+- Explore
+- Social Feed
+- Profiles
+- Search
+- Communities
+
+## Phase 3 — Academic ecosystem
+
+Build:
+
+- Campus
+- Official News
+- Event Hub
+- Academic Resources
+- Club profiles
+- Faculty directory
+
+## Phase 4 — Career ecosystem
+
+Build:
+
+- Career Hub
+- Opportunity Engine
+- Placement Module
+- Alumni Network
+- Mentorship
+- Project Marketplace
+
+## Phase 5 — Extended ecosystem
+
+Build:
+
+- School Bridge
+- Sponsor Marketplace
+- Academic Reputation
+- Anonymous Help
+- AI Assistant
+
+## Phase 6 — Administration and production integration
+
+Build:
+
+- Institution Portal
+- Admin Panel
+- Verification workflows
+- Moderation
+- Security rules
+- Real-time backend integration
+- Push notifications
+- Production testing
+
+Keep all modules in the application architecture from the beginning, even if advanced service integrations are completed in later phases.
+
+---
+
+# 34. ACCEPTANCE CRITERIA
+
+The resulting application should satisfy these criteria:
+
+1. It opens directly into a polished messaging experience after onboarding.
+2. Chats visually combine the simplicity of WhatsApp and the organization of Telegram.
+3. Explore uses a media-first Instagram-inspired discovery grid.
+4. Campus provides a separate and trustworthy institutional experience.
+5. Official content is distinct from social content.
+6. Career Hub contains the complete professional and academic growth ecosystem.
+7. Profiles emphasize academic identity and meaningful contributions.
+8. Every major module is accessible through coherent navigation.
+9. Light and dark modes are consistent.
+10. All primary screens are functional and responsive.
+11. Demonstration data is clearly distinguished from real data.
+12. Permissions and sensitive operations are enforced by the backend when connected.
+13. No private data is exposed across institutions or unauthorized roles.
+14. No inactive controls are presented as finished functionality.
+15. The visual identity remains original to CollTalk.
+
+---
+
+# 35. FINAL INSTRUCTION
+
+Begin implementing CollTalk as a complete interconnected application.
+
+Prioritize a highly polished mobile interface for:
+
+1. Chats
+2. Individual Conversation
+3. Explore
+4. Campus
+5. Career Hub
+6. Profile
+
+Then connect the remaining modules and user journeys.
+
+Do not return only a written explanation of the application. Generate the actual application code and interactive interface.
+
+Use realistic demonstration content, consistent design patterns, reusable components, modular services and meaningful interactions.
+
+Provide a clear implementation status identifying:
+
+- Fully functional features
+- Mock-data features
+- Features requiring backend configuration
+- Features requiring external APIs
+- Known limitations
+- Security requirements remaining before production deployment
+
+The final result should feel like an original, premium academic social networking product that brings communication, discovery, institutional information, collaboration and professional growth together.
+
+The product name must remain **CollTalk** throughout the application.
