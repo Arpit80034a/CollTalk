@@ -214,7 +214,13 @@ fun CampusScreen(
                             CampusShortcutTile(
                                 label = label,
                                 icon = icon,
-                                onClick = { onOpenModule(module) },
+                                onClick = {
+                                    if (module == CampusSubModule.SCHOOL_BRIDGE && !com.example.data.FeatureFlags.schoolBridgeEnabled) {
+                                        showCampusPicker = false
+                                    } else {
+                                        onOpenModule(module)
+                                    }
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("campus_shortcut_${module.name.lowercase()}")

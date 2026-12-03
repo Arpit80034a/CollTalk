@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,11 +54,13 @@ fun ProfileScreen(
         githubUrl: String,
         skillsCsv: String
     ) -> Unit,
+    onUploadProfilePhoto: (Uri) -> Unit = {},
     onChangeThemeMode: (String) -> Unit,
     onSubmitVerification: (institutionalEmail: String, enrollmentId: String) -> Unit,
     onOpenProject: (ProjectItem) -> Unit,
     onOpenAiAssistant: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onDeleteAccount: () -> Unit = {}
 ) {
     val ext = LocalCollTalkColors.current
     val profile = uiState.profile
@@ -67,6 +73,13 @@ fun ProfileScreen(
     var showShareDialog by remember { mutableStateOf(false) }
     var showVerificationDialog by remember { mutableStateOf(false) }
     var showPortalPreviewDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+
+    val profilePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) onUploadProfilePhoto(uri)
+    }
 
     LaunchedEffect(openSettingsInitially) {
         if (openSettingsInitially) {
@@ -77,7 +90,7 @@ fun ProfileScreen(
 
     val tabs = listOf("Posts", "Projects", "Achievements", "About")
     val projectsCount = DemoDataAdapter.projects.size + 3
-    val contributionsCount = 42 + uiState.cloudPosts.size + uiState.cloudMessages.size
+    val contributionsCount = 42 + uiState.sharedPosts.count { it.authorId == uiState.currentUserId } + uiState.sharedConversations.size
     val connectionsCount = 128
 
     LazyColumn(
@@ -604,6 +617,10 @@ fun ProfileScreen(
 
                 ThinHairlineDivider()
 
+                SettingsRow(Icons.Outlined.PhotoCamera, "Update Profile Photo", "Upload via Android Photo Picker to Cloud Storage") {
+                    showSettingsSheet = false
+                    profilePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
                 SettingsRow(Icons.Outlined.VerifiedUser, "Account Verification", "Current status: ${profile.verificationStatus}") {
                     showSettingsSheet = false
                     showVerificationDialog = true
@@ -612,11 +629,12 @@ fun ProfileScreen(
                     showSettingsSheet = false
                     onOpenAiAssistant()
                 }
+                SettingsRow(Icons.Outlined.Block, "Blocked Users", "${uiState.blockedUserIds.size} user(s) restricted in backend") {}
                 SettingsRow(Icons.Outlined.AdminPanelSettings, "Institution & Admin Portals", "Role-gated governance & audit overview") {
                     showSettingsSheet = false
                     showPortalPreviewDialog = true
                 }
-                SettingsRow(Icons.Outlined.CloudDone, "Backend Connectivity Status", "Auth, Firestore & Gemini AI live · Demo campus catalog") {}
+                SettingsRow(Icons.Outlined.CloudDone, "Backend Connectivity Status", "Shared Chats, Feed, Auth, Storage, FCM & Gemini AI wired") {}
 
                 ThinHairlineDivider()
 
@@ -625,16 +643,50 @@ fun ProfileScreen(
                         showSettingsSheet = false
                         onSignOut()
                     },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.error),
-                    border = BorderStroke(1.dp, ext.error.copy(alpha = 0.5f)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(46.dp).testTag("sign_out_button")
                 ) {
                     Text("Sign Out")
                 }
+
+                TextButton(
+                    onClick = {
+                        showSettingsSheet = false
+                        showDeleteAccountDialog = true
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = ext.error),
+                    modifier = Modifier.fillMaxWidth().testTag("delete_account_button")
+                ) {
+                    Text("Delete Account & Data Permanently")
+                }
                 Spacer(Modifier.height(10.dp))
             }
         }
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAccountDialog = false },
+            title = { Text("Delete CollTalk Account?") },
+            text = {
+                Text(
+                    "This permanently removes your Firebase Authentication account, private profile, public discovery profile, username reservation, and device notification tokens. Retained shared messages follow our Data Retention policy.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteAccountDialog = false
+                        onDeleteAccount()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.error)
+                ) { Text("Delete Permanently") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAccountDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     // Saved Content Sheet

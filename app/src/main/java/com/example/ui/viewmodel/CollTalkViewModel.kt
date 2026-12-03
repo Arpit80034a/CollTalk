@@ -1,14 +1,19 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.FeatureFlags
 import com.example.data.demo.DemoDataAdapter
 import com.example.data.model.*
 import com.example.data.repository.CollTalkRepository
+import com.example.data.repository.StorageRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -19,18 +24,25 @@ private const val VM_TAG = "CollTalkVM"
 
 data class CollTalkUiState(
     val isLoading: Boolean = true,
+    val currentUserId: String = "",
     val errorMessage: String? = null,
     val snackbarMessage: String? = null,
+    val uploadProgress: Float? = null,
     val profile: UserProfileDoc = UserProfileDoc(),
-    val cloudMessages: List<ChatMessageDoc> = emptyList(),
-    val cloudPosts: List<SocialPostDoc> = emptyList(),
+    val discoverableUsers: List<PublicProfileDoc> = emptyList(),
+    val blockedUserIds: Set<String> = emptySet(),
+    val sharedConversations: List<ConversationDoc> = emptyList(),
+    val activeConversationId: String? = null,
+    val activeSharedMessages: List<SharedMessageDoc> = emptyList(),
+    val activeReceipts: List<ConversationReceiptDoc> = emptyList(),
+    val sharedPosts: List<SharedPostDoc> = emptyList(),
     val records: List<UserRecordDoc> = emptyList(),
     val localReactions: Map<String, String> = emptyMap(),
     val localLikes: Set<String> = emptySet(),
     val localComments: Map<String, List<Pair<String, String>>> = emptyMap(),
     val localNotificationsRead: Set<String> = emptySet(),
     val seenStories: Set<String> = emptySet(),
-    val customConversations: List<ConversationItem> = emptyList()
+    val demoFallbackMessages: Map<String, List<UiChatMessage>> = emptyMap()
 ) {
     val customFolders: List<String>
         get() = records.filter { it.recordType == RecordTypes.CUSTOM_FOLDER }.map { it.title }
@@ -52,7 +64,7 @@ data class CollTalkUiState(
 
     val joinedCommunityIds: Set<String>
         get() = records.filter { it.recordType == RecordTypes.COMMUNITY_MEMBERSHIP }.map { it.targetId }.toSet() +
-            setOf("comm_fot_lounge", "comm_cse_2028")
+            if (FeatureFlags.includeDemoDataFallback) setOf("comm_fot_lounge", "comm_cse_2028") else emptySet()
 
     val mentorshipRequests: List<UserRecordDoc>
         get() = records.filter { it.recordType == RecordTypes.MENTORSHIP_REQUEST }
@@ -74,7 +86,7 @@ data class CollTalkUiState(
                     origin = DataOrigin.CONNECTED_CLOUD
                 )
             }
-            return cloudQs + DemoDataAdapter.anonymousQuestions
+            return if (FeatureFlags.includeDemoDataFallback) cloudQs + DemoDataAdapter.anonymousQuestions else cloudQs
         }
 
     val conversations: List<ConversationItem>
@@ -83,8 +95,74 @@ data class CollTalkUiState(
                 .filter { it.recordType == RecordTypes.CHAT_META }
                 .associateBy { it.targetId }
 
-            val base = customConversations + DemoDataAdapter.conversations
-            val updated = base.map { conv ->
+            val usersByUid = discoverableUsers.associateBy { it.uid }
+
+            // Real multi-user Firestore conversations first!
+            val realConversations = sharedConversations
+                .filter { conv ->
+                    // Hide direct chats with blocked users
+                    if (conv.type == "direct") {
+                        val peerUid = conv.memberIds.firstOrNull { it != currentUserId }
+                        peerUid == null || peerUid !in blockedUserIds
+                    } else true
+                }
+                .map { doc ->
+                    val peerUid = if (doc.type == "direct") doc.memberIds.firstOrNull { it != currentUserId } else null
+                    val peerProfile = peerUid?.let { usersByUid[it] }
+                    val displayTitle = when {
+                        peerProfile != null -> peerProfile.displayName.ifBlank { "@${peerProfile.username}" }
+                        doc.title.isNotBlank() -> doc.title
+                        else -> "CollTalk Chat"
+                    }
+                    val kind = when (doc.type) {
+                        "direct" -> ChatKind.PERSONAL
+                        "channel" -> ChatKind.CHANNEL
+                        "community" -> ChatKind.COMMUNITY
+                        else -> ChatKind.GROUP
+                    }
+                    val senderPrefix = when {
+                        doc.lastMessageSenderId == currentUserId -> "You"
+                        doc.lastMessageSenderId.isNotBlank() -> usersByUid[doc.lastMessageSenderId]?.displayName?.substringBefore(" ").orEmpty()
+                        else -> ""
+                    }
+                    ConversationItem(
+                        id = doc.conversationId.ifBlank { doc.id },
+                        name = displayTitle,
+                        avatarTag = when (kind) {
+                            ChatKind.PERSONAL -> "person"
+                            ChatKind.CHANNEL -> "school"
+                            else -> "group"
+                        },
+                        avatarColorHex = if (kind == ChatKind.PERSONAL) 0xFFEDE9FE else 0xFFE0F2FE,
+                        kind = kind,
+                        verification = if (peerProfile?.approvedVerificationStatus == "Verified") VerificationTier.STUDENT else VerificationTier.NONE,
+                        lastSenderPrefix = senderPrefix,
+                        lastPreview = doc.lastMessagePreview.ifBlank { "Real-time cloud conversation" },
+                        timestampLabel = formatShortTime((doc.lastMessageAt ?: doc.updatedAt)?.toDate()),
+                        unreadCount = 0,
+                        membersSummary = if (kind == ChatKind.PERSONAL) {
+                            peerProfile?.institution?.ifBlank { "Direct Message" } ?: "Direct Message"
+                        } else {
+                            "${doc.memberIds.size} members · Cloud Synced"
+                        },
+                        pinnedMessage = doc.pinnedMessageText.takeIf { it.isNotBlank() },
+                        folderTags = listOf(
+                            when (kind) {
+                                ChatKind.PERSONAL -> "Personal"
+                                ChatKind.CHANNEL -> "Channels"
+                                else -> "Communities"
+                            }
+                        ),
+                        origin = DataOrigin.CONNECTED_CLOUD
+                    )
+                }
+
+            val demoConversations = if (FeatureFlags.includeDemoDataFallback) {
+                DemoDataAdapter.conversations
+            } else emptyList()
+
+            val combined = realConversations + demoConversations
+            val updated = combined.map { conv ->
                 val meta = metaByTarget[conv.id]
                 val statusFlags = meta?.status.orEmpty().split(",").toSet()
                 val pinned = if (meta != null) "pinned" in statusFlags else conv.pinned
@@ -93,32 +171,14 @@ data class CollTalkUiState(
                 val readCleared = meta != null && "read" in statusFlags
                 val forceUnread = meta != null && "unread" in statusFlags
 
-                val latestCloud = cloudMessages.lastOrNull { it.conversationId == conv.id }
-                val preview = when {
-                    latestCloud != null && latestCloud.attachmentType != "none" ->
-                        "Shared ${latestCloud.attachmentTitle.ifBlank { latestCloud.attachmentType }}"
-                    latestCloud != null -> latestCloud.text
-                    else -> conv.lastPreview
-                }
-                val timeStr = if (latestCloud != null) formatShortTime(latestCloud.createdAt?.toDate()) else conv.timestampLabel
-                val senderPrefix = if (latestCloud != null) "You" else conv.lastSenderPrefix
-
                 conv.copy(
                     pinned = pinned,
                     muted = muted,
                     archived = archived,
                     unreadCount = when {
                         forceUnread -> maxOf(1, conv.unreadCount)
-                        readCleared || latestCloud != null -> 0
+                        readCleared -> 0
                         else -> conv.unreadCount
-                    },
-                    lastPreview = preview,
-                    lastSenderPrefix = senderPrefix,
-                    timestampLabel = timeStr,
-                    origin = if (latestCloud != null || conv.origin == DataOrigin.CONNECTED_CLOUD) {
-                        DataOrigin.CONNECTED_CLOUD
-                    } else {
-                        DataOrigin.DEMO_DATA
                     }
                 )
             }
@@ -127,38 +187,44 @@ data class CollTalkUiState(
 
     val exploreFeed: List<ExploreItem>
         get() {
-            val cloudFeed = cloudPosts.map { post ->
-                ExploreItem(
-                    id = post.id,
-                    authorName = post.authorName,
-                    authorHandle = post.authorHandle,
-                    institution = post.institution,
-                    verification = if (profile.verificationStatus == "Verified") VerificationTier.STUDENT else VerificationTier.NONE,
-                    category = post.category,
-                    caption = post.caption,
-                    timeAgo = formatShortTime(post.createdAt?.toDate()),
-                    visual = mapMediaKey(post.mediaKey),
-                    mediaBadge = if (post.category == "Projects") "PROJECT" else "",
-                    likesCount = post.likesCount.toInt() + if (post.id in localLikes) 1 else 0,
-                    comments = localComments[post.id].orEmpty(),
-                    repoLink = post.repoLink,
-                    skills = post.skills,
-                    origin = DataOrigin.CONNECTED_CLOUD
-                )
-            }
-            val demoFeed = DemoDataAdapter.exploreItems.map { item ->
-                item.copy(
-                    likesCount = item.likesCount + if (item.id in localLikes) 1 else 0,
-                    comments = item.comments + localComments[item.id].orEmpty()
-                )
-            }
+            val cloudFeed = sharedPosts
+                .filter { it.authorId !in blockedUserIds }
+                .map { post ->
+                    ExploreItem(
+                        id = post.id,
+                        authorName = post.authorName.ifBlank { "CollTalk Member" },
+                        authorHandle = post.authorHandle.ifBlank { "member" },
+                        institution = post.institution.ifBlank { "Campus Network" },
+                        verification = VerificationTier.NONE,
+                        category = post.category,
+                        caption = post.caption,
+                        timeAgo = formatShortTime(post.createdAt?.toDate()),
+                        visual = mapMediaKey(post.mediaKey),
+                        mediaBadge = if (post.category == "Projects") "PROJECT" else "",
+                        likesCount = post.reactionCount.toInt() + if (post.id in localLikes) 1 else 0,
+                        comments = localComments[post.id].orEmpty(),
+                        repoLink = post.repoLink,
+                        skills = post.skills,
+                        origin = DataOrigin.CONNECTED_CLOUD
+                    )
+                }
+            val demoFeed = if (FeatureFlags.includeDemoDataFallback) {
+                DemoDataAdapter.exploreItems.map { item ->
+                    item.copy(
+                        likesCount = item.likesCount + if (item.id in localLikes) 1 else 0,
+                        comments = item.comments + localComments[item.id].orEmpty()
+                    )
+                }
+            } else emptyList()
             return cloudFeed + demoFeed
         }
 
     val notifications: List<AppNotificationItem>
-        get() = DemoDataAdapter.notifications.map { n ->
-            if (n.id in localNotificationsRead) n.copy(unread = false) else n
-        }
+        get() = if (FeatureFlags.includeDemoDataFallback) {
+            DemoDataAdapter.notifications.map { n ->
+                if (n.id in localNotificationsRead) n.copy(unread = false) else n
+            }
+        } else emptyList()
 
     val unreadNotificationCount: Int
         get() = notifications.count { it.unread }
@@ -178,14 +244,17 @@ private fun mapMediaKey(key: String): MediaVisualType = when (key.lowercase()) {
     else -> MediaVisualType.PHOTO_HACKATHON
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CollTalkViewModel(
     private val repository: CollTalkRepository,
     private val currentUserId: String,
     private val userDisplayName: String?,
-    private val userEmail: String?
+    private val userEmail: String?,
+    private val storageRepository: StorageRepository = StorageRepository()
 ) : ViewModel() {
 
-    private val _localState = MutableStateFlow(CollTalkUiState())
+    private val _localState = MutableStateFlow(CollTalkUiState(currentUserId = currentUserId))
+    private val _activeConversationId = MutableStateFlow<String?>(null)
 
     private val profileFlow: Flow<UserProfileDoc?> = repository.observeProfile(currentUserId)
         .catch { error ->
@@ -193,13 +262,48 @@ class CollTalkViewModel(
             emit(null)
         }
 
-    private val messagesFlow: Flow<List<ChatMessageDoc>> = repository.observeMessages(currentUserId)
+    private val discoverableFlow: Flow<List<PublicProfileDoc>> = repository.observeDiscoverableProfiles()
         .catch { error ->
-            handleStreamError("messages", error)
+            handleStreamError("publicProfiles", error)
             emit(emptyList())
         }
 
-    private val postsFlow: Flow<List<SocialPostDoc>> = repository.observePosts(currentUserId)
+    private val blockedFlow: Flow<List<BlockedUserDoc>> = repository.observeBlockedUsers(currentUserId)
+        .catch { error ->
+            handleStreamError("blocks", error)
+            emit(emptyList())
+        }
+
+    private val conversationsFlow: Flow<List<ConversationDoc>> = repository.observeSharedConversations(currentUserId)
+        .catch { error ->
+            handleStreamError("conversations", error)
+            emit(emptyList())
+        }
+
+    private val activeMessagesFlow: Flow<List<SharedMessageDoc>> = _activeConversationId
+        .flatMapLatest { convId ->
+            if (convId.isNullOrBlank() || isDemoOnlyConversation(convId)) {
+                flowOf(emptyList())
+            } else {
+                repository.observeConversationMessages(convId)
+                    .catch { error ->
+                        handleStreamError("messages", error)
+                        emit(emptyList())
+                    }
+            }
+        }
+
+    private val activeReceiptsFlow: Flow<List<ConversationReceiptDoc>> = _activeConversationId
+        .flatMapLatest { convId ->
+            if (convId.isNullOrBlank() || isDemoOnlyConversation(convId)) {
+                flowOf(emptyList())
+            } else {
+                repository.observeConversationReceipts(convId)
+                    .catch { emit(emptyList()) }
+            }
+        }
+
+    private val postsFlow: Flow<List<SharedPostDoc>> = repository.observeSharedPosts()
         .catch { error ->
             handleStreamError("posts", error)
             emit(emptyList())
@@ -211,27 +315,43 @@ class CollTalkViewModel(
             emit(emptyList())
         }
 
-    val uiState: StateFlow<CollTalkUiState> = combine(
+    private val primaryCloudFlow = combine(
         profileFlow,
-        messagesFlow,
-        postsFlow,
+        discoverableFlow,
+        blockedFlow,
+        conversationsFlow,
+        postsFlow
+    ) { profile, users, blocks, convs, posts ->
+        PrimaryCloudBundle(profile, users, blocks.map { it.blockedUid }.toSet(), convs, posts)
+    }
+
+    val uiState: StateFlow<CollTalkUiState> = combine(
+        primaryCloudFlow,
+        activeMessagesFlow,
+        activeReceiptsFlow,
         recordsFlow,
         _localState
-    ) { profile, messages, posts, records, local ->
+    ) { primary, activeMsgs, receipts, records, local ->
         local.copy(
             isLoading = false,
-            profile = profile ?: local.profile.copy(
+            currentUserId = currentUserId,
+            profile = primary.profile ?: local.profile.copy(
                 userId = currentUserId,
                 fullName = userDisplayName?.takeIf { it.isNotBlank() } ?: local.profile.fullName
             ),
-            cloudMessages = messages,
-            cloudPosts = posts,
+            discoverableUsers = primary.users.filter { it.uid !in primary.blockedUids },
+            blockedUserIds = primary.blockedUids,
+            sharedConversations = primary.conversations,
+            activeConversationId = _activeConversationId.value,
+            activeSharedMessages = activeMsgs,
+            activeReceipts = receipts,
+            sharedPosts = primary.posts,
             records = records
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = CollTalkUiState(isLoading = true)
+        initialValue = CollTalkUiState(isLoading = true, currentUserId = currentUserId)
     )
 
     init {
@@ -240,6 +360,14 @@ class CollTalkViewModel(
                 _localState.update { it.copy(errorMessage = err.localizedMessage) }
             }
         }
+    }
+
+    private fun isDemoOnlyConversation(conversationId: String): Boolean {
+        return DemoDataAdapter.conversations.any { it.id == conversationId }
+    }
+
+    fun selectActiveConversation(conversationId: String?) {
+        _activeConversationId.value = conversationId
     }
 
     private fun handleStreamError(streamName: String, error: Throwable) {
@@ -266,33 +394,93 @@ class CollTalkViewModel(
 
     fun messagesForConversation(conversationId: String): List<UiChatMessage> {
         val state = uiState.value
+        val usersByUid = state.discoverableUsers.associateBy { it.uid }
+
+        if (!isDemoOnlyConversation(conversationId)) {
+            return state.activeSharedMessages
+                .filter { it.conversationId == conversationId }
+                .map { doc ->
+                    // Authoritative ownership check: senderId == currentUserId (NEVER client fromSelf)
+                    val ownedByMe = doc.isOwnedBy(currentUserId)
+                    val senderDisplay = if (ownedByMe) {
+                        state.profile.fullName
+                    } else {
+                        usersByUid[doc.senderId]?.displayName?.ifBlank { "@${usersByUid[doc.senderId]?.username}" }
+                            ?: "CollTalk Member"
+                    }
+                    val firstReaction = doc.reactions[currentUserId]
+                        ?: doc.reactions.values.firstOrNull()
+                        ?: state.localReactions[doc.id].orEmpty()
+
+                    UiChatMessage(
+                        id = doc.id,
+                        conversationId = doc.conversationId,
+                        senderName = senderDisplay,
+                        senderColor = if (ownedByMe) Color(0xFF4338CA) else Color(0xFF0D9488),
+                        text = if (doc.deleted) "This message was deleted" else doc.text,
+                        timeLabel = formatShortTime(doc.createdAt?.toDate()),
+                        fromSelf = ownedByMe,
+                        delivered = doc.createdAt != null,
+                        read = state.activeReceipts.any { it.uid != currentUserId && it.lastReadMessageId == doc.id },
+                        attachmentType = if (doc.messageType == "text") "none" else doc.messageType,
+                        attachmentTitle = doc.attachmentTitle,
+                        attachmentSubtitle = doc.attachmentSubtitle,
+                        attachmentRefId = doc.attachmentRefId,
+                        replyToText = doc.replyToPreview,
+                        reaction = firstReaction,
+                        origin = DataOrigin.CONNECTED_CLOUD
+                    )
+                }
+        }
+
+        // Demo conversation (DEBUG mode only)
         val demo = DemoDataAdapter.seedMessagesByConversation[conversationId].orEmpty().map { msg ->
             val react = state.localReactions[msg.id] ?: msg.reaction
             msg.copy(reaction = react)
         }
-        val cloud = state.cloudMessages
-            .filter { it.conversationId == conversationId }
-            .map { doc ->
-                UiChatMessage(
-                    id = doc.id,
-                    conversationId = doc.conversationId,
-                    senderName = doc.senderName,
-                    senderColor = Color(0xFF4338CA),
-                    text = doc.text,
-                    timeLabel = formatShortTime(doc.createdAt?.toDate()),
-                    fromSelf = doc.fromSelf,
-                    delivered = true,
-                    read = true,
-                    attachmentType = doc.attachmentType,
-                    attachmentTitle = doc.attachmentTitle,
-                    attachmentSubtitle = doc.attachmentSubtitle,
-                    attachmentRefId = doc.attachmentRefId,
-                    replyToText = doc.replyToText,
-                    reaction = state.localReactions[doc.id] ?: doc.reaction,
-                    origin = DataOrigin.CONNECTED_CLOUD
-                )
+        val extra = state.demoFallbackMessages[conversationId].orEmpty()
+        return demo + extra
+    }
+
+    fun startDirectChatWithUser(peer: PublicProfileDoc, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            repository.startOrGetDirectConversation(peer)
+                .onSuccess { convId ->
+                    _activeConversationId.value = convId
+                    showToast("Opened real-time chat with ${peer.displayName}")
+                    onCreated(convId)
+                }
+                .onFailure { err ->
+                    showToast("Cannot start chat: ${err.localizedMessage ?: "Permission denied"}")
+                }
+        }
+    }
+
+    fun createSharedConversation(
+        title: String,
+        kind: ChatKind,
+        memberUids: List<String> = emptyList(),
+        onCreated: (String) -> Unit
+    ) {
+        val type = when (kind) {
+            ChatKind.CHANNEL -> "channel"
+            ChatKind.COMMUNITY -> "community"
+            else -> "group"
+        }
+        viewModelScope.launch {
+            repository.createSharedGroupOrChannel(
+                title = title,
+                type = type,
+                memberUids = memberUids,
+                institutionId = uiState.value.profile.institutionId
+            ).onSuccess { convId ->
+                _activeConversationId.value = convId
+                showToast("Created $title · Cloud synced")
+                onCreated(convId)
+            }.onFailure { err ->
+                showToast("Could not create conversation: ${err.localizedMessage ?: "Error"}")
             }
-        return demo + cloud
+        }
     }
 
     fun sendChatMessage(
@@ -302,21 +490,90 @@ class CollTalkViewModel(
         attachmentTitle: String? = null,
         attachmentSubtitle: String? = null,
         attachmentRefId: String? = null,
-        replyToText: String? = null
+        replyToText: String? = null,
+        attachmentUrl: String? = null
     ) {
-        val sender = uiState.value.profile.fullName
-        viewModelScope.launch {
-            repository.sendMessage(
+        if (isDemoOnlyConversation(conversationId)) {
+            val localMsg = UiChatMessage(
+                id = "demo_local_${System.currentTimeMillis()}",
                 conversationId = conversationId,
-                senderName = sender,
-                text = text,
+                senderName = uiState.value.profile.fullName,
+                senderColor = Color(0xFF4338CA),
+                text = text.trim(),
+                timeLabel = "Just now",
+                fromSelf = true,
                 attachmentType = attachmentType,
+                attachmentTitle = attachmentTitle.orEmpty(),
+                attachmentSubtitle = attachmentSubtitle.orEmpty(),
+                attachmentRefId = attachmentRefId.orEmpty(),
+                replyToText = replyToText.orEmpty(),
+                origin = DataOrigin.DEMO_DATA
+            )
+            _localState.update { state ->
+                val list = state.demoFallbackMessages[conversationId].orEmpty() + localMsg
+                state.copy(demoFallbackMessages = state.demoFallbackMessages + (conversationId to list))
+            }
+            return
+        }
+
+        val messageType = if (attachmentType == "none") "text" else attachmentType
+        viewModelScope.launch {
+            repository.sendSharedMessage(
+                conversationId = conversationId,
+                text = text,
+                messageType = messageType,
+                attachmentUrl = attachmentUrl,
                 attachmentTitle = attachmentTitle,
                 attachmentSubtitle = attachmentSubtitle,
                 attachmentRefId = attachmentRefId,
-                replyToText = replyToText
+                replyToPreview = replyToText
             ).onFailure { err ->
-                showToast("Could not send message: ${err.localizedMessage ?: "Network error"}")
+                showToast("Failed to send message: ${err.localizedMessage ?: "Check connection"}")
+            }
+        }
+    }
+
+    fun uploadAndSendChatMedia(context: Context, conversationId: String, uri: Uri) {
+        viewModelScope.launch {
+            _localState.update { it.copy(uploadProgress = 0.05f) }
+            storageRepository.uploadChatAttachment(
+                context = context,
+                conversationId = conversationId,
+                uri = uri,
+                onProgress = { p -> _localState.update { it.copy(uploadProgress = p) } }
+            ).onSuccess { result ->
+                _localState.update { it.copy(uploadProgress = null) }
+                val type = if (result.mimeType.startsWith("image/")) "image" else "pdf"
+                sendChatMessage(
+                    conversationId = conversationId,
+                    text = if (type == "image") "Shared a photo: ${result.fileName}" else "Shared ${result.fileName}",
+                    attachmentType = type,
+                    attachmentTitle = result.fileName,
+                    attachmentSubtitle = "${(result.sizeBytes / 1024).coerceAtLeast(1)} KB · ${result.mimeType}",
+                    attachmentUrl = result.downloadUrl
+                )
+                showToast("Uploaded ${result.fileName}")
+            }.onFailure { err ->
+                _localState.update { it.copy(uploadProgress = null) }
+                showToast("Upload failed: ${err.localizedMessage ?: "Ensure Cloud Storage is enabled"}")
+            }
+        }
+    }
+
+    fun uploadProfilePhoto(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _localState.update { it.copy(uploadProgress = 0.05f) }
+            storageRepository.uploadProfileImage(
+                context = context,
+                uri = uri,
+                onProgress = { p -> _localState.update { it.copy(uploadProgress = p) } }
+            ).onSuccess { result ->
+                _localState.update { it.copy(uploadProgress = null) }
+                repository.updateProfile(profileImageUrl = result.downloadUrl)
+                showToast("Profile photo updated")
+            }.onFailure { err ->
+                _localState.update { it.copy(uploadProgress = null) }
+                showToast("Photo upload failed: ${err.localizedMessage ?: "Storage error"}")
             }
         }
     }
@@ -325,9 +582,9 @@ class CollTalkViewModel(
         _localState.update {
             it.copy(localReactions = it.localReactions + (message.id to emoji))
         }
-        if (message.origin == DataOrigin.CONNECTED_CLOUD) {
+        if (message.origin == DataOrigin.CONNECTED_CLOUD && !isDemoOnlyConversation(message.conversationId)) {
             viewModelScope.launch {
-                repository.reactToMessage(message.id, emoji)
+                repository.reactToSharedMessage(message.conversationId, message.id, emoji)
             }
         }
     }
@@ -387,46 +644,30 @@ class CollTalkViewModel(
         }
     }
 
-    fun startNewConversation(name: String, kind: ChatKind): ConversationItem {
-        val id = "conv_custom_${System.currentTimeMillis()}"
-        val newConv = ConversationItem(
-            id = id,
-            name = name.trim().ifEmpty { "New Study Group" },
-            avatarTag = if (kind == ChatKind.PERSONAL) "person" else if (kind == ChatKind.CHANNEL) "school" else "group",
-            avatarColorHex = 0xFFEEF2FF,
-            kind = kind,
-            lastPreview = "Conversation created · Cloud synced",
-            timestampLabel = "Just now",
-            membersSummary = if (kind == ChatKind.PERSONAL) "Direct Message" else "Active CollTalk space",
-            folderTags = listOf(if (kind == ChatKind.PERSONAL) "Personal" else if (kind == ChatKind.CHANNEL) "Channels" else "Communities"),
-            origin = DataOrigin.CONNECTED_CLOUD
-        )
-        _localState.update { it.copy(customConversations = listOf(newConv) + it.customConversations) }
-        showToast("Created ${newConv.name}")
-        return newConv
-    }
-
     fun createSocialPost(
         category: String,
         caption: String,
         mediaKey: String,
         repoLink: String,
-        skillsText: String
+        skillsText: String,
+        mediaUrl: String? = null
     ) {
         val prof = uiState.value.profile
         val parsedSkills = skillsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(10)
         viewModelScope.launch {
-            repository.createPost(
+            repository.createSharedPost(
                 authorName = prof.fullName,
                 authorHandle = prof.username,
                 institution = prof.institution,
+                institutionId = prof.institutionId.ifBlank { "inst_du" },
                 category = category,
                 caption = caption,
                 mediaKey = mediaKey,
+                mediaUrl = mediaUrl,
                 repoLink = repoLink,
                 skills = parsedSkills
             ).onSuccess {
-                showToast("Post published to Explore & Cloud")
+                showToast("Post published to shared Explore feed")
             }.onFailure { err ->
                 showToast("Failed to publish post: ${err.localizedMessage ?: "Error"}")
             }
@@ -434,9 +675,16 @@ class CollTalkViewModel(
     }
 
     fun toggleLikePost(postId: String) {
+        val alreadyLiked = postId in _localState.value.localLikes
         _localState.update { state ->
-            val updated = if (postId in state.localLikes) state.localLikes - postId else state.localLikes + postId
+            val updated = if (alreadyLiked) state.localLikes - postId else state.localLikes + postId
             state.copy(localLikes = updated)
+        }
+        val isCloudPost = uiState.value.sharedPosts.any { it.id == postId }
+        if (isCloudPost) {
+            viewModelScope.launch {
+                repository.toggleSharedPostReaction(postId, alreadyLiked)
+            }
         }
     }
 
@@ -448,7 +696,43 @@ class CollTalkViewModel(
             val current = state.localComments[postId].orEmpty()
             state.copy(localComments = state.localComments + (postId to (current + (author to clean))))
         }
+        val isCloudPost = uiState.value.sharedPosts.any { it.id == postId }
+        if (isCloudPost) {
+            viewModelScope.launch {
+                repository.addSharedPostComment(postId, author, clean)
+            }
+        }
         showToast("Comment added")
+    }
+
+    fun blockUser(targetUid: String, displayName: String) {
+        viewModelScope.launch {
+            repository.blockUser(targetUid, "Blocked from app").onSuccess {
+                showToast("Blocked $displayName — communication restricted")
+            }.onFailure { err ->
+                showToast("Could not block user: ${err.localizedMessage ?: "Error"}")
+            }
+        }
+    }
+
+    fun unblockUser(targetUid: String) {
+        viewModelScope.launch {
+            repository.unblockUser(targetUid).onSuccess {
+                showToast("User unblocked")
+            }
+        }
+    }
+
+    fun deleteAccount(context: Context, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            repository.deleteAccountCompletely(context, uiState.value.profile.username)
+                .onSuccess {
+                    onDeleted()
+                }
+                .onFailure { err ->
+                    showToast("Account deletion requires recent sign-in: ${err.localizedMessage ?: "Sign out and sign in again"}")
+                }
+        }
     }
 
     fun toggleSaved(targetId: String, title: String, subtitle: String, category: String) {
@@ -493,6 +777,7 @@ class CollTalkViewModel(
 
     fun registerForEvent(event: CampusEventItem, teamName: String) {
         viewModelScope.launch {
+            repository.submitSharedEventRegistration(event.id, teamName)
             repository.upsertRecord(
                 recordId = "event_${event.id}",
                 recordType = RecordTypes.EVENT_REGISTRATION,
@@ -500,10 +785,10 @@ class CollTalkViewModel(
                 title = event.title,
                 subtitle = "${event.dateLabel} · ${event.venue}",
                 category = event.category,
-                status = "Registered (Demo)",
+                status = "Registered",
                 notes = teamName.ifBlank { "Individual entry" }
             ).onSuccess {
-                showToast("Registered for ${event.title} (Saved to My Events)")
+                showToast("Registered for ${event.title}")
             }
         }
     }
@@ -517,16 +802,17 @@ class CollTalkViewModel(
                 title = opportunity.title,
                 subtitle = "${opportunity.organization} · ${opportunity.mode}",
                 category = opportunity.category,
-                status = "Saved Application (Demo)",
+                status = "Submitted",
                 notes = note.ifBlank { "Submitted academic portfolio" }
             ).onSuccess {
-                showToast("Demo application recorded in My Applications")
+                showToast("Application saved in My Applications")
             }
         }
     }
 
     fun applyToProject(project: ProjectItem, role: String, pitch: String) {
         viewModelScope.launch {
+            repository.submitSharedProjectApplication(project.id, role, pitch)
             repository.upsertRecord(
                 recordId = "proj_${project.id}",
                 recordType = RecordTypes.PROJECT_APPLICATION,
@@ -534,7 +820,7 @@ class CollTalkViewModel(
                 title = project.title,
                 subtitle = "Role: $role",
                 category = project.category,
-                status = "Request Sent",
+                status = "Pending Review",
                 notes = pitch.ifBlank { "Interested in collaborating on ${project.title}" }
             ).onSuccess {
                 showToast("Join request sent for ${project.title}")
@@ -568,7 +854,7 @@ class CollTalkViewModel(
                 title = "$eventName → ${sponsor.name}",
                 subtitle = sponsor.industry,
                 category = "Sponsorship",
-                status = "Draft Proposal Saved",
+                status = "Proposal Saved",
                 notes = details
             ).onSuccess {
                 showToast("Sponsorship proposal saved for ${sponsor.name}")
@@ -595,6 +881,11 @@ class CollTalkViewModel(
 
     fun submitVerificationRequest(institutionalEmail: String, enrollmentId: String) {
         viewModelScope.launch {
+            repository.submitSharedVerificationRequest(
+                requestedRole = uiState.value.profile.requestedRole.ifBlank { uiState.value.profile.role },
+                institutionalEmail = institutionalEmail,
+                enrollmentId = enrollmentId
+            )
             repository.upsertRecord(
                 recordId = "verify_current",
                 recordType = RecordTypes.VERIFICATION_REQUEST,
@@ -604,15 +895,15 @@ class CollTalkViewModel(
                 category = uiState.value.profile.role,
                 status = "Pending Review",
                 notes = "Enrollment Ref: ${enrollmentId.trim()}"
-            )
-            repository.updateProfile(verificationStatus = "Pending Verification").onSuccess {
-                showToast("Verification submitted — status is now Pending Verification")
+            ).onSuccess {
+                showToast("Verification submitted for trusted review")
             }
         }
     }
 
-    fun submitReport(targetTitle: String, reason: String) {
+    fun submitReport(targetTitle: String, reason: String, targetType: String = "post") {
         viewModelScope.launch {
+            repository.submitSharedReport(targetType = targetType, targetId = targetTitle.take(60), reason = reason)
             repository.upsertRecord(
                 recordId = "report_${System.currentTimeMillis()}",
                 recordType = RecordTypes.REPORT,
@@ -622,7 +913,7 @@ class CollTalkViewModel(
                 category = "Safety",
                 status = "Logged for Moderation"
             ).onSuccess {
-                showToast("Report submitted confidentially for review")
+                showToast("Report submitted confidentially to moderation queue")
             }
         }
     }
@@ -647,7 +938,8 @@ class CollTalkViewModel(
                 programme = programme,
                 graduationYear = graduationYear,
                 interests = interests,
-                onboardingCompleted = true
+                onboardingCompleted = true,
+                tosAccepted = true
             ).onSuccess {
                 showToast("Welcome to CollTalk!")
             }.onFailure { err ->
@@ -665,7 +957,7 @@ class CollTalkViewModel(
         githubUrl: String,
         skillsCsv: String
     ) {
-        val parsedSkills = skillsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(20)
+        val parsedSkills = skillsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(10)
         viewModelScope.launch {
             repository.updateProfile(
                 fullName = fullName,
@@ -706,3 +998,11 @@ class CollTalkViewModel(
         _localState.update { it.copy(localNotificationsRead = it.localNotificationsRead + id) }
     }
 }
+
+private data class PrimaryCloudBundle(
+    val profile: UserProfileDoc?,
+    val users: List<PublicProfileDoc>,
+    val blockedUids: Set<String>,
+    val conversations: List<ConversationDoc>,
+    val posts: List<SharedPostDoc>
+)

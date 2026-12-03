@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -40,6 +44,7 @@ fun ConversationScreen(
     conversation: ConversationItem,
     messages: List<UiChatMessage>,
     showBackButton: Boolean = true,
+    uploadProgress: Float? = null,
     onBack: () -> Unit,
     onSendMessage: (
         text: String,
@@ -49,12 +54,25 @@ fun ConversationScreen(
         attachmentRefId: String?,
         replyToText: String?
     ) -> Unit,
+    onUploadMedia: (Uri) -> Unit = {},
     onReactToMessage: (UiChatMessage, String) -> Unit,
     onOpenProject: (String) -> Unit,
     onOpenOpportunity: (String) -> Unit
 ) {
     if (showBackButton) {
         BackHandler(onBack = onBack)
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) onUploadMedia(uri)
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) onUploadMedia(uri)
     }
 
     val ext = LocalCollTalkColors.current
@@ -454,11 +472,25 @@ fun ConversationScreen(
             ) {
                 Text("Share in ${conversation.name}", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Share rich CollTalk academic cards or documents directly into the chat.",
+                    "Upload real photos/PDFs to Firebase Cloud Storage or share rich CollTalk academic cards.",
                     style = MaterialTheme.typography.bodySmall,
                     color = ext.textSecondary
                 )
+                if (uploadProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { uploadProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Spacer(Modifier.height(4.dp))
+                AttachmentOptionItem(Icons.Outlined.PhotoLibrary, "Upload Photo (Android Photo Picker)", "Zero-permission secure photo upload to Cloud Storage") {
+                    showAttachmentSheet = false
+                    photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+                AttachmentOptionItem(Icons.Outlined.UploadFile, "Upload PDF Document", "Pick a real PDF from device storage") {
+                    showAttachmentSheet = false
+                    documentPickerLauncher.launch(arrayOf("application/pdf"))
+                }
                 val project = DemoDataAdapter.projects.first()
                 AttachmentOptionItem(Icons.Outlined.Layers, "Share Project: ${project.title}", "Rich Project Marketplace preview card") {
                     onSendMessage("Shared ${project.title} from Project Marketplace", "project", project.title, project.category, project.id, null)
@@ -467,10 +499,6 @@ fun ConversationScreen(
                 val opp = DemoDataAdapter.opportunities.first()
                 AttachmentOptionItem(Icons.Outlined.WorkOutline, "Share Opportunity: ${opp.title}", "Rich Career Hub preview card") {
                     onSendMessage("Check out this opportunity: ${opp.title}", "opportunity", opp.title, "${opp.organization} · ${opp.mode}", opp.id, null)
-                    showAttachmentSheet = false
-                }
-                AttachmentOptionItem(Icons.Outlined.Description, "Attach PDF: Lab_Notes_2027.pdf", "1.6 MB · Academic Document") {
-                    onSendMessage("Uploaded Lab_Notes_2027.pdf", "pdf", "Lab_Notes_2027.pdf", "1.6 MB · PDF document", null, null)
                     showAttachmentSheet = false
                 }
                 Spacer(Modifier.height(12.dp))

@@ -2,12 +2,10 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.data.firebase.FcmTokenManager
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
-import com.example.data.model.ChatMessageDoc
-import com.example.data.model.SocialPostDoc
-import com.example.data.model.UserProfileDoc
-import com.example.data.model.UserRecordDoc
+import com.example.data.model.*
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -15,6 +13,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +22,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 class CollTalkRepository(
     private val db: FirebaseFirestore,
@@ -36,11 +36,15 @@ class CollTalkRepository(
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ?: throw IllegalStateException("User must be signed in before accessing Firestore.")
     }
 
     private fun userDocRef(uid: String) = db.collection("users").document(uid)
+    private fun publicProfileRef(uid: String) = db.collection("publicProfiles").document(uid)
 
+    // =========================================================================
+    // 1. PRIVATE PROFILE + PUBLIC DISCOVERY PROFILE + USERNAME RESERVATION
+    // =========================================================================
     fun observeProfile(userId: String): Flow<UserProfileDoc?> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Session user mismatch" }
@@ -51,9 +55,7 @@ class CollTalkRepository(
                 .map { snap ->
                     if (snap.exists()) {
                         snap.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    } else {
-                        null
-                    }
+                    } else null
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.GET, path, uid)
@@ -62,16 +64,17 @@ class CollTalkRepository(
         )
     }
 
-    fun observeMessages(userId: String): Flow<List<ChatMessageDoc>> = flow {
+    fun observeDiscoverableProfiles(): Flow<List<PublicProfileDoc>> = flow {
         val uid = requireUserId()
-        check(uid == userId) { "Session user mismatch" }
-        val path = "users/$uid/messages"
+        val path = "publicProfiles"
         emitAll(
-            userDocRef(uid).collection("messages")
+            db.collection("publicProfiles")
+                .whereEqualTo("discoverable", true)
+                .limit(100)
                 .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(ChatMessageDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                .map { snap ->
+                    snap.toObjects(PublicProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.uid.isNotBlank() && it.uid != uid }
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.LIST, path, uid)
@@ -80,16 +83,15 @@ class CollTalkRepository(
         )
     }
 
-    fun observePosts(userId: String): Flow<List<SocialPostDoc>> = flow {
+    fun observeBlockedUsers(userId: String): Flow<List<BlockedUserDoc>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Session user mismatch" }
-        val path = "users/$uid/posts"
+        val path = "users/$uid/blocks"
         emitAll(
-            userDocRef(uid).collection("posts")
+            userDocRef(uid).collection("blocks")
                 .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(SocialPostDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                .map { snap ->
+                    snap.toObjects(BlockedUserDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.LIST, path, uid)
@@ -116,17 +118,471 @@ class CollTalkRepository(
         )
     }
 
-    private fun handleFlowError(error: Throwable, op: OperationType, path: String, uid: String) {
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-            handleFirestoreError(exceptionToLog, op, path)
+    // =========================================================================
+    // 2. REAL-TIME MULTI-USER SHARED CONVERSATIONS & MESSAGES
+    // =========================================================================
+    fun observeSharedConversations(userId: String): Flow<List<ConversationDoc>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        val path = "conversations"
+        emitAll(
+            db.collection("conversations")
+                .whereArrayContains("memberIds", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ConversationDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { (it.lastMessageAt ?: it.updatedAt)?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeConversationMessages(conversationId: String): Flow<List<SharedMessageDoc>> = flow {
+        val uid = requireUserId()
+        val path = "conversations/$conversationId/messages"
+        emitAll(
+            db.collection("conversations")
+                .document(conversationId)
+                .collection("messages")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .limitToLast(150)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(SharedMessageDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeConversationReceipts(conversationId: String): Flow<List<ConversationReceiptDoc>> = flow {
+        val uid = requireUserId()
+        val path = "conversations/$conversationId/receipts"
+        emitAll(
+            db.collection("conversations")
+                .document(conversationId)
+                .collection("receipts")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ConversationReceiptDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun startOrGetDirectConversation(peer: PublicProfileDoc): Result<String> {
+        val uid = requireUserId()
+        val convId = ConversationIdFactory.directId(uid, peer.uid)
+        val path = "conversations/$convId"
+        return try {
+            val convRef = db.collection("conversations").document(convId)
+            val existing = convRef.get().await()
+            if (!existing.exists()) {
+                val batch = db.batch()
+                val now = FieldValue.serverTimestamp()
+                batch.set(
+                    convRef,
+                    mapOf(
+                        "conversationId" to convId,
+                        "type" to "direct",
+                        "title" to peer.displayName.ifBlank { peer.username }.take(120),
+                        "createdBy" to uid,
+                        "memberIds" to listOf(uid, peer.uid).sorted(),
+                        "lastMessagePreview" to "Started conversation",
+                        "lastMessageSenderId" to uid,
+                        "status" to "active",
+                        "createdAt" to now,
+                        "updatedAt" to now
+                    )
+                )
+                batch.set(
+                    convRef.collection("members").document(uid),
+                    mapOf(
+                        "uid" to uid,
+                        "role" to "owner",
+                        "joinedAt" to now,
+                        "notificationPreference" to "all",
+                        "membershipStatus" to "active"
+                    )
+                )
+                batch.set(
+                    convRef.collection("members").document(peer.uid),
+                    mapOf(
+                        "uid" to peer.uid,
+                        "role" to "member",
+                        "joinedAt" to now,
+                        "notificationPreference" to "all",
+                        "membershipStatus" to "active"
+                    )
+                )
+                batch.commit().await()
+            }
+            Result.success(convId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
         }
     }
 
+    suspend fun createSharedGroupOrChannel(
+        title: String,
+        type: String,
+        memberUids: List<String> = emptyList(),
+        institutionId: String = ""
+    ): Result<String> {
+        val uid = requireUserId()
+        val cleanType = if (type in listOf("group", "channel", "community")) type else "group"
+        val convId = "${cleanType}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "conversations/$convId"
+        return try {
+            val allMembers = (listOf(uid) + memberUids).distinct().take(100)
+            val convRef = db.collection("conversations").document(convId)
+            val batch = db.batch()
+            val now = FieldValue.serverTimestamp()
+            batch.set(
+                convRef,
+                mapOf<String, Any?>(
+                    "conversationId" to convId,
+                    "type" to cleanType,
+                    "title" to title.trim().take(120).ifEmpty { "New Study Group" },
+                    "createdBy" to uid,
+                    "memberIds" to allMembers,
+                    "institutionId" to institutionId.takeIf { it.isNotBlank() },
+                    "lastMessagePreview" to "Created $cleanType",
+                    "lastMessageSenderId" to uid,
+                    "status" to "active",
+                    "createdAt" to now,
+                    "updatedAt" to now
+                ).filterValues { it != null } as Map<String, Any>
+            )
+            allMembers.forEach { memberUid ->
+                batch.set(
+                    convRef.collection("members").document(memberUid),
+                    mapOf(
+                        "uid" to memberUid,
+                        "role" to if (memberUid == uid) "owner" else "member",
+                        "joinedAt" to now,
+                        "notificationPreference" to "all",
+                        "membershipStatus" to "active"
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(convId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendSharedMessage(
+        conversationId: String,
+        text: String,
+        messageType: String = "text",
+        attachmentUrl: String? = null,
+        attachmentTitle: String? = null,
+        attachmentSubtitle: String? = null,
+        attachmentRefId: String? = null,
+        replyToMessageId: String? = null,
+        replyToPreview: String? = null
+    ): Result<String> {
+        val uid = requireUserId()
+        val msgRef = db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .document()
+        val path = msgRef.path
+        return try {
+            val trimmed = text.trim().take(4000)
+            require(trimmed.isNotEmpty()) { "Message cannot be empty" }
+            val safeType = if (messageType in listOf("text", "image", "pdf", "project", "opportunity", "event", "voice", "system")) {
+                messageType
+            } else "text"
+
+            val now = FieldValue.serverTimestamp()
+            val payload = mapOf<String, Any?>(
+                "conversationId" to conversationId,
+                "senderId" to uid,
+                "text" to trimmed,
+                "messageType" to safeType,
+                "replyToMessageId" to replyToMessageId?.take(128)?.takeIf { it.isNotBlank() },
+                "replyToPreview" to replyToPreview?.take(300)?.takeIf { it.isNotBlank() },
+                "attachmentUrl" to attachmentUrl?.take(1000)?.takeIf { it.isNotBlank() },
+                "attachmentTitle" to attachmentTitle?.take(160)?.takeIf { it.isNotBlank() },
+                "attachmentSubtitle" to attachmentSubtitle?.take(200)?.takeIf { it.isNotBlank() },
+                "attachmentRefId" to attachmentRefId?.take(64)?.takeIf { it.isNotBlank() },
+                "deleted" to false,
+                "createdAt" to now
+            ).filterValues { it != null } as Map<String, Any>
+
+            val batch = db.batch()
+            batch.set(msgRef, payload)
+            val previewText = when {
+                safeType == "image" -> "📷 Photo"
+                safeType != "text" && !attachmentTitle.isNullOrBlank() -> "Shared $attachmentTitle"
+                else -> trimmed.take(120)
+            }
+            batch.update(
+                db.collection("conversations").document(conversationId),
+                mapOf(
+                    "lastMessagePreview" to previewText,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageAt" to now,
+                    "updatedAt" to now
+                )
+            )
+            batch.commit().await()
+            Result.success(msgRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reactToSharedMessage(
+        conversationId: String,
+        messageId: String,
+        emoji: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val docRef = db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .document(messageId)
+        return try {
+            docRef.update("reactions.$uid", emoji.take(16)).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun editSharedMessage(
+        conversationId: String,
+        messageId: String,
+        newText: String
+    ): Result<Unit> {
+        val docRef = db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .document(messageId)
+        return try {
+            docRef.update(
+                mapOf(
+                    "text" to newText.trim().take(4000),
+                    "editedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun softDeleteSharedMessage(conversationId: String, messageId: String): Result<Unit> {
+        val docRef = db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .document(messageId)
+        return try {
+            docRef.update(
+                mapOf(
+                    "text" to "This message was deleted",
+                    "deleted" to true,
+                    "editedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTypingAndReadReceipt(
+        conversationId: String,
+        typing: Boolean,
+        lastReadMessageId: String? = null
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val receiptRef = db.collection("conversations")
+            .document(conversationId)
+            .collection("receipts")
+            .document(uid)
+        return try {
+            val now = FieldValue.serverTimestamp()
+            val payload = mapOf<String, Any?>(
+                "uid" to uid,
+                "typing" to typing,
+                "lastReadMessageId" to lastReadMessageId?.take(128),
+                "lastReadAt" to if (lastReadMessageId != null) now else null,
+                "updatedAt" to now
+            ).filterValues { it != null } as Map<String, Any>
+            receiptRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // 3. REAL SHARED SOCIAL FEED & EXPLORE POSTS
+    // =========================================================================
+    fun observeSharedPosts(): Flow<List<SharedPostDoc>> = flow {
+        val uid = requireUserId()
+        val path = "posts"
+        emitAll(
+            db.collection("posts")
+                .whereEqualTo("visibility", "public")
+                .limit(60)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(SharedPostDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.moderationStatus == "active" }
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun createSharedPost(
+        authorName: String,
+        authorHandle: String,
+        institution: String,
+        institutionId: String,
+        category: String,
+        caption: String,
+        mediaKey: String,
+        mediaUrl: String? = null,
+        repoLink: String = "",
+        skills: List<String> = emptyList(),
+        visibility: String = "public"
+    ): Result<String> {
+        val uid = requireUserId()
+        val docRef = db.collection("posts").document()
+        return try {
+            val trimmed = caption.trim().take(3000)
+            require(trimmed.isNotEmpty()) { "Post caption cannot be empty" }
+            val safeVis = if (visibility in listOf("public", "connections", "institution", "community", "private")) visibility else "public"
+            val now = FieldValue.serverTimestamp()
+            val payload = mapOf<String, Any?>(
+                "authorId" to uid,
+                "authorName" to authorName.trim().take(80).ifEmpty { "Student Researcher" },
+                "authorHandle" to authorHandle.trim().take(50).ifEmpty { "student" },
+                "institution" to institution.trim().take(120).ifEmpty { "University of Delhi" },
+                "institutionId" to institutionId.ifBlank { "inst_du" },
+                "category" to category.trim().take(40).ifEmpty { "Campus Life" },
+                "caption" to trimmed,
+                "mediaUrl" to mediaUrl?.take(1000)?.takeIf { it.isNotBlank() },
+                "mediaKey" to mediaKey.take(64),
+                "mediaType" to "image",
+                "repoLink" to repoLink.trim().take(200).takeIf { it.isNotEmpty() },
+                "skills" to skills.take(10),
+                "visibility" to safeVis,
+                "moderationStatus" to "active",
+                "commentCount" to 0L,
+                "reactionCount" to 0L,
+                "createdAt" to now,
+                "updatedAt" to now
+            ).filterValues { it != null } as Map<String, Any>
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleSharedPostReaction(postId: String, currentlyReacted: Boolean): Result<Unit> {
+        val uid = requireUserId()
+        val ref = db.collection("posts").document(postId).collection("reactions").document(uid)
+        return try {
+            if (currentlyReacted) {
+                ref.delete().await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "uid" to uid,
+                        "type" to "like",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSharedPostComment(postId: String, authorName: String, text: String): Result<Unit> {
+        val uid = requireUserId()
+        val ref = db.collection("posts").document(postId).collection("comments").document()
+        return try {
+            ref.set(
+                mapOf(
+                    "authorId" to uid,
+                    "authorName" to authorName.trim().take(80).ifEmpty { "Student" },
+                    "text" to text.trim().take(1000),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSharedPost(postId: String): Result<Unit> {
+        val ref = db.collection("posts").document(postId)
+        return try {
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // 4. PROFILE SYNC, BLOCKING, MODERATION, VERIFICATION & ACCOUNT DELETION
+    // =========================================================================
     suspend fun ensureProfileExists(
         displayName: String?,
         email: String?
@@ -137,37 +593,67 @@ class CollTalkRepository(
             docPath = "users/$uid"
             val ref = userDocRef(uid)
             val snap = ref.get().await()
-            if (!snap.exists()) {
-                val safeName = displayName?.trim()?.take(100)?.takeIf { it.isNotBlank() } ?: "Student Researcher"
-                val emailPrefix = email?.substringBefore("@")
-                    ?.lowercase()
-                    ?.replace(Regex("[^a-z0-9._]"), "")
-                    ?.take(30)
-                    ?.takeIf { it.length >= 3 }
-                    ?: "student.research"
+            val safeName = displayName?.trim()?.take(100)?.takeIf { it.isNotBlank() } ?: "Student Researcher"
+            val baseHandle = ConversationIdFactory.normalizeUsername(
+                email?.substringBefore("@").orEmpty()
+            ).takeIf { it.length >= 3 } ?: "student.${uid.take(6).lowercase()}"
 
-                val payload = mapOf(
+            if (!snap.exists()) {
+                val claimedUsername = reserveUniqueUsername(uid, baseHandle)
+                val now = FieldValue.serverTimestamp()
+                val privatePayload = mapOf(
                     "userId" to uid,
                     "fullName" to safeName,
-                    "username" to emailPrefix,
+                    "username" to claimedUsername,
                     "role" to "College Student",
+                    "requestedRole" to "College Student",
+                    "approvedRole" to "Unassigned",
                     "institution" to "University of Delhi",
+                    "institutionId" to "inst_du",
                     "campus" to "North Campus",
                     "faculty" to "Faculty of Technology",
                     "department" to "Department of Computer Science & Engineering",
                     "programme" to "B.Tech CSE",
                     "graduationYear" to "2028",
                     "bio" to "Computer Vision | AI | 3D Reconstruction",
-                    "githubUrl" to "https://github.com/$emailPrefix",
+                    "githubUrl" to "https://github.com/$claimedUsername",
                     "skills" to listOf("Python", "PyTorch", "OpenCV", "C++", "Kotlin"),
                     "interests" to listOf("Computer Vision", "3D Reconstruction", "Robotics", "AI"),
                     "verificationStatus" to "Unverified",
+                    "approvedVerificationStatus" to "Unverified",
                     "themeMode" to "system",
                     "onboardingCompleted" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+                    "discoverable" to true,
+                    "messagingAvailability" to "everyone",
+                    "tosAccepted" to true,
+                    "accountStatus" to "active",
+                    "createdAt" to now,
+                    "updatedAt" to now
                 )
-                ref.set(payload).await()
+                ref.set(privatePayload).await()
+                syncPublicProfileFromMap(uid, safeName, claimedUsername, "University of Delhi", "inst_du", "Faculty of Technology", "Department of Computer Science & Engineering", "B.Tech CSE", "Computer Vision | AI | 3D Reconstruction", "", listOf("Python", "PyTorch", "OpenCV"), listOf("Computer Vision", "Robotics"))
+            } else {
+                // Ensure publicProfiles/{uid} also exists for previously created accounts
+                val pubSnap = publicProfileRef(uid).get().await()
+                if (!pubSnap.exists()) {
+                    val existing = snap.toObject(UserProfileDoc::class.java)
+                    if (existing != null) {
+                        syncPublicProfileFromMap(
+                            uid = uid,
+                            displayName = existing.fullName,
+                            username = existing.username,
+                            institution = existing.institution,
+                            institutionId = existing.institutionId.ifBlank { "inst_du" },
+                            faculty = existing.faculty,
+                            department = existing.department,
+                            programme = existing.programme,
+                            bio = existing.bio,
+                            profileImageUrl = existing.profileImageUrl,
+                            skills = existing.skills,
+                            interests = existing.interests
+                        )
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -175,6 +661,103 @@ class CollTalkRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun reserveUniqueUsername(uid: String, preferred: String): String {
+        val candidate = ConversationIdFactory.normalizeUsername(preferred).takeIf { it.length >= 3 }
+            ?: "user.${uid.take(6).lowercase()}"
+        val directRef = db.collection("usernames").document(candidate)
+        return try {
+            val snap = directRef.get().await()
+            if (!snap.exists()) {
+                directRef.set(
+                    mapOf(
+                        "uid" to uid,
+                        "username" to candidate,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                candidate
+            } else if (snap.getString("uid") == uid) {
+                candidate
+            } else {
+                val fallback = "${candidate.take(28)}.${uid.take(5).lowercase()}"
+                db.collection("usernames").document(fallback).set(
+                    mapOf(
+                        "uid" to uid,
+                        "username" to fallback,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                fallback
+            }
+        } catch (_: Exception) {
+            "${candidate.take(28)}.${uid.take(5).lowercase()}"
+        }
+    }
+
+    private suspend fun syncPublicProfileFromMap(
+        uid: String,
+        displayName: String,
+        username: String,
+        institution: String,
+        institutionId: String,
+        faculty: String,
+        department: String,
+        programme: String,
+        bio: String,
+        profileImageUrl: String,
+        skills: List<String>,
+        interests: List<String>,
+        discoverable: Boolean = true,
+        messagingAvailability: String = "everyone"
+    ) {
+        val cleanHandle = ConversationIdFactory.normalizeUsername(username).ifBlank { "user.${uid.take(6).lowercase()}" }
+        val ref = publicProfileRef(uid)
+        val snap = ref.get().await()
+        if (!snap.exists()) {
+            ref.set(
+                mapOf<String, Any?>(
+                    "uid" to uid,
+                    "displayName" to displayName.trim().take(100).ifEmpty { "Student Researcher" },
+                    "username" to cleanHandle,
+                    "usernameLower" to cleanHandle.lowercase(),
+                    "profileImageUrl" to profileImageUrl.takeIf { it.isNotBlank() },
+                    "institution" to institution.trim().take(120).ifEmpty { "University of Delhi" },
+                    "institutionId" to institutionId.ifBlank { "inst_du" },
+                    "faculty" to faculty.take(120),
+                    "department" to department.take(120),
+                    "programme" to programme.take(120),
+                    "bio" to bio.take(300),
+                    "skills" to skills.take(10),
+                    "interests" to interests.take(10),
+                    "approvedVerificationStatus" to "Unverified",
+                    "messagingAvailability" to messagingAvailability,
+                    "discoverable" to discoverable,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+            ).await()
+        } else {
+            ref.update(
+                mapOf<String, Any?>(
+                    "displayName" to displayName.trim().take(100).ifEmpty { "Student Researcher" },
+                    "username" to cleanHandle,
+                    "usernameLower" to cleanHandle.lowercase(),
+                    "profileImageUrl" to profileImageUrl.takeIf { it.isNotBlank() },
+                    "institution" to institution.trim().take(120).ifEmpty { "University of Delhi" },
+                    "institutionId" to institutionId.ifBlank { "inst_du" },
+                    "faculty" to faculty.take(120),
+                    "department" to department.take(120),
+                    "programme" to programme.take(120),
+                    "bio" to bio.take(300),
+                    "skills" to skills.take(10),
+                    "interests" to interests.take(10),
+                    "messagingAvailability" to messagingAvailability,
+                    "discoverable" to discoverable,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+            ).await()
         }
     }
 
@@ -190,24 +773,31 @@ class CollTalkRepository(
         graduationYear: String? = null,
         bio: String? = null,
         githubUrl: String? = null,
+        profileImageUrl: String? = null,
         skills: List<String>? = null,
         interests: List<String>? = null,
         verificationStatus: String? = null,
         themeMode: String? = null,
-        onboardingCompleted: Boolean? = null
+        onboardingCompleted: Boolean? = null,
+        discoverable: Boolean? = null,
+        messagingAvailability: String? = null,
+        tosAccepted: Boolean? = null
     ): Result<Unit> {
         var docPath = "users/unauthenticated"
         return try {
             val uid = requireUserId()
             docPath = "users/$uid"
-            // Never permit client self-verification to "Verified"
             val safeVerification = verificationStatus?.let {
                 if (it == "Pending Verification") "Pending Verification" else "Unverified"
             }
+            val cleanUsername = username?.let { ConversationIdFactory.normalizeUsername(it) }?.takeIf { it.length >= 3 }
+            val reservedHandle = if (cleanUsername != null) reserveUniqueUsername(uid, cleanUsername) else null
+
             val rawUpdates = mutableMapOf<String, Any?>(
                 "fullName" to fullName?.trim()?.take(100)?.takeIf { it.isNotEmpty() },
-                "username" to username?.trim()?.take(40)?.takeIf { it.length >= 3 },
+                "username" to reservedHandle,
                 "role" to role,
+                "requestedRole" to role,
                 "institution" to institution?.trim()?.take(120)?.takeIf { it.isNotEmpty() },
                 "campus" to campus?.trim()?.take(120),
                 "faculty" to faculty?.trim()?.take(120),
@@ -216,15 +806,44 @@ class CollTalkRepository(
                 "graduationYear" to graduationYear?.trim()?.take(16),
                 "bio" to bio?.trim()?.take(300),
                 "githubUrl" to githubUrl?.trim()?.take(200),
-                "skills" to skills?.take(20),
-                "interests" to interests?.take(20),
+                "profileImageUrl" to profileImageUrl?.trim()?.take(500),
+                "skills" to skills?.take(10),
+                "interests" to interests?.take(10),
                 "verificationStatus" to safeVerification,
                 "themeMode" to themeMode?.takeIf { it in listOf("system", "light", "dark") },
                 "onboardingCompleted" to onboardingCompleted,
+                "discoverable" to discoverable,
+                "messagingAvailability" to messagingAvailability?.takeIf { it in listOf("everyone", "institution", "none") },
+                "tosAccepted" to tosAccepted,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             val updates = rawUpdates.filterValues { it != null } as Map<String, Any>
             userDocRef(uid).update(updates).await()
+
+            // Mirror public fields to publicProfiles/{uid}
+            val pubUpdates = mutableMapOf<String, Any?>(
+                "displayName" to fullName?.trim()?.take(100)?.takeIf { it.isNotEmpty() },
+                "username" to reservedHandle,
+                "usernameLower" to reservedHandle?.lowercase(),
+                "profileImageUrl" to profileImageUrl?.trim()?.take(500),
+                "institution" to institution?.trim()?.take(120)?.takeIf { it.isNotEmpty() },
+                "faculty" to faculty?.trim()?.take(120),
+                "department" to department?.trim()?.take(120),
+                "programme" to programme?.trim()?.take(120),
+                "bio" to bio?.trim()?.take(300),
+                "skills" to skills?.take(10),
+                "interests" to interests?.take(10),
+                "discoverable" to discoverable,
+                "messagingAvailability" to messagingAvailability?.takeIf { it in listOf("everyone", "institution", "none") },
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+            if (pubUpdates.size > 1) {
+                try {
+                    publicProfileRef(uid).update(pubUpdates).await()
+                } catch (_: Exception) {
+                    // Best-effort sync if doc not yet initialized
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -234,109 +853,178 @@ class CollTalkRepository(
         }
     }
 
-    suspend fun sendMessage(
-        conversationId: String,
-        senderName: String,
-        text: String,
-        attachmentType: String = "none",
-        attachmentTitle: String? = null,
-        attachmentSubtitle: String? = null,
-        attachmentRefId: String? = null,
-        replyToText: String? = null
-    ): Result<Unit> {
-        var docPath = "users/unauthenticated/messages"
+    suspend fun blockUser(targetUid: String, reason: String = "User blocked"): Result<Unit> {
+        val uid = requireUserId()
+        val ref = userDocRef(uid).collection("blocks").document(targetUid)
         return try {
-            val uid = requireUserId()
-            val trimmed = text.trim().take(2000)
-            require(trimmed.isNotEmpty()) { "Message text cannot be empty" }
-            val docRef = userDocRef(uid).collection("messages").document()
-            docPath = docRef.path
-            val payload = mapOf<String, Any?>(
-                "userId" to uid,
-                "conversationId" to conversationId.take(64),
-                "senderName" to senderName.trim().take(80).ifEmpty { "You" },
-                "text" to trimmed,
-                "fromSelf" to true,
-                "attachmentType" to attachmentType,
-                "attachmentTitle" to attachmentTitle?.take(160)?.takeIf { it.isNotBlank() },
-                "attachmentSubtitle" to attachmentSubtitle?.take(200)?.takeIf { it.isNotBlank() },
-                "attachmentRefId" to attachmentRefId?.take(64)?.takeIf { it.isNotBlank() },
-                "replyToText" to replyToText?.take(300)?.takeIf { it.isNotBlank() },
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null } as Map<String, Any>
-            docRef.set(payload).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun reactToMessage(messageId: String, reaction: String): Result<Unit> {
-        var docPath = "users/unauthenticated/messages/$messageId"
-        return try {
-            val uid = requireUserId()
-            val docRef = userDocRef(uid).collection("messages").document(messageId)
-            docPath = docRef.path
-            docRef.update(
+            require(targetUid != uid) { "Cannot block yourself" }
+            ref.set(
                 mapOf(
-                    "reaction" to reaction.take(16),
-                    "updatedAt" to FieldValue.serverTimestamp()
+                    "blockedUid" to targetUid,
+                    "reason" to reason.take(200),
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
             Result.failure(e)
         }
     }
 
-    suspend fun createPost(
-        authorName: String,
-        authorHandle: String,
-        institution: String,
-        category: String,
-        caption: String,
-        mediaKey: String,
-        repoLink: String = "",
-        skills: List<String> = emptyList()
-    ): Result<Unit> {
-        var docPath = "users/unauthenticated/posts"
+    suspend fun unblockUser(targetUid: String): Result<Unit> {
+        val uid = requireUserId()
+        val ref = userDocRef(uid).collection("blocks").document(targetUid)
         return try {
-            val uid = requireUserId()
-            val trimmed = caption.trim().take(2000)
-            require(trimmed.isNotEmpty()) { "Post caption cannot be empty" }
-            val docRef = userDocRef(uid).collection("posts").document()
-            docPath = docRef.path
-            val payload = mapOf<String, Any?>(
-                "userId" to uid,
-                "authorName" to authorName.trim().take(80).ifEmpty { "Student Researcher" },
-                "authorHandle" to authorHandle.trim().take(50).ifEmpty { "student.research" },
-                "institution" to institution.trim().take(120).ifEmpty { "University of Delhi" },
-                "category" to category.trim().take(40).ifEmpty { "Campus Life" },
-                "caption" to trimmed,
-                "mediaKey" to mediaKey.take(64),
-                "repoLink" to repoLink.trim().take(200).takeIf { it.isNotEmpty() },
-                "skills" to skills.take(10),
-                "likesCount" to 1L,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null } as Map<String, Any>
-            docRef.set(payload).await()
+            ref.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
+            handleFirestoreError(e, OperationType.DELETE, ref.path)
             Result.failure(e)
         }
     }
 
+    suspend fun submitSharedReport(
+        targetType: String,
+        targetId: String,
+        reason: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val ref = db.collection("reports").document()
+        return try {
+            val safeType = if (targetType in listOf("user", "message", "post", "community", "scam", "impersonation")) {
+                targetType
+            } else "post"
+            ref.set(
+                mapOf(
+                    "reporterId" to uid,
+                    "targetType" to safeType,
+                    "targetId" to targetId.take(128),
+                    "reason" to reason.trim().take(1000).ifEmpty { "Reported by user" },
+                    "status" to "open",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitSharedVerificationRequest(
+        requestedRole: String,
+        institutionalEmail: String,
+        enrollmentId: String,
+        documentStoragePath: String? = null
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val ref = db.collection("verificationRequests").document()
+        return try {
+            ref.set(
+                mapOf<String, Any?>(
+                    "userId" to uid,
+                    "requestedRole" to requestedRole,
+                    "institutionalEmail" to institutionalEmail.trim().take(160),
+                    "enrollmentId" to enrollmentId.trim().take(80),
+                    "documentPath" to documentStoragePath?.take(300),
+                    "status" to "pending_review",
+                    "createdAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+            ).await()
+            updateProfile(verificationStatus = "Pending Verification")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitSharedProjectApplication(
+        projectId: String,
+        role: String,
+        pitch: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val ref = db.collection("projects").document(projectId).collection("applications").document(uid)
+        return try {
+            ref.set(
+                mapOf(
+                    "applicantId" to uid,
+                    "role" to role.trim().take(80),
+                    "pitch" to pitch.trim().take(1000),
+                    "status" to "pending",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // If project doc doesn't exist yet in Firestore (demo project), still succeed via user record
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitSharedEventRegistration(eventId: String, teamName: String): Result<Unit> {
+        val uid = requireUserId()
+        val ref = db.collection("events").document(eventId).collection("registrations").document(uid)
+        return try {
+            ref.set(
+                mapOf(
+                    "applicantId" to uid,
+                    "teamName" to teamName.trim().take(120).ifEmpty { "Individual" },
+                    "status" to "registered",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAccountCompletely(context: Context, currentUsername: String): Result<Unit> {
+        val uid = requireUserId()
+        return try {
+            FcmTokenManager.removeCurrentTokenOnLogout(context)
+            val cleanHandle = ConversationIdFactory.normalizeUsername(currentUsername)
+            if (cleanHandle.length >= 3) {
+                try {
+                    db.collection("usernames").document(cleanHandle).delete().await()
+                } catch (_: Exception) {
+                }
+            }
+            try {
+                publicProfileRef(uid).delete().await()
+            } catch (_: Exception) {
+            }
+            try {
+                userDocRef(uid).delete().await()
+            } catch (_: Exception) {
+            }
+            auth.currentUser?.delete()?.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // 5. OWNER-SCOPED ACTIVITY RECORDS (SAVED, FOLDERS, CHAT PREFS)
+    // =========================================================================
     suspend fun upsertRecord(
         recordId: String,
         recordType: String,
@@ -402,6 +1090,17 @@ class CollTalkRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
+        }
+    }
+
+    private fun handleFlowError(error: Throwable, op: OperationType, path: String, uid: String) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, op, path)
         }
     }
 }

@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -16,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,6 +30,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.data.demo.DemoDataAdapter
+import com.example.data.firebase.FcmTokenManager
 import com.example.data.firebase.authStateFlow
 import com.example.data.firebase.signOutUser
 import com.example.data.model.*
@@ -40,6 +47,7 @@ import com.example.ui.viewmodel.CollTalkViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 sealed interface ActiveOverlay {
     data object None : ActiveOverlay
@@ -75,6 +83,29 @@ fun CollTalkRoot() {
     }
 
     key(user.uid) {
+        val context = LocalContext.current
+        // Sync FCM device token for authenticated user
+        LaunchedEffect(user.uid) {
+            FcmTokenManager.syncCurrentToken(context)
+        }
+
+        // Request Android 13+ notification runtime permission gracefully
+        val notifLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { _ -> }
+
+        LaunchedEffect(user.uid) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+
         val collTalkViewModel: CollTalkViewModel = viewModel(
             key = user.uid,
             factory = viewModelFactory {
@@ -193,6 +224,7 @@ private fun CollTalkMainShell(
     }
 
     fun openConversation(convId: String, isExpanded: Boolean) {
+        collTalkViewModel.selectActiveConversation(convId)
         val conv = uiState.conversations.find { it.id == convId }
         if (conv != null && conv.unreadCount > 0) {
             collTalkViewModel.updateChatMeta(conv, "read")
@@ -254,6 +286,14 @@ private fun CollTalkMainShell(
     ) {
         val isExpanded = maxWidth >= 600.dp
 
+        LaunchedEffect(isExpanded, splitSelectedChatId, activeOverlay) {
+            val targetId = when (val ov = activeOverlay) {
+                is ActiveOverlay.Conversation -> ov.conversationId
+                else -> if (isExpanded) splitSelectedChatId else null
+            }
+            collTalkViewModel.selectActiveConversation(targetId)
+        }
+
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
@@ -290,27 +330,33 @@ private fun CollTalkMainShell(
                     when (val overlay = activeOverlay) {
                         is ActiveOverlay.Conversation -> {
                             val conv = uiState.conversations.find { it.id == overlay.conversationId }
-                                ?: uiState.conversations.first()
-                            ConversationScreen(
-                                conversation = conv,
-                                messages = collTalkViewModel.messagesForConversation(conv.id),
-                                showBackButton = true,
-                                onBack = { activeOverlay = ActiveOverlay.None },
-                                onSendMessage = { text, type, title, subtitle, refId, reply ->
-                                    collTalkViewModel.sendChatMessage(
-                                        conversationId = conv.id,
-                                        text = text,
-                                        attachmentType = type,
-                                        attachmentTitle = title,
-                                        attachmentSubtitle = subtitle,
-                                        attachmentRefId = refId,
-                                        replyToText = reply
-                                    )
-                                },
-                                onReactToMessage = { msg, emoji -> collTalkViewModel.reactToMessage(msg, emoji) },
-                                onOpenProject = { openProjectById(it) },
-                                onOpenOpportunity = { openOpportunityById(it) }
-                            )
+                                ?: uiState.conversations.firstOrNull()
+                            if (conv != null) {
+                                ConversationScreen(
+                                    conversation = conv,
+                                    messages = collTalkViewModel.messagesForConversation(conv.id),
+                                    showBackButton = true,
+                                    uploadProgress = uiState.uploadProgress,
+                                    onBack = { activeOverlay = ActiveOverlay.None },
+                                    onSendMessage = { text, type, title, subtitle, refId, reply ->
+                                        collTalkViewModel.sendChatMessage(
+                                            conversationId = conv.id,
+                                            text = text,
+                                            attachmentType = type,
+                                            attachmentTitle = title,
+                                            attachmentSubtitle = subtitle,
+                                            attachmentRefId = refId,
+                                            replyToText = reply
+                                        )
+                                    },
+                                    onUploadMedia = { uri ->
+                                        collTalkViewModel.uploadAndSendChatMedia(context, conv.id, uri)
+                                    },
+                                    onReactToMessage = { msg, emoji -> collTalkViewModel.reactToMessage(msg, emoji) },
+                                    onOpenProject = { openProjectById(it) },
+                                    onOpenOpportunity = { openOpportunityById(it) }
+                                )
+                            }
                         }
 
                         is ActiveOverlay.CampusModule -> {
@@ -330,7 +376,7 @@ private fun CollTalkMainShell(
                                     collTalkViewModel.postAnonymousQuestion(cat, title, body)
                                 },
                                 onReportContent = { target ->
-                                    collTalkViewModel.submitReport(target, "Flagged from Campus module")
+                                    collTalkViewModel.submitReport(target, "Flagged from Campus module", "community")
                                 }
                             )
                         }
@@ -357,15 +403,16 @@ private fun CollTalkMainShell(
                                 },
                                 onOpenChatById = { openConversation(it, isExpanded) },
                                 onShareToChat = { title, subtitle, type, refId ->
+                                    val targetConvId = uiState.sharedConversations.firstOrNull()?.conversationId ?: "conv_terravue"
                                     collTalkViewModel.sendChatMessage(
-                                        conversationId = "conv_terravue",
+                                        conversationId = targetConvId,
                                         text = "Shared $title from Career Hub",
                                         attachmentType = type,
                                         attachmentTitle = title,
                                         attachmentSubtitle = subtitle,
                                         attachmentRefId = refId
                                     )
-                                    openConversation("conv_terravue", isExpanded)
+                                    openConversation(targetConvId, isExpanded)
                                 }
                             )
                         }
@@ -383,6 +430,11 @@ private fun CollTalkMainShell(
                                 uiState = uiState,
                                 onBack = { activeOverlay = ActiveOverlay.None },
                                 onOpenChat = { openConversation(it, isExpanded) },
+                                onStartDirectChat = { peer ->
+                                    collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                                        openConversation(convId, isExpanded)
+                                    }
+                                },
                                 onOpenProject = { openProjectById(it) },
                                 onOpenOpportunity = { openOpportunityById(it) },
                                 onOpenNotice = { openNoticeById(it) }
@@ -397,18 +449,10 @@ private fun CollTalkMainShell(
                                 onOpenNotification = { item ->
                                     collTalkViewModel.markNotificationRead(item.id)
                                     when {
-                                        item.targetId?.startsWith("conv_") == true -> {
-                                            openConversation(item.targetId, isExpanded)
-                                        }
-                                        item.targetId?.startsWith("notice_") == true -> {
-                                            openNoticeById(item.targetId)
-                                        }
-                                        item.targetId?.startsWith("opp_") == true -> {
-                                            openOpportunityById(item.targetId)
-                                        }
-                                        item.targetId?.startsWith("event_") == true -> {
-                                            openEventById(item.targetId)
-                                        }
+                                        item.targetId?.startsWith("conv_") == true -> openConversation(item.targetId, isExpanded)
+                                        item.targetId?.startsWith("notice_") == true -> openNoticeById(item.targetId)
+                                        item.targetId?.startsWith("opp_") == true -> openOpportunityById(item.targetId)
+                                        item.targetId?.startsWith("event_") == true -> openEventById(item.targetId)
                                         else -> {
                                             currentTab = item.targetTab
                                             activeOverlay = ActiveOverlay.None
@@ -430,6 +474,12 @@ private fun CollTalkMainShell(
                                                     onOpenConversation = { conv ->
                                                         openConversation(conv.id, isExpanded = true)
                                                     },
+                                                    onStartDirectChat = { peer ->
+                                                        collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                                                            openConversation(convId, isExpanded = true)
+                                                        }
+                                                    },
+                                                    onBlockUser = { uid, name -> collTalkViewModel.blockUser(uid, name) },
                                                     onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
                                                     onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
                                                     onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
@@ -442,37 +492,44 @@ private fun CollTalkMainShell(
                                                     },
                                                     onAddCustomFolder = { collTalkViewModel.addCustomFolder(it) },
                                                     onCreateConversation = { name, kind ->
-                                                        val created = collTalkViewModel.startNewConversation(name, kind)
-                                                        openConversation(created.id, isExpanded = true)
+                                                        collTalkViewModel.createSharedConversation(name, kind) { convId ->
+                                                            openConversation(convId, isExpanded = true)
+                                                        }
                                                     }
                                                 )
                                             }
                                             VerticalDivider(thickness = 0.75.dp, color = ext.divider)
                                             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                                 val activeConv = uiState.conversations.find { it.id == splitSelectedChatId }
-                                                    ?: uiState.conversations.first()
-                                                ConversationScreen(
-                                                    conversation = activeConv,
-                                                    messages = collTalkViewModel.messagesForConversation(activeConv.id),
-                                                    showBackButton = false,
-                                                    onBack = {},
-                                                    onSendMessage = { text, type, title, subtitle, refId, reply ->
-                                                        collTalkViewModel.sendChatMessage(
-                                                            conversationId = activeConv.id,
-                                                            text = text,
-                                                            attachmentType = type,
-                                                            attachmentTitle = title,
-                                                            attachmentSubtitle = subtitle,
-                                                            attachmentRefId = refId,
-                                                            replyToText = reply
-                                                        )
-                                                    },
-                                                    onReactToMessage = { msg, emoji ->
-                                                        collTalkViewModel.reactToMessage(msg, emoji)
-                                                    },
-                                                    onOpenProject = { openProjectById(it) },
-                                                    onOpenOpportunity = { openOpportunityById(it) }
-                                                )
+                                                    ?: uiState.conversations.firstOrNull()
+                                                if (activeConv != null) {
+                                                    ConversationScreen(
+                                                        conversation = activeConv,
+                                                        messages = collTalkViewModel.messagesForConversation(activeConv.id),
+                                                        showBackButton = false,
+                                                        uploadProgress = uiState.uploadProgress,
+                                                        onBack = {},
+                                                        onSendMessage = { text, type, title, subtitle, refId, reply ->
+                                                            collTalkViewModel.sendChatMessage(
+                                                                conversationId = activeConv.id,
+                                                                text = text,
+                                                                attachmentType = type,
+                                                                attachmentTitle = title,
+                                                                attachmentSubtitle = subtitle,
+                                                                attachmentRefId = refId,
+                                                                replyToText = reply
+                                                            )
+                                                        },
+                                                        onUploadMedia = { uri ->
+                                                            collTalkViewModel.uploadAndSendChatMedia(context, activeConv.id, uri)
+                                                        },
+                                                        onReactToMessage = { msg, emoji ->
+                                                            collTalkViewModel.reactToMessage(msg, emoji)
+                                                        },
+                                                        onOpenProject = { openProjectById(it) },
+                                                        onOpenOpportunity = { openOpportunityById(it) }
+                                                    )
+                                                }
                                             }
                                         }
                                     } else {
@@ -482,6 +539,12 @@ private fun CollTalkMainShell(
                                             onOpenConversation = { conv ->
                                                 openConversation(conv.id, isExpanded = false)
                                             },
+                                            onStartDirectChat = { peer ->
+                                                collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                                                    openConversation(convId, isExpanded = false)
+                                                }
+                                            },
+                                            onBlockUser = { uid, name -> collTalkViewModel.blockUser(uid, name) },
                                             onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
                                             onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
                                             onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
@@ -494,8 +557,9 @@ private fun CollTalkMainShell(
                                             },
                                             onAddCustomFolder = { collTalkViewModel.addCustomFolder(it) },
                                             onCreateConversation = { name, kind ->
-                                                val created = collTalkViewModel.startNewConversation(name, kind)
-                                                openConversation(created.id, isExpanded = false)
+                                                collTalkViewModel.createSharedConversation(name, kind) { convId ->
+                                                    openConversation(convId, isExpanded = false)
+                                                }
                                             }
                                         )
                                     }
@@ -529,7 +593,7 @@ private fun CollTalkMainShell(
                                         onOpenProject = { openProjectById(it) },
                                         onOpenEvent = { openEventById(it) },
                                         onReportPost = { title ->
-                                            collTalkViewModel.submitReport(title, "Reported from Explore feed")
+                                            collTalkViewModel.submitReport(title, "Reported from Explore feed", "post")
                                         }
                                     )
                                 }
@@ -606,6 +670,9 @@ private fun CollTalkMainShell(
                                                 skillsCsv = skills
                                             )
                                         },
+                                        onUploadProfilePhoto = { uri ->
+                                            collTalkViewModel.uploadProfilePhoto(context, uri)
+                                        },
                                         onChangeThemeMode = { collTalkViewModel.setThemeMode(it) },
                                         onSubmitVerification = { email, enrollId ->
                                             collTalkViewModel.submitVerificationRequest(email, enrollId)
@@ -618,7 +685,15 @@ private fun CollTalkMainShell(
                                         },
                                         onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
                                         onSignOut = {
-                                            signOutUser(credentialManager = credentialManager, scope = scope)
+                                            scope.launch {
+                                                FcmTokenManager.removeCurrentTokenOnLogout(context)
+                                                signOutUser(credentialManager = credentialManager, scope = scope)
+                                            }
+                                        },
+                                        onDeleteAccount = {
+                                            collTalkViewModel.deleteAccount(context) {
+                                                signOutUser(credentialManager = credentialManager, scope = scope)
+                                            }
                                         }
                                     )
                                 }

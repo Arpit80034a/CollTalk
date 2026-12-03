@@ -2,27 +2,17 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user academic identity, profile portfolio metadata, and app appearance preferences.",
+      "description": "Private owner-scoped academic identity, separated requested vs approved roles/verification, discovery preferences, and theme mode.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
-        "fullName": { "type": "string", "description": "Display full name." },
-        "username": { "type": "string", "description": "CollTalk handle without @." },
-        "role": {
-          "type": "string",
-          "enum": [
-            "College Student",
-            "School Student",
-            "Alumni",
-            "Faculty or Researcher",
-            "Club Representative",
-            "Placement Cell",
-            "Institution Representative",
-            "Recruiter",
-            "Sponsor"
-          ]
-        },
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "username": { "type": "string" },
+        "role": { "type": "string" },
+        "requestedRole": { "type": "string" },
+        "approvedRole": { "type": "string" },
         "institution": { "type": "string" },
+        "institutionId": { "type": "string" },
         "campus": { "type": "string" },
         "faculty": { "type": "string" },
         "department": { "type": "string" },
@@ -30,117 +20,133 @@
         "graduationYear": { "type": "string" },
         "bio": { "type": "string" },
         "githubUrl": { "type": "string" },
+        "profileImageUrl": { "type": "string" },
         "skills": { "type": "array" },
         "interests": { "type": "array" },
-        "verificationStatus": {
-          "type": "string",
-          "enum": ["Unverified", "Pending Verification", "Verified"]
-        },
-        "themeMode": {
-          "type": "string",
-          "enum": ["system", "light", "dark"]
-        },
+        "verificationStatus": { "type": "string", "enum": ["Unverified", "Pending Verification", "Verified"] },
+        "approvedVerificationStatus": { "type": "string", "enum": ["Unverified", "Pending Verification", "Verified"] },
+        "themeMode": { "type": "string", "enum": ["system", "light", "dark"] },
         "onboardingCompleted": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+        "discoverable": { "type": "boolean" },
+        "messagingAvailability": { "type": "string", "enum": ["everyone", "institution", "none"] },
+        "tosAccepted": { "type": "boolean" },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended", "deleted"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "fullName", "username", "role", "institution", "verificationStatus", "themeMode", "onboardingCompleted", "createdAt", "updatedAt"]
     },
-    "ChatMessage": {
-      "title": "ChatMessage",
-      "description": "User-persisted chat message inside a CollTalk conversation.",
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "User-approved discoverable profile fields for cross-user search and messaging initiation. Never stores private emails, phone numbers, or verification documents.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "username": { "type": "string" },
+        "usernameLower": { "type": "string" },
+        "profileImageUrl": { "type": "string" },
+        "institution": { "type": "string" },
+        "institutionId": { "type": "string" },
+        "faculty": { "type": "string" },
+        "department": { "type": "string" },
+        "programme": { "type": "string" },
+        "bio": { "type": "string" },
+        "skills": { "type": "array" },
+        "interests": { "type": "array" },
+        "approvedVerificationStatus": { "type": "string" },
+        "messagingAvailability": { "type": "string" },
+        "discoverable": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "username", "usernameLower", "institution", "approvedVerificationStatus", "messagingAvailability", "discoverable", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Shared multi-user conversation document (direct, group, channel, community) scoped by memberIds.",
+      "type": "object",
+      "properties": {
         "conversationId": { "type": "string" },
-        "senderName": { "type": "string" },
+        "type": { "type": "string", "enum": ["direct", "group", "channel", "community"] },
+        "title": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberIds": { "type": "array" },
+        "institutionId": { "type": "string" },
+        "communityId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "lastMessagePreview": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "pinnedMessageText": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "type", "title", "createdBy", "memberIds", "status", "createdAt", "updatedAt"]
+    },
+    "SharedMessage": {
+      "title": "SharedMessage",
+      "description": "Shared message inside conversations/{conversationId}/messages/{messageId}. Authoritative ownership derived from senderId == request.auth.uid.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
         "text": { "type": "string" },
-        "fromSelf": { "type": "boolean" },
-        "attachmentType": {
-          "type": "string",
-          "enum": ["none", "pdf", "project", "opportunity", "event", "image"]
-        },
+        "messageType": { "type": "string", "enum": ["text", "image", "pdf", "project", "opportunity", "event", "voice", "system"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "editedAt": { "type": "string", "format": "date-time" },
+        "replyToMessageId": { "type": "string" },
+        "replyToPreview": { "type": "string" },
+        "attachmentUrl": { "type": "string" },
         "attachmentTitle": { "type": "string" },
         "attachmentSubtitle": { "type": "string" },
         "attachmentRefId": { "type": "string" },
-        "replyToText": { "type": "string" },
-        "reaction": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+        "deleted": { "type": "boolean" },
+        "reactions": { "type": "object" }
       },
-      "required": ["userId", "conversationId", "senderName", "text", "fromSelf", "attachmentType", "createdAt", "updatedAt"]
+      "required": ["conversationId", "senderId", "text", "messageType", "deleted", "createdAt"]
     },
-    "SocialPost": {
-      "title": "SocialPost",
-      "description": "User-authored CollTalk social post or project showcase.",
+    "SharedPost": {
+      "title": "SharedPost",
+      "description": "Shared Explore and Social Feed post supporting visibility boundaries and server-maintained aggregate counters.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
+        "authorId": { "type": "string" },
         "authorName": { "type": "string" },
         "authorHandle": { "type": "string" },
         "institution": { "type": "string" },
+        "institutionId": { "type": "string" },
         "category": { "type": "string" },
         "caption": { "type": "string" },
+        "mediaUrl": { "type": "string" },
         "mediaKey": { "type": "string" },
+        "mediaType": { "type": "string" },
         "repoLink": { "type": "string" },
         "skills": { "type": "array" },
-        "likesCount": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+        "visibility": { "type": "string", "enum": ["public", "connections", "institution", "community", "private"] },
+        "moderationStatus": { "type": "string", "enum": ["active", "under_review", "removed"] },
+        "commentCount": { "type": "integer" },
+        "reactionCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "authorName", "authorHandle", "institution", "category", "caption", "likesCount", "createdAt", "updatedAt"]
-    },
-    "UserRecord": {
-      "title": "UserRecord",
-      "description": "User activity record for saved content, event registrations, applications, memberships, custom folders, mentorship, anonymous help, verification requests, and reports.",
-      "type": "object",
-      "properties": {
-        "userId": { "type": "string" },
-        "recordType": {
-          "type": "string",
-          "enum": [
-            "saved",
-            "event_registration",
-            "opportunity_application",
-            "project_application",
-            "community_membership",
-            "custom_folder",
-            "anonymous_question",
-            "mentorship_request",
-            "sponsorship_proposal",
-            "verification_request",
-            "report",
-            "chat_meta"
-          ]
-        },
-        "targetId": { "type": "string" },
-        "title": { "type": "string" },
-        "subtitle": { "type": "string" },
-        "category": { "type": "string" },
-        "status": { "type": "string" },
-        "notes": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
-      },
-      "required": ["userId", "recordType", "targetId", "title", "status", "createdAt", "updatedAt"]
+      "required": ["authorId", "caption", "category", "institutionId", "visibility", "moderationStatus", "commentCount", "reactionCount", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private owner-scoped academic profile and appearance preferences."
-    },
-    "/users/{userId}/messages/{messageId}": {
-      "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Owner-scoped cloud-persisted chat messages across CollTalk conversations."
-    },
-    "/users/{userId}/posts/{postId}": {
-      "schema": { "$ref": "#/entities/SocialPost" },
-      "description": "Owner-scoped user-authored social posts and project showcases."
-    },
-    "/users/{userId}/records/{recordId}": {
-      "schema": { "$ref": "#/entities/UserRecord" },
-      "description": "Owner-scoped activity records for saves, registrations, applications, folders, mentorship, help posts, and reports."
-    }
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user profile" },
+    "/publicProfiles/{uid}": { "schema": { "$ref": "#/entities/PublicProfile" }, "description": "Discoverable public profile" },
+    "/usernames/{usernameLower}": { "description": "Unique username reservation index" },
+    "/conversations/{conversationId}": { "schema": { "$ref": "#/entities/Conversation" }, "description": "Shared multi-user conversations" },
+    "/conversations/{conversationId}/members/{uid}": { "description": "Conversation role & membership state" },
+    "/conversations/{conversationId}/messages/{messageId}": { "schema": { "$ref": "#/entities/SharedMessage" }, "description": "Shared real-time messages" },
+    "/conversations/{conversationId}/receipts/{uid}": { "description": "Read receipts & typing indicators" },
+    "/posts/{postId}": { "schema": { "$ref": "#/entities/SharedPost" }, "description": "Shared Explore & Social Feed posts" },
+    "/posts/{postId}/comments/{commentId}": { "description": "Shared post comments" },
+    "/posts/{postId}/reactions/{uid}": { "description": "Per-user post reactions" },
+    "/officialAnnouncements/{announcementId}": { "description": "Verified institutional circulars" },
+    "/projects/{projectId}/applications/{applicationId}": { "description": "Shared project join applications" },
+    "/opportunities/{opportunityId}/applications/{applicationId}": { "description": "Shared opportunity applications" },
+    "/verificationRequests/{requestId}": { "description": "Institutional verification queue" },
+    "/reports/{reportId}": { "description": "Moderator-only safety reports queue" }
   }
 }

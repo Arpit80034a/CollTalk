@@ -1,0 +1,1629 @@
+# COLLTALK — EXISTING ANDROID APPLICATION TO PRODUCTION RELEASE
+
+## 1. Project context
+
+Continue developing the existing CollTalk application.
+
+GitHub repository:
+
+https://github.com/Arpit80034a/CollTalk.git
+
+Branch: main
+
+CollTalk is intended to become a real publicly available academic social networking platform distributed through the Google Play Store.
+
+The initial application has already been created. Do not restart the project, replace the existing application or unnecessarily redesign the user interface.
+
+Act as a senior Kotlin Android engineer, Firebase architect, distributed systems engineer, cybersecurity engineer, quality assurance specialist and Google Play release engineer.
+
+Your task is to inspect the existing repository, identify incomplete functionality, correct architectural problems, implement the remaining production features and generate an installable Android application.
+
+The immediate objective is a functional APK that can be installed on multiple physical Android devices.
+
+The final objective is a secure production application that can be published publicly on Google Play.
+
+---
+
+# 2. Existing implementation confirmed from repository
+
+The repository already contains:
+
+- app/
+- gradle/
+- build.gradle.kts
+- settings.gradle.kts
+- gradle.properties
+- gradlew
+- firebase.json
+- firebase-blueprint.json
+- firestore.rules
+- firestore.test.js
+- .env.example
+- .gitignore
+- public/assets/aistudio/
+
+The existing technology stack includes:
+
+- Native Android
+- Kotlin
+- Jetpack Compose
+- Material 3
+- Gradle Kotlin DSL
+- Firebase Authentication
+- Cloud Firestore
+- Firebase AI Logic
+- Firebase App Check dependencies
+- Android Credential Manager
+- Google Sign-In dependencies
+- Kotlin Coroutines
+- Android Lifecycle and ViewModel dependencies
+
+The current Android configuration is:
+
+Application ID: com.aistudio.colltalk.vqxkrm
+
+Namespace: com.example
+
+Minimum SDK: 24
+
+Target SDK: 36
+
+Compile SDK: 36.1
+
+Version name: 1.0
+
+Version code: 1
+
+Debug and release signing configurations already exist.
+
+Do not migrate the project to React, Flutter, Capacitor or another framework.
+
+Preserve the native Kotlin and Jetpack Compose architecture.
+
+Do not reinstall or recreate dependencies that are already functioning.
+
+Before implementing anything, inspect the actual latest source files to verify these observations.
+
+---
+
+# 3. Preserve the existing design and product identity
+
+Keep the existing CollTalk interface and feature naming.
+
+The Chat System should retain its combination of WhatsApp and Telegram interaction patterns.
+
+The Explore section should retain its Instagram-inspired visual discovery experience.
+
+Preserve:
+
+- Chats
+- Explore
+- Campus
+- Career Hub
+- Profile
+- Official Layer
+- Social Layer
+- Official News
+- Event Hub
+- Communities
+- School Bridge
+- Academic Reputation
+- Anonymous Help
+- Alumni Network
+- Mentorship
+- Project Marketplace
+- Sponsor Marketplace
+- Placement Module
+- Opportunity Engine
+- Academic Resources
+- AI Assistant
+- Institution Portal
+- Administrative functionality
+
+Do not remove existing features merely because their production backend has not yet been implemented.
+
+Replace demonstration implementations with real functionality.
+
+Where advanced functionality cannot safely be released immediately, preserve it behind feature flags.
+
+Maintain the existing design system, navigation, colours, typography, icons and media assets unless correcting a documented usability problem.
+
+---
+
+# 4. Perform a complete repository audit
+
+Inspect every existing Kotlin file, Gradle file, resource, manifest, data model, repository, ViewModel, composable function and Firebase configuration.
+
+Identify:
+
+- Hardcoded sample data
+- Mock conversations
+- Mock users
+- Mock posts
+- Mock opportunities
+- Mock institutions
+- Mock applications
+- Simulated verification
+- Simulated notifications
+- Non-functional buttons
+- Incomplete backend integrations
+- Missing database collections
+- Missing Firestore indexes
+- Missing permissions
+- Missing media upload functionality
+- Security vulnerabilities
+- Build problems
+- Missing test coverage
+
+Create a file:
+
+PRODUCTION_READINESS.md
+
+For each feature, report:
+
+Feature | Existing Files | Current Functionality | Verified Evidence | Status | Remaining Work
+
+Use the following statuses:
+
+- Implemented
+- Implemented but untested
+- Partial
+- Demo only
+- Not implemented
+- Requires external configuration
+- Tested successfully
+
+Do not classify a feature as complete solely because a UI screen, dependency or data model exists.
+
+Do not claim that you executed tests unless they actually ran.
+
+---
+
+# 5. Highest priority: Correct the messaging database architecture
+
+The currently inspected Firestore security rules store user messages under:
+
+users/{userId}/messages/{messageId}
+
+These records are restricted to the individual owner.
+
+The current test suite explicitly prevents another authenticated user from reading these message records.
+
+This protects private user data, but it does not provide an appropriate shared conversation architecture for a real social networking application.
+
+Implement shared, authorization-controlled conversations.
+
+Proposed Firestore structure:
+
+users/{uid}
+
+publicProfiles/{uid}
+
+conversations/{conversationId}
+
+conversations/{conversationId}/members/{uid}
+
+conversations/{conversationId}/messages/{messageId}
+
+conversations/{conversationId}/receipts/{uid}
+
+users/{uid}/conversationIndex/{conversationId}
+
+Adapt the final structure to efficient Firestore queries, membership validation and production scalability.
+
+## Conversation document
+
+Include:
+
+- conversationId
+- type
+- title
+- createdBy
+- createdAt
+- updatedAt
+- lastMessageAt
+- lastMessagePreview
+- lastMessageSenderId
+- institutionId, if applicable
+- communityId, if applicable
+- status
+
+Conversation types:
+
+- direct
+- group
+- channel
+- community
+
+## Conversation membership
+
+Include:
+
+- uid
+- role
+- joinedAt
+- lastReadAt
+- notificationPreference
+- membershipStatus
+
+Roles:
+
+- owner
+- administrator
+- moderator
+- member
+
+## Message document
+
+Include:
+
+- messageId
+- conversationId
+- senderId
+- text
+- messageType
+- createdAt
+- editedAt
+- replyToMessageId
+- attachment reference
+- deletion status
+
+Do not store fromSelf as the authoritative message ownership field.
+
+Determine whether a message belongs to the currently authenticated user by comparing senderId with the current Firebase Authentication UID.
+
+Do not trust sender names, roles or verification labels supplied by the client.
+
+Use authoritative profile data where appropriate.
+
+---
+
+# 6. Implement actual real-time multi-user messaging
+
+Implement:
+
+- User discovery
+- Direct message creation
+- Group creation
+- Group membership management
+- Channel creation
+- Channel subscriptions
+- Shared message history
+- Firestore real-time listeners
+- Secure message sending
+- Pagination
+- Typing indicators
+- Read receipts
+- Unread counters
+- Reply functionality
+- Reactions
+- Edit functionality
+- Delete functionality
+- Message attachments
+- Chat folders
+- Mute and archive functionality
+- Pinned messages
+
+Create or update appropriate Kotlin components.
+
+Suggested architecture, adapting to existing code:
+
+ChatRepository
+
+ConversationRepository
+
+MessageRepository
+
+UserRepository
+
+ChatViewModel
+
+ConversationViewModel
+
+ChatListScreen
+
+ConversationScreen
+
+ConversationDetailsScreen
+
+Do not create duplicate classes if equivalent classes already exist.
+
+Integrate new functionality into existing classes.
+
+Use:
+
+- Kotlin Coroutines
+- Flow or StateFlow
+- Repository architecture
+- Lifecycle-aware state collection
+- Proper listener cleanup
+
+Implement message retry and duplicate prevention.
+
+Use server-generated timestamps.
+
+Support optimistic message updates without falsely marking failed messages as delivered.
+
+Handle network loss and application restarts correctly.
+
+## Mandatory two-user test
+
+Account A creates an account on Device A.
+
+Account B creates an account on Device B.
+
+Account A searches for Account B.
+
+Account A opens a direct conversation.
+
+Account A sends a message.
+
+Account B receives the same message.
+
+Account B replies.
+
+Account A receives the reply.
+
+Both devices display the same conversation history.
+
+A third account that is not a conversation member must be unable to read the messages.
+
+The messaging feature must not be considered complete until this test succeeds.
+
+---
+
+# 7. Implement secure public user discovery
+
+The existing Firestore rules prevent cross-user profile access and prohibit listing the users collection.
+
+Preserve the privacy of sensitive profile information, but introduce a separate searchable public profile structure.
+
+Example:
+
+publicProfiles/{uid}
+
+Store only user-approved discoverable fields:
+
+- uid
+- displayName
+- username
+- profileImage
+- institution
+- academic programme
+- public biography
+- public skills
+- approved verification display status
+- messaging availability
+
+Keep private information in protected user documents.
+
+Do not expose:
+
+- Personal email addresses
+- Phone numbers
+- Identity verification documents
+- Private academic records
+- Authentication metadata
+- Exact birth dates
+- Private administrative information
+
+Implement username uniqueness using a trusted transactional or backend process.
+
+Support search by:
+
+- Username
+- Display name
+- Institution
+- Department
+- Skills
+- Research interests
+
+Enforce blocking and discovery privacy settings.
+
+---
+
+# 8. Correct the Social Feed and Explore backend
+
+The currently inspected rules store posts in:
+
+users/{userId}/posts/{postId}
+
+Cross-user post access is denied.
+
+This does not provide a genuinely shared social feed.
+
+Implement an appropriate shared social content architecture.
+
+Proposed structure:
+
+posts/{postId}
+
+posts/{postId}/comments/{commentId}
+
+posts/{postId}/reactions/{uid}
+
+users/{uid}/savedPosts/{postId}
+
+stories/{storyId}
+
+Each post should include:
+
+- postId
+- authorId
+- caption
+- category
+- institutionId
+- media references
+- visibility
+- createdAt
+- updatedAt
+- moderationStatus
+- commentCount
+- reactionCount
+
+Visibility categories:
+
+- public
+- connections
+- institution
+- community
+- private
+
+Users must be able to create a post from one device and view that post from another eligible account.
+
+Implement:
+
+- Real post creation
+- Image uploads
+- Video uploads
+- Text posts
+- Comments
+- Reactions
+- Save functionality
+- Share functionality
+- User-controlled visibility
+- Post deletion
+- Post reporting
+- Moderation status
+- Pagination
+
+Do not allow clients to freely modify aggregate reaction counts.
+
+Use per-user reaction records and trusted aggregate updates.
+
+Preserve the existing three-column Instagram-inspired Explore interface.
+
+Replace static demonstration posts with real backend content in production.
+
+Retain demonstration assets only in development mode.
+
+---
+
+# 9. Implement Firebase Cloud Storage
+
+Inspect the current dependency catalog and Gradle files.
+
+Add compatible Firebase Storage dependencies if absent.
+
+Implement secure media uploads for:
+
+- Profile images
+- Post images
+- Post videos
+- Message attachments
+- Voice notes
+- Academic resources
+- Project images
+- Event banners
+- Official notice documents
+- Verification documents
+
+Use separate storage paths and authorization policies for public content and private documents.
+
+Proposed organization:
+
+profileImages/{uid}/
+
+posts/{postId}/
+
+conversations/{conversationId}/attachments/
+
+projects/{projectId}/
+
+events/{eventId}/
+
+institutions/{institutionId}/resources/
+
+verificationDocuments/{uid}/
+
+Do not expose verification documents through publicly accessible download links.
+
+Implement:
+
+- Upload progress
+- Retry
+- Cancellation
+- Image compression
+- Thumbnail generation where appropriate
+- File type validation
+- File size restrictions
+- Storage quotas
+- Secure download authorization
+- Media cleanup after deletion
+- Orphaned media cleanup
+
+Create storage.rules.
+
+Add the required Firebase Storage configuration to firebase.json.
+
+Provide exact Firebase Console setup instructions.
+
+Explain any billing or storage-plan requirements before enabling services that could incur costs.
+
+---
+
+# 10. Authentication and institutional verification
+
+Preserve existing Firebase Authentication and Google Sign-In integrations.
+
+Inspect their actual implementation and test:
+
+- Email registration
+- Email login
+- Email verification
+- Google Sign-In
+- Password reset
+- Session restoration
+- Logout
+- Account recovery
+- Invalid credential handling
+
+Correct any unfinished authentication behaviour.
+
+## Institutional verification
+
+The current Firestore rules allow client verification status values such as Unverified and Pending Verification.
+
+Retain prevention of self-assigned verified status.
+
+Separate:
+
+- User-requested role
+- Approved role
+- Verification request
+- Approved verification status
+
+Trusted administrative services must control approved roles and verification status.
+
+A verified user must remain able to edit ordinary profile fields without losing verification or triggering a validation error.
+
+Fix the existing profile validation logic accordingly.
+
+Users must not gain administrative privileges by changing a client-editable role field.
+
+Implement a trusted workflow for:
+
+- Verification request submission
+- Document upload
+- Institutional email validation
+- Administrative review
+- Approval
+- Rejection
+- Request for additional information
+- Verification audit history
+
+Implement Firebase custom claims or another secure server-controlled authorization mechanism where appropriate.
+
+---
+
+# 11. Implement the institutional ecosystem
+
+Replace hardcoded campus information with structured institutional data.
+
+Proposed collections:
+
+institutions/{institutionId}
+
+institutions/{institutionId}/campuses/{campusId}
+
+institutions/{institutionId}/departments/{departmentId}
+
+institutions/{institutionId}/programmes/{programmeId}
+
+communities/{communityId}
+
+communities/{communityId}/members/{uid}
+
+officialAnnouncements/{announcementId}
+
+clubs/{clubId}
+
+events/{eventId}
+
+academicResources/{resourceId}
+
+Implement:
+
+- Multiple universities
+- Multiple campuses
+- Departments
+- Academic programmes
+- Academic batches
+- Verified membership
+- Official channels
+- Community joining
+- Membership approval
+- Club management
+- Event registration
+- Official announcements
+
+Do not allow ordinary students to publish official institutional announcements unless they have appropriate approved permissions.
+
+Keep the Official Layer and Social Layer separate.
+
+Scope administrative permissions to the authorized institution.
+
+An institution administrator must not automatically gain access to private student conversations.
+
+---
+
+# 12. Convert activity records into real shared workflows
+
+The current data model includes user activity records representing actions such as:
+
+- saved
+- event_registration
+- opportunity_application
+- project_application
+- community_membership
+- custom_folder
+- anonymous_question
+- mentorship_request
+- sponsorship_proposal
+- verification_request
+- report
+- chat_meta
+
+Retain private activity records where useful.
+
+However, actions involving multiple users must also produce authoritative shared backend records.
+
+For example:
+
+A project application should be visible to the applicant and the authorized project owner.
+
+An event registration should be visible to the participant and authorized event organizers.
+
+A mentorship request should be visible to the student and mentor.
+
+A report should be visible to authorized moderators.
+
+An institutional verification request should be visible to authorized verification administrators.
+
+Implement shared collections and secure access policies for these workflows.
+
+Do not display Submitted (Demo), fake approval, fake internship results or simulated confirmations in the production build.
+
+---
+
+# 13. Implement Career Hub functionality
+
+Connect the existing Career Hub interface to real database records.
+
+Implement:
+
+- Opportunity Engine
+- Placement Module
+- Alumni Network
+- Mentorship
+- Project Marketplace
+- Sponsor Marketplace
+
+Required collections may include:
+
+opportunities/{opportunityId}
+
+opportunities/{opportunityId}/applications/{applicationId}
+
+projects/{projectId}
+
+projects/{projectId}/applications/{applicationId}
+
+projects/{projectId}/members/{uid}
+
+mentorshipRequests/{requestId}
+
+sponsorshipProposals/{proposalId}
+
+placementDrives/{driveId}
+
+Use role-based publishing controls.
+
+Only authorized organizations and representatives should publish verified opportunities or placement information.
+
+For external applications, direct users to legitimate application destinations and clearly distinguish external application links from applications submitted through CollTalk.
+
+Implement status transitions through trusted workflows.
+
+Do not let applicants independently mark themselves accepted, hired or verified.
+
+---
+
+# 14. Implement Firebase Cloud Messaging
+
+Add and configure Firebase Cloud Messaging if absent.
+
+Implement:
+
+- Device token registration
+- Token refresh
+- Token removal on logout
+- Notification permission handling
+- Notification channels
+- Foreground notifications
+- Background notifications
+- Notification deep links
+- Muted conversation behaviour
+- User notification preferences
+
+Use trusted Cloud Functions or another secure backend to send notifications.
+
+Do not embed Firebase service account credentials in the Android application.
+
+Send notifications for:
+
+- New messages
+- Group messages
+- Mentions
+- Official announcements
+- Event updates
+- Project applications
+- Mentorship requests
+- Verification results
+- Opportunity deadlines
+
+Respect private message preview settings.
+
+Test notifications on real Android devices.
+
+---
+
+# 15. Implement trusted backend functions
+
+Inspect the repository for existing server-side functionality.
+
+Where necessary, create a Firebase Cloud Functions or equivalent trusted backend module.
+
+Suggested responsibilities:
+
+- User role approval
+- Institutional verification
+- Username reservation
+- Conversation creation
+- Membership management
+- Notification dispatch
+- Aggregate reaction updates
+- Moderation operations
+- Application status changes
+- Account deletion
+- Storage cleanup
+- Administrative audit logs
+
+All sensitive operations must validate the requesting user's identity and authorization.
+
+Use Firebase Admin SDK only in trusted backend environments.
+
+Do not implement privileged operations through unrestricted Firestore client writes.
+
+Add appropriate rate limits and abuse prevention.
+
+---
+
+# 16. Preserve and secure Firebase AI Logic
+
+The existing application includes Firebase AI Logic.
+
+The environment template indicates that a standalone client-side Gemini API key is not required.
+
+Preserve this architecture if correctly implemented.
+
+Inspect:
+
+- Model configuration
+- AI Assistant UI
+- Firebase AI Logic initialization
+- App Check initialization
+- Authentication checks
+- Error handling
+- Usage limits
+- User consent
+- Sensitive data handling
+
+Do not embed a private Gemini API key in the APK.
+
+Configure production-appropriate App Check using supported Android attestation mechanisms.
+
+Use debug App Check providers only for approved development builds.
+
+Never accept debug tokens in the production release.
+
+Implement usage quotas and billing safeguards.
+
+The AI Assistant must not invent actual opportunities, official announcements, user identities or application outcomes.
+
+Use trusted database retrieval for answers involving real CollTalk content.
+
+---
+
+# 17. Rewrite and extend Firestore security rules
+
+Preserve the existing default-deny security principle.
+
+Do not solve cross-user functionality by globally allowing authenticated users to read and write every document.
+
+Implement explicit rules for:
+
+- Private user profiles
+- Public user profiles
+- Conversations
+- Conversation membership
+- Messages
+- Receipts
+- Social posts
+- Comments
+- Reactions
+- Stories
+- Community memberships
+- Official announcements
+- Institutions
+- Projects
+- Opportunities
+- Applications
+- Notifications
+- Reports
+- Verification requests
+
+Enforce:
+
+- Authentication
+- Membership-based authorization
+- Institution boundaries
+- Approved roles
+- Ownership checks
+- Immutable identity fields
+- Server-controlled verification
+- Appropriate field allowlists
+- Field type validation
+- Timestamp validation
+- Restricted updates
+- Valid status transitions
+
+Audit the existing string-array validation because checking only the first element does not establish that every element is valid.
+
+Correct validation limitations.
+
+Prevent impersonation and user-controlled administrative attributes.
+
+Create firestore.indexes.json where composite indexes are required.
+
+---
+
+# 18. Extend and execute security tests
+
+The existing firestore.test.js contains initial tests.
+
+Do not delete these tests.
+
+Update tests to accommodate the new shared data architecture.
+
+Add tests proving:
+
+1. Unauthenticated access is denied.
+2. A user can access their private profile.
+3. A user cannot access another private profile.
+4. Eligible public profiles are discoverable.
+5. Authorized conversation members can access shared messages.
+6. Non-members cannot access conversations.
+7. Users cannot impersonate message senders.
+8. Users cannot add themselves to restricted groups.
+9. Users cannot grant themselves administrator privileges.
+10. Users cannot verify themselves.
+11. Verified users can update ordinary profile information.
+12. Authorized users can view public posts.
+13. Institution-restricted posts remain restricted.
+14. Blocked-user restrictions are enforced.
+15. Users cannot manipulate aggregate counts.
+16. Applicants cannot approve their own applications.
+17. Only authorized representatives can publish official announcements.
+18. Unauthorized verification documents cannot be downloaded.
+19. Reports are restricted to authorized moderators.
+20. Account deletion correctly removes or anonymizes relevant data.
+
+Provide the required package configuration and dependencies for running the Firebase test suite.
+
+Use the Firestore emulator and actual test execution.
+
+Report:
+
+- Tests executed
+- Tests passed
+- Tests failed
+- Tests skipped
+- Errors
+- Required fixes
+
+Do not fabricate successful test results.
+
+---
+
+# 19. Implement moderation and safety
+
+CollTalk is a user-generated-content social networking application.
+
+Before public distribution, implement:
+
+- User blocking
+- User reporting
+- Message reporting
+- Post reporting
+- Community reporting
+- Scam reporting
+- Impersonation reporting
+- Spam prevention
+- Content moderation
+- Administrative review
+- Account restrictions
+- Appeal mechanisms
+
+Blocking must affect actual backend communication and relevant visibility, not merely hide a user in the interface.
+
+Create an administrative moderation queue.
+
+Provide appropriate audit logs.
+
+Implement acceptance of current Terms of Service and Community Guidelines before users publish content.
+
+---
+
+# 20. School Bridge safety requirements
+
+School Bridge may involve minors.
+
+Do not publicly activate this module until appropriate safety measures have been implemented and tested.
+
+Implement:
+
+- Age-aware onboarding
+- Restricted unsolicited adult-to-minor messaging
+- Moderated question-and-answer spaces
+- Reporting
+- Blocking
+- Child safety escalation workflows
+- Privacy controls
+- Appropriate consent where required
+- Restricted personal information sharing
+
+If the complete child safety architecture is unavailable, disable School Bridge and access by unsupported age groups in the initial production build through an enforceable feature configuration.
+
+Retain the feature in the source architecture for future development.
+
+Verify current Google Play requirements and applicable laws before activation.
+
+---
+
+# 21. Account deletion and privacy compliance
+
+Implement a functional account deletion workflow.
+
+Provide an accessible in-app deletion option.
+
+Create a public account deletion request page.
+
+Account deletion must address:
+
+- Firebase Authentication account
+- Private profile information
+- Public profile
+- User-specific records
+- Device tokens
+- Uploaded private documents
+- Media ownership
+- Social content
+- Conversation memberships
+- Saved content
+
+Handle retained shared messages and records according to clearly disclosed retention and deletion policies.
+
+Do not silently leave all personal information in Firestore after deleting the Firebase Authentication account.
+
+Use trusted backend cleanup operations.
+
+Create:
+
+- PRIVACY_POLICY.md
+- TERMS_OF_SERVICE.md
+- COMMUNITY_GUIDELINES.md
+- DATA_RETENTION.md
+- CHILD_SAFETY_STANDARDS.md
+
+Generate appropriate public pages.
+
+Clearly identify information requiring approval from the actual developer or legal review.
+
+---
+
+# 22. Finalize application identity
+
+The current package ID is:
+
+com.aistudio.colltalk.vqxkrm
+
+The current namespace is:
+
+com.example
+
+Proposed production identity:
+
+Application name: CollTalk
+
+Application ID: com.colltalk.app
+
+Namespace: com.colltalk.app
+
+Version name: 1.0.0
+
+Version code: 1 for the first Play Console upload.
+
+Do not change the application ID automatically if it has already been registered in Google Play or changing it would break the existing AI Studio build environment.
+
+Explain the migration implications.
+
+If approved, update:
+
+- Application ID
+- Kotlin package references
+- Android namespace
+- Firebase Android application registration
+- Google Services configuration
+- Google Sign-In configuration
+- Signing fingerprints
+- Deep link configuration
+- Manifest references
+- Associated test files
+
+Preserve all existing features and user data.
+
+Verify the current Google Play target API requirement before release.
+
+---
+
+# 23. Generate a working local Android Studio project
+
+The project is already native Android.
+
+Make sure the repository includes all necessary build infrastructure:
+
+- Gradle wrapper
+- gradlew
+- gradlew.bat
+- Gradle wrapper properties
+- Gradle wrapper JAR
+- Version catalog
+- Android module build configuration
+- Manifest
+- Android resources
+- Launcher icons
+- Splash screen
+- ProGuard configuration where applicable
+- Local configuration instructions
+
+Inspect the existing AI Studio-specific signing configuration.
+
+Do not break the AI Studio build system.
+
+Ensure the project can also build outside AI Studio.
+
+The current debug signing configuration references a root-level debug.keystore.
+
+If that file is absent in an exported repository, provide a secure local fallback using the standard Android debug signing configuration or a documented local setup.
+
+Never commit private production signing keys.
+
+Provide the required JDK version based on the actual Android Gradle Plugin version.
+
+Provide Windows 11 instructions.
+
+---
+
+# 24. Generate the debug APK
+
+After necessary build corrections, execute the actual Android debug build where supported.
+
+Expected Windows commands from the repository root:
+
+.\gradlew.bat :app:assembleDebug
+
+Also execute appropriate available checks:
+
+.\gradlew.bat :app:lintDebug
+
+.\gradlew.bat :app:testDebugUnitTest
+
+If the environment is Linux, use the appropriate Gradle wrapper command.
+
+The expected standard APK location is:
+
+app/build/outputs/apk/debug/app-debug.apk
+
+Provide the actual output path.
+
+If APK export is supported, provide the APK directly.
+
+If the environment cannot generate downloadable build artifacts, explain that limitation and provide the complete Android project with precise local build instructions.
+
+Do not claim BUILD SUCCESSFUL unless the build has actually completed.
+
+Create:
+
+ANDROID_BUILD_GUIDE.md
+
+Include:
+
+- Prerequisites
+- Android Studio configuration
+- Firebase configuration
+- Gradle synchronization
+- JDK configuration
+- Build commands
+- Output paths
+- Troubleshooting
+- Installation instructions
+
+---
+
+# 25. Guide me through installing CollTalk
+
+Provide exact instructions for:
+
+## Android Studio installation
+
+- Open the existing project.
+- Complete Gradle synchronization.
+- Select an emulator or physical device.
+- Run the application.
+
+## Direct APK installation
+
+- Transfer the APK to an Android smartphone.
+- Open the APK.
+- Allow installation from the selected trusted source.
+- Install CollTalk.
+- Launch the application.
+
+## ADB installation
+
+Use:
+
+adb devices
+
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+Explain what to do if:
+
+- ADB is not recognized.
+- The device is unauthorized.
+- USB debugging is disabled.
+- APK installation fails.
+- Signing certificates do not match.
+- Firebase authentication does not work.
+
+Provide wireless debugging instructions for Android Studio as well.
+
+---
+
+# 26. Physical-device acceptance testing
+
+Create a complete test plan.
+
+Use two independent real accounts and two physical smartphones.
+
+Mandatory tests:
+
+- Install application.
+- Register Account A.
+- Register Account B.
+- Sign in.
+- Edit profiles.
+- Discover the other user.
+- Start a conversation.
+- Send and receive messages.
+- Send a photograph.
+- Receive a photograph.
+- Share a document.
+- Receive push notifications.
+- Create a group.
+- Join a group.
+- Publish a social post.
+- View that post from another account.
+- React and comment.
+- Join a community.
+- Submit a project application.
+- Receive the application as the project owner.
+- Block another user.
+- Report content.
+- Log out.
+- Restore session.
+- Handle network loss.
+- Delete a test account.
+
+Create:
+
+DEVICE_TEST_REPORT.md
+
+Use the following table:
+
+Test ID | Test Description | Expected Result | Observed Result | Status | Issue | Resolution
+
+Unexecuted tests must remain Pending.
+
+---
+
+# 27. Production environment and release signing
+
+Create separate development, staging and production environments.
+
+Ensure production builds:
+
+- Do not contain demonstration accounts.
+- Do not contain fake institutional notices.
+- Do not contain fake opportunities.
+- Do not use Firebase emulator endpoints.
+- Do not use debug App Check configuration.
+- Do not expose secrets.
+- Do not expose sensitive debug logs.
+- Connect to the correct production Firebase project.
+
+Inspect the existing release signing configuration.
+
+It already references:
+
+- KEYSTORE_PATH
+- STORE_PASSWORD
+- KEY_PASSWORD
+- upload key alias
+
+Preserve compatibility where appropriate.
+
+Guide me through generating and securely storing a legitimate production upload keystore.
+
+Do not generate or publish secret credentials in the repository.
+
+Configure Google Play App Signing.
+
+Explain the difference between upload signing keys and app signing keys.
+
+Build:
+
+.\gradlew.bat :app:assembleRelease
+
+.\gradlew.bat :app:bundleRelease
+
+Expected standard locations:
+
+app/build/outputs/apk/release/
+
+app/build/outputs/bundle/release/
+
+Required artifacts:
+
+- CollTalk-debug.apk
+- CollTalk-release.apk
+- CollTalk-v1.0.0.aab
+
+Only identify artifacts as completed when they exist and the appropriate signing has been verified.
+
+---
+
+# 28. Google Play internal testing
+
+Prepare CollTalk for upload to Google Play Console.
+
+Guide me step by step through:
+
+1. Create or access my developer account.
+2. Complete applicable identity verification.
+3. Create the CollTalk application.
+4. Confirm the permanent package identity.
+5. Configure Play App Signing.
+6. Create an internal testing track.
+7. Create a release.
+8. Upload the signed AAB.
+9. Add tester accounts.
+10. Publish the internal test release.
+11. Generate the tester opt-in link.
+12. Install CollTalk from Google Play.
+13. Verify the production-like configuration.
+14. Collect feedback.
+15. Upload a corrected release if needed.
+
+Explain how the Google Play-signed application may require additional SHA certificate fingerprints in Firebase.
+
+Configure Firebase Authentication and Google Sign-In accordingly.
+
+---
+
+# 29. Closed testing and production access
+
+Verify the current testing requirements applicable to my developer account.
+
+If the requirement for a qualifying new personal account is 12 continuously opted-in testers for 14 days, guide me through satisfying it legitimately.
+
+If requirements have changed, follow the latest official requirements.
+
+Prepare:
+
+- Tester invitation message
+- Testing instructions
+- Test scenarios
+- Feedback template
+- Bug report template
+- Testing participation tracker
+- Release update process
+
+Collect genuine testing feedback.
+
+Do not fabricate tester participation or production access answers.
+
+Explain the production access application process.
+
+---
+
+# 30. Google Play listing and policy declarations
+
+Generate:
+
+- Application title
+- Short description
+- Full description
+- Release notes
+- Store icon
+- Feature graphic
+- Actual application screenshots
+- Developer contact placeholders
+- Privacy Policy URL requirements
+- Account deletion URL requirements
+
+Guide me through applicable Play Console declarations:
+
+- App access
+- Data Safety
+- Target audience
+- Content rating
+- Ads
+- User-generated content
+- Child safety
+- Permissions
+- Account deletion
+- Other applicable policy forms
+
+All declarations must accurately reflect the actual implementation.
+
+Do not invent privacy practices, security guarantees or completed integrations.
+
+Provide a safe reviewer-access account if required.
+
+---
+
+# 31. Production monitoring
+
+Add appropriate production monitoring.
+
+Evaluate and configure:
+
+- Firebase Crashlytics
+- Application error tracking
+- Authentication error monitoring
+- Message delivery monitoring
+- Firebase usage monitoring
+- Storage usage monitoring
+- AI usage monitoring
+- Cloud billing alerts
+- Backup procedures
+- Recovery procedures
+
+Do not record private message contents or sensitive verification documents in monitoring systems.
+
+Create:
+
+OPERATIONS_GUIDE.md
+
+Include:
+
+- Incident handling
+- Moderation operations
+- Database maintenance
+- Application updates
+- Feature flags
+- Backup and recovery
+- Security monitoring
+- Cost management
+
+---
+
+# 32. GitHub CI/CD
+
+Extend the existing repository with maintainable documentation and automated checks.
+
+Create or update:
+
+README.md
+
+CHANGELOG.md
+
+PRODUCTION_READINESS.md
+
+ANDROID_BUILD_GUIDE.md
+
+FIREBASE_SETUP.md
+
+FIRESTORE_SCHEMA.md
+
+SECURITY_AUDIT.md
+
+DEVICE_TEST_REPORT.md
+
+PLAY_STORE_RELEASE.md
+
+OPERATIONS_GUIDE.md
+
+Create an appropriate GitHub Actions workflow for:
+
+- Dependency setup
+- Android build
+- Kotlin linting
+- Unit tests
+- Firestore emulator tests
+- Debug APK artifact generation
+
+Add a secure optional release workflow using protected repository secrets.
+
+Do not automatically publish a production release without my authorization.
+
+Never commit:
+
+- Production keystores
+- Passwords
+- Firebase service account private keys
+- App Check debug tokens
+- Private API credentials
+
+---
+
+# 33. Execution priority
+
+Perform implementation in the following order.
+
+P0 — Critical functionality:
+
+1. Audit the existing source.
+2. Verify baseline build.
+3. Correct shared messaging architecture.
+4. Correct shared social feed architecture.
+5. Implement secure user discovery.
+6. Correct profile and role authorization.
+7. Execute security tests.
+8. Build an installable APK.
+9. Perform real two-user communication testing.
+
+P1 — Production functionality:
+
+10. Add Cloud Storage.
+11. Add Firebase Cloud Messaging.
+12. Implement trusted backend functions.
+13. Connect institutional data.
+14. Connect project and opportunity workflows.
+15. Implement moderation and blocking.
+16. Implement account deletion.
+17. Secure Firebase AI Logic.
+18. Finalize production Firebase configuration.
+
+P2 — Release preparation:
+
+19. Confirm permanent application ID.
+20. Complete production signing.
+21. Generate signed APK.
+22. Generate signed AAB.
+23. Complete privacy and policy documentation.
+24. Prepare Google Play listing.
+25. Conduct internal testing.
+26. Conduct applicable closed testing.
+27. Request production access.
+28. Submit production release.
+29. Publish only after approval.
+
+P3 — Production expansion:
+
+30. Monitoring and scaling.
+31. Advanced mentorship.
+32. Advanced Sponsor Marketplace.
+33. School Bridge after safety readiness.
+34. Additional academic communities.
+35. International expansion.
+
+---
+
+# 34. Progress tracking requirements
+
+At the end of each implementation stage, update PRODUCTION_READINESS.md.
+
+Use a checklist:
+
+[x] Confirmed completed and verified tasks.
+
+[ ] Remaining tasks.
+
+Clearly identify tasks requiring:
+
+- Firebase Console access
+- Google Play Console access
+- Android Studio
+- Physical Android devices
+- Developer approval
+- External credentials
+- Billing configuration
+- Legal review
+
+Provide:
+
+- Files created
+- Files modified
+- Existing functionality preserved
+- New functionality implemented
+- Database changes
+- Security changes
+- Commands executed
+- Actual build results
+- Actual test results
+- Remaining blockers
+
+Do not repeat implementation work already completed.
+
+Do not stop after describing the required architecture.
+
+Implement the changes directly in the existing application wherever supported.
+
+---
+
+# 35. Final expected outcome
+
+CollTalk must become a real functional Android social networking platform.
+
+I must be able to:
+
+- Download or build an APK.
+- Install CollTalk on my phone.
+- Create a genuine user account.
+- Invite another user to install CollTalk.
+- Discover that user.
+- Exchange real-time messages.
+- Share actual photographs and files.
+- Publish social posts.
+- Discover posts from other users.
+- Join academic communities.
+- Receive official notices.
+- Participate in academic projects.
+- Discover career opportunities.
+- Receive push notifications.
+- Manage my academic profile.
+
+All data must persist through an authorized cloud backend.
+
+The application must work across separate Android devices without my laptop remaining switched on.
+
+The final release must be secure, stable, scalable and suitable for Google Play distribution.
+
+Do not create another prototype.
+
+Continue from the existing CollTalk repository and complete the remaining production engineering work.
+
+Start with the source-code audit, baseline Android build and correction of the shared conversation architecture.

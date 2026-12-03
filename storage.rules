@@ -1,0 +1,92 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    function isValidImage(maxMb) {
+      return request.resource.size <= maxMb * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    function isValidMediaOrDoc(maxMb) {
+      return request.resource.size <= maxMb * 1024 * 1024 &&
+        (
+          request.resource.contentType.matches('image/(jpeg|png|webp)') ||
+          request.resource.contentType.matches('video/(mp4|quicktime)') ||
+          request.resource.contentType == 'application/pdf' ||
+          request.resource.contentType.matches('audio/(mpeg|mp4|ogg|aac)')
+        );
+    }
+
+    // 1. User profile photos (max 5 MB, images only)
+    match /profileImages/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(uid) && isValidImage(5);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // 2. Social feed post images/videos (max 25 MB)
+    match /posts/{postId}/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(uid) && isValidMediaOrDoc(25);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // 3. Conversation attachments (max 20 MB, authenticated sender scoped)
+    match /conversations/{conversationId}/attachments/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(uid) && isValidMediaOrDoc(20);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // 4. Project showcase media (max 15 MB)
+    match /projects/{projectId}/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(uid) && isValidImage(15);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // 5. Event banners (max 10 MB)
+    match /events/{eventId}/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(uid) && isValidImage(10);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // 6. Institutional resources & official circular PDFs (max 25 MB)
+    match /institutions/{institutionId}/resources/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(uid) && isValidMediaOrDoc(25);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // 7. PRIVATE Verification Documents — NEVER publicly readable!
+    // Only the submitting user and verified admins can read/download.
+    match /verificationDocuments/{uid}/{fileName} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if isOwner(uid) &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        (
+          request.resource.contentType.matches('image/(jpeg|png|webp)') ||
+          request.resource.contentType == 'application/pdf'
+        );
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+  }
+}

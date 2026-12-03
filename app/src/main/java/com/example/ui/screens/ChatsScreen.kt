@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.ChatKind
 import com.example.data.model.ConversationItem
 import com.example.data.model.DataOrigin
+import com.example.data.model.PublicProfileDoc
 import com.example.ui.components.*
 import com.example.ui.theme.LocalCollTalkColors
 import com.example.ui.viewmodel.CollTalkUiState
@@ -37,6 +38,8 @@ fun ChatsScreen(
     uiState: CollTalkUiState,
     selectedConversationId: String? = null,
     onOpenConversation: (ConversationItem) -> Unit,
+    onStartDirectChat: (PublicProfileDoc) -> Unit,
+    onBlockUser: (String, String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenAiAssistant: () -> Unit,
@@ -50,6 +53,7 @@ fun ChatsScreen(
     var showArchived by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showComposeSheet by remember { mutableStateOf(false) }
+    var showFindPeopleSheet by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showNewChatDialog by remember { mutableStateOf<ChatKind?>(null) }
     var actionTargetChat by remember { mutableStateOf<ConversationItem?>(null) }
@@ -375,11 +379,11 @@ fun ChatsScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
-                ComposeSheetRow(Icons.Outlined.ChatBubbleOutline, "New Message", "Direct message a student, senior, or mentor") {
+                ComposeSheetRow(Icons.Outlined.PersonSearch, "Find & Message People", "Search real CollTalk users by name or @username") {
                     showComposeSheet = false
-                    showNewChatDialog = ChatKind.PERSONAL
+                    showFindPeopleSheet = true
                 }
-                ComposeSheetRow(Icons.Outlined.Groups, "New Group", "Create a project team or study group") {
+                ComposeSheetRow(Icons.Outlined.Groups, "New Group", "Create a shared multi-user project or study group") {
                     showComposeSheet = false
                     showNewChatDialog = ChatKind.GROUP
                 }
@@ -396,6 +400,90 @@ fun ChatsScreen(
                     onOpenAiAssistant()
                 }
                 Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
+    // Real User Discovery Sheet (reads publicProfiles from Cloud Firestore)
+    if (showFindPeopleSheet) {
+        var peopleQuery by remember { mutableStateOf("") }
+        val filteredPeople = remember(uiState.discoverableUsers, peopleQuery) {
+            val q = peopleQuery.trim()
+            if (q.isEmpty()) uiState.discoverableUsers
+            else uiState.discoverableUsers.filter {
+                it.displayName.contains(q, true) ||
+                    it.username.contains(q, true) ||
+                    it.institution.contains(q, true) ||
+                    it.skills.any { s -> s.contains(q, true) }
+            }
+        }
+        ModalBottomSheet(onDismissRequest = { showFindPeopleSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Discover People on CollTalk", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = peopleQuery,
+                    onValueChange = { peopleQuery = it },
+                    placeholder = { Text("Search @username, name, institution, skill...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("discover_people_input")
+                )
+                if (filteredPeople.isEmpty()) {
+                    Text(
+                        text = "No other registered users matched yet. Sign in with a second account on another device to message in real time!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.textSecondary,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    filteredPeople.take(20).forEach { person ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showFindPeopleSheet = false
+                                    onStartDirectChat(person)
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(person.displayName.ifBlank { "@${person.username}" }, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "@${person.username} · ${person.institution}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ext.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(onClick = { onBlockUser(person.uid, person.displayName) }) {
+                                    Icon(Icons.Outlined.Block, contentDescription = "Block user", tint = ext.textSecondary, modifier = Modifier.size(18.dp))
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        showFindPeopleSheet = false
+                                        onStartDirectChat(person)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Message", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                        ThinHairlineDivider()
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             }
         }
     }

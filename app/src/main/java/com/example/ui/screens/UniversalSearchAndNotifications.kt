@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.demo.DemoDataAdapter
 import com.example.data.model.AppNotificationItem
+import com.example.data.model.PublicProfileDoc
 import com.example.ui.components.CollTalkFilterChip
 import com.example.ui.components.ThinHairlineDivider
 import com.example.ui.theme.LocalCollTalkColors
@@ -34,6 +35,7 @@ fun UniversalSearchScreen(
     uiState: CollTalkUiState,
     onBack: () -> Unit,
     onOpenChat: (String) -> Unit,
+    onStartDirectChat: (PublicProfileDoc) -> Unit = {},
     onOpenProject: (String) -> Unit,
     onOpenOpportunity: (String) -> Unit,
     onOpenNotice: (String) -> Unit
@@ -42,7 +44,7 @@ fun UniversalSearchScreen(
     val ext = LocalCollTalkColors.current
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("All") }
-    val filters = listOf("All", "Chats", "Projects", "Opportunities", "Official News", "Alumni")
+    val filters = listOf("All", "People", "Chats", "Projects", "Opportunities", "Official News", "Alumni")
     val trending = listOf("Computer vision research", "TerraVue", "Robotics", "Internship", "Exam Schedule")
 
     Column(
@@ -116,6 +118,16 @@ fun UniversalSearchScreen(
                 }
             } else {
                 val q = query.trim()
+                val peopleHits = if (filter == "All" || filter == "People") {
+                    uiState.discoverableUsers.filter {
+                        it.displayName.contains(q, true) ||
+                            it.username.contains(q, true) ||
+                            it.institution.contains(q, true) ||
+                            it.department.contains(q, true) ||
+                            it.skills.any { s -> s.contains(q, true) } ||
+                            it.interests.any { s -> s.contains(q, true) }
+                    }
+                } else emptyList()
                 val chatHits = if (filter == "All" || filter == "Chats") {
                     uiState.conversations.filter { it.name.contains(q, true) || it.lastPreview.contains(q, true) }
                 } else emptyList()
@@ -138,12 +150,19 @@ fun UniversalSearchScreen(
                     }
                 } else emptyList()
 
-                if (chatHits.isEmpty() && projHits.isEmpty() && oppHits.isEmpty() && noticeHits.isEmpty() && alumniHits.isEmpty()) {
+                if (peopleHits.isEmpty() && chatHits.isEmpty() && projHits.isEmpty() && oppHits.isEmpty() && noticeHits.isEmpty() && alumniHits.isEmpty()) {
                     item {
-                        Text("No matches found for \"$q\". Try \"Computer Vision\", \"TerraVue\", or \"Robotics\".", style = MaterialTheme.typography.bodyMedium, color = ext.textSecondary)
+                        Text("No matches found for \"$q\". Try searching a @username, \"Computer Vision\", \"TerraVue\", or \"Robotics\".", style = MaterialTheme.typography.bodyMedium, color = ext.textSecondary)
                     }
                 }
 
+                items(peopleHits, key = { "person_${it.uid}" }) { person ->
+                    SearchHitRow(
+                        type = "CollTalk Member · Tap to Message",
+                        title = "${person.displayName} (@${person.username})",
+                        subtitle = "${person.institution} · ${person.programme}"
+                    ) { onStartDirectChat(person) }
+                }
                 items(chatHits) { c ->
                     SearchHitRow("Chat / Community", c.name, c.lastPreview) { onOpenChat(c.id) }
                 }
