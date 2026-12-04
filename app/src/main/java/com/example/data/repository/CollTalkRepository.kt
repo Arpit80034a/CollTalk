@@ -328,6 +328,38 @@ class CollTalkRepository(
         }
     }
 
+    /**
+     * Atomically removes a member from both conversations/{id}.memberIds and marks
+     * conversations/{id}/members/{memberUid}.membershipStatus = "removed" in a single batch
+     * so removed members immediately lose list, get, message, and attachment access.
+     */
+    suspend fun removeConversationMember(conversationId: String, memberUid: String): Result<Unit> {
+        val convRef = db.collection("conversations").document(conversationId)
+        val memRef = convRef.collection("members").document(memberUid)
+        return try {
+            val now = FieldValue.serverTimestamp()
+            val batch = db.batch()
+            batch.update(
+                convRef,
+                mapOf(
+                    "memberIds" to FieldValue.arrayRemove(memberUid),
+                    "updatedAt" to now
+                )
+            )
+            batch.update(
+                memRef,
+                mapOf("membershipStatus" to "removed")
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, memRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun sendSharedMessage(
         conversationId: String,
         text: String,
@@ -495,22 +527,27 @@ class CollTalkRepository(
     // =========================================================================
     // 3. REAL SHARED SOCIAL FEED & EXPLORE POSTS
     // =========================================================================
+    /**
+     * Queries only the caller's own authored posts directly so Firestore list rules never leak
+     * blocked-user posts. Multi-user feeds are populated via trusted backend `getAuthorizedFeed`
+     * or per-user `users/{uid}/feedItems` when Cloud Functions are deployed.
+     */
     fun observeSharedPosts(): Flow<List<SharedPostDoc>> = flow {
         val uid = requireUserId()
         val path = "posts"
         emitAll(
             db.collection("posts")
-                .whereEqualTo("visibility", "public")
-                .whereEqualTo("moderationStatus", "active")
+                .whereEqualTo("authorId", uid)
                 .limit(60)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(SharedPostDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.moderationStatus == "active" }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.LIST, path, uid)
-                    throw error
+                    emit(emptyList())
                 }
         )
     }
@@ -713,36 +750,65 @@ class CollTalkRepository(
         }
     }
 
+    /**
+     * Atomically reserves a unique username with strict 1:1 ownership enforced by
+     * `usernameOwners/{uid}`. If the user already holds a prior handle, the old handle is
+     * atomically released inside the same Firestore transaction (preventing username hoarding).
+     */
     private suspend fun reserveUniqueUsername(uid: String, preferred: String): String {
-        val candidate = ConversationIdFactory.normalizeUsername(preferred).takeIf { it.length >= 3 }
+        val primaryCandidate = ConversationIdFactory.normalizeUsername(preferred).takeIf { it.length >= 3 }
             ?: "user.${uid.take(6).lowercase()}"
-        val directRef = db.collection("usernames").document(candidate)
+        val fallbackCandidate = "${primaryCandidate.take(28)}.${uid.take(5).lowercase()}"
+        val ownerRef = db.collection("usernameOwners").document(uid)
+
         return try {
-            val snap = directRef.get().await()
-            if (!snap.exists()) {
-                directRef.set(
+            db.runTransaction { tx ->
+                val ownerSnap = tx.get(ownerRef)
+                val previousHandle = ownerSnap.getString("usernameLower").orEmpty()
+                if (previousHandle == primaryCandidate) {
+                    return@runTransaction primaryCandidate
+                }
+
+                val primaryRef = db.collection("usernames").document(primaryCandidate)
+                val primarySnap = tx.get(primaryRef)
+                val chosenHandle = if (!primarySnap.exists() || primarySnap.getString("uid") == uid) {
+                    primaryCandidate
+                } else {
+                    val fbRef = db.collection("usernames").document(fallbackCandidate)
+                    val fbSnap = tx.get(fbRef)
+                    if (!fbSnap.exists() || fbSnap.getString("uid") == uid) {
+                        fallbackCandidate
+                    } else {
+                        throw IllegalStateException("Username already taken")
+                    }
+                }
+
+                val now = FieldValue.serverTimestamp()
+                if (previousHandle.isNotBlank() && previousHandle != chosenHandle) {
+                    tx.delete(db.collection("usernames").document(previousHandle))
+                }
+                tx.set(
+                    db.collection("usernames").document(chosenHandle),
                     mapOf(
                         "uid" to uid,
-                        "username" to candidate,
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "username" to chosenHandle,
+                        "createdAt" to now
                     )
-                ).await()
-                candidate
-            } else if (snap.getString("uid") == uid) {
-                candidate
-            } else {
-                val fallback = "${candidate.take(28)}.${uid.take(5).lowercase()}"
-                db.collection("usernames").document(fallback).set(
+                )
+                tx.set(
+                    ownerRef,
                     mapOf(
                         "uid" to uid,
-                        "username" to fallback,
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "usernameLower" to chosenHandle,
+                        "updatedAt" to now
                     )
-                ).await()
-                fallback
-            }
+                )
+                chosenHandle
+            }.await()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            "${candidate.take(28)}.${uid.take(5).lowercase()}"
+            fallbackCandidate
         }
     }
 
@@ -1062,17 +1128,26 @@ class CollTalkRepository(
                 }
             }
 
-            val cleanHandle = ConversationIdFactory.normalizeUsername(currentUsername)
+            val ownerRef = db.collection("usernameOwners").document(uid)
+            val ownerSnap = ownerRef.get().await()
+            val pointerHandle = ownerSnap.getString("usernameLower").orEmpty()
+            val cleanHandle = pointerHandle.ifBlank { ConversationIdFactory.normalizeUsername(currentUsername) }
+
+            val cleanupBatch = db.batch()
             if (cleanHandle.length >= 3) {
                 val unameRef = db.collection("usernames").document(cleanHandle)
                 val unameSnap = unameRef.get().await()
                 if (unameSnap.exists() && unameSnap.getString("uid") == uid) {
-                    unameRef.delete().await()
+                    cleanupBatch.delete(unameRef)
                 }
             }
+            if (ownerSnap.exists()) {
+                cleanupBatch.delete(ownerRef)
+            }
+            cleanupBatch.delete(publicProfileRef(uid))
+            cleanupBatch.delete(userDocRef(uid))
+            cleanupBatch.commit().await()
 
-            publicProfileRef(uid).delete().await()
-            userDocRef(uid).delete().await()
             auth.currentUser?.delete()?.await()
             Result.success(Unit)
         } catch (e: CancellationException) {

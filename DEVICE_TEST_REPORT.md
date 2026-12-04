@@ -1,49 +1,75 @@
-# CollTalk Physical-Device Acceptance Test Report
+# CollTalk — Physical Device Test Plan & Report
 
-> **Execution Status:** **PENDING (0/21 Executed on Physical Hardware).**
-> Physical-device tests cannot be executed from the cloud build container because no physical Android devices or ADB bridge are attached. Complete every row below on two physical Android phones (Phone A and Phone B) plus a 3rd unauthorized test account (Account C) before marking physical testing complete.
+**Test Status:** `0 / 21 Executed — All scenarios remain Pending — Requires physical-device execution`  
+**Latest Verified Debug APK:** `app/build/outputs/apk/debug/app-debug.apk`  
+**Exact Size:** `33,157,996` bytes (`31.62 MiB`)  
+**Fresh SHA-256:** `2031e49cda27667ea6823846c2f13c1c2a37753504df4baedfcba0e7b2ef6903`  
+**Target Package:** `com.aistudio.colltalk.vqxkrm`  
 
----
-
-## Test Environment Metadata (Fill In During Testing)
-- **APK File:** `app-debug.apk` (Expected SHA-256: `73a12de66c9246b9a96544a3979ccc98843ddef6a96addaa12644b5f146ad07c`)
-- **Phone A (Model / Android OS):** _[Fill in]_
-- **Phone B (Model / Android OS):** _[Fill in]_
-- **Account A (Google Sign-In / `@username`):** _[Fill in]_
-- **Account B (Google Sign-In / `@username`):** _[Fill in]_
-- **Account C (Unauthorized / Non-member test account):** _[Fill in]_
-- **Firebase Project ID:** _[Fill in]_
-- **Tester & Date:** _[Fill in]_
+> **Honesty Rule:** No scenario below may be marked `PASS` until you actually install the APK and execute the test on physical Android devices. This AI Studio environment has no emulator or ADB device attached.
 
 ---
 
-## 21-Scenario Two-Phone & Security Acceptance Matrix
+## 1. How to Install CollTalk on Two Android Phones (No Android Studio Needed)
 
-| # | Scenario | Expected Result | Status | Notes / Evidence |
+### Method A — Direct Phone Download via GitHub Actions (Recommended)
+1. Push your latest code to `https://github.com/Arpit80034a/CollTalk.git` (`main`).
+2. Open **GitHub → Actions → CollTalk Android CI & Cloud APK Build**, wait for all 3 jobs (`build-debug-apk`, `android-tests-and-lint`, `firebase-security-tests`) to turn green.
+3. Download artifact **`CollTalk-Android-Debug`** (or run **CollTalk GitHub Prerelease** and download `CollTalk-<tag>-debug.apk` directly from the GitHub Releases page on each phone).
+4. Extract `app-debug.apk` (if zipped), tap it in your phone's **Files** app, allow **Install unknown apps** if prompted, and tap **Install**.
+
+### Method B — Optional USB / Wireless ADB (If You Have Platform-Tools Only)
+- **USB Debugging:** Enable *Settings → About phone → tap Build number 7 times → Developer options → USB debugging*, connect cable, and run:
+  ```bash
+  adb install -r app-debug.apk
+  ```
+- **Wireless Debugging (Android 11+):** Enable *Developer options → Wireless debugging → Pair device with pairing code*, then:
+  ```bash
+  adb pair <PHONE_IP>:<PAIR_PORT>
+  adb connect <PHONE_IP>:<CONNECT_PORT>
+  adb install -r app-debug.apk
+  ```
+
+---
+
+## 2. Two-Phone Account Setup & Walkthrough
+
+Prepare **two physical Android phones** (plus a **third Google account** on a third phone or signed-in later for unauthorized isolation checks):
+- **Phone A (User A):** Sign in with Google Account #1 (e.g., primary student account) and reserve username `@student_a`.
+- **Phone B (User B):** Sign in with Google Account #2 (different Google account) and reserve username `@student_b`.
+- **Account C (Unauthorized Third Account):** Sign in with Google Account #3 (`@student_c`), NOT added to the private chat between User A and User B.
+
+### Core Two-Phone Real-Time Flow
+1. On **Phone A**, tap the **New Chat** button on the **Chats** tab and search for `@student_b`.
+2. Start a direct chat and send `"Hello from Phone A"`.
+3. Confirm **Phone B** receives the message live in **Chats**, showing sender preview, timestamp, and unread badge.
+4. On **Phone B**, type a reply — confirm **Phone A** shows the typing indicator, receives the reply, updates read receipts, and syncs emoji reactions.
+5. Sign in as **Account C** and confirm Account C **cannot** see, search, or access the private conversation or its attachments between User A and User B.
+
+---
+
+## 3. 21 Physical-Device Verification Scenarios
+
+| # | Scenario | Expected Result | Status | Device / Notes |
 |---|---|---|---|---|
-| 1 | **Google Sign-In (Phone A & Phone B)** | Both phones sign in via Jetpack Credential Manager (`GetSignInWithGoogleOption`) with zero anonymous auth fallback. | **Pending** | |
-| 2 | **18+ Onboarding & Role Restriction** | Confirm `"School Student"` is absent; completing onboarding requires checking the 18+ confirmation box and reserves a unique `@username`. | **Pending** | |
-| 3 | **Default Screen After Login** | App lands directly on **Chats** with compact Telegram/WhatsApp-style list and horizontally scrollable chat folders. | **Pending** | |
-| 4 | **Exact `@username` Lookup (Phone A -> Phone B)** | Tapping Compose FAB -> *Find & Message People* and entering Phone B's `@username` finds Account B and opens a deterministic direct chat. | **Pending** | |
-| 5 | **Real-Time Messaging (Phone A <-> Phone B)** | Messages sent from Phone A appear on Phone B in real time with accurate timestamps, sender attribution, and bubbles. | **Pending** | |
-| 6 | **Message Reactions & Read Receipts** | Reacting to a message and reading a conversation updates reactions and read checkmarks across both phones. | **Pending** | |
-| 7 | **Private Chat Media Attachment (Phone A -> Phone B)** | Photo uploaded via Android Photo Picker (`PickVisualMedia`, no broad storage permission prompt) uploads via `attachmentStoragePath` and is readable by Phone B. | **Pending** | |
-| 8 | **Unauthorized Media Read Check (Account C)** | Account C (not a member of the A-B chat) cannot read the conversation document, messages, or Storage attachment path. | **Pending** | |
-| 9 | **Removed Member Revocation** | After removing a member from a group chat, that user immediately loses read/write access to new messages and chat Storage attachments. | **Pending** | |
-| 10 | **Shared Group Chat & Channel Permissions** | Group members can exchange messages; non-owner/non-publisher members cannot post to a read-only Channel. | **Pending** | |
-| 11 | **Push Notifications, Mute & Preview Privacy** | Backgrounded Phone B receives FCM push on new message; muting the chat suppresses push; enabling `hideMessagePreview` hides message body in push. | **Pending** | |
-| 12 | **Blocking Enforcement (Mutual)** | Account A blocks Account B -> Account B can no longer view Account A's profile, look up `@username`, or send direct messages. | **Pending** | |
-| 13 | **Shared Social Feed (`Explore`)** | Posting media/text in Explore syncs in real time to Phone B; 3-column discovery grid and Official News separation work cleanly. | **Pending** | |
-| 14 | **Feed Comments, Reactions & Reporting** | Phone B likes/comments on Phone A's post; submitting an abuse report writes to `reports` and succeeds without exposing other users' reports. | **Pending** | |
-| 15 | **Institutional Verification & Spoofing Rejection** | User cannot self-edit `verifiedInstitutionId` or publish Official News without admin verification; verification doc upload stays private to owner/admin. | **Pending** | |
-| 16 | **Campus Ecosystem & School Bridge Gate** | Campus displays institutional modules; in release builds (`BuildConfig.DEBUG == false`), School Bridge remains disabled/unavailable. | **Pending** | |
-| 17 | **Career Hub & Project Application Policy** | Applying to a project creates a pending application without self-enrolling into `memberIds`; saved items persist across restarts. | **Pending** | |
-| 18 | **Profile Academic Portfolio & Dark Mode** | Profile highlights Academic Reputation, projects, and verification status; Dark Mode renders cleanly across all 5 tabs with zero clipping or contrast issues. | **Pending** | |
-| 19 | **AI Academic Assistant (`Firebase.ai`)** | Sending an academic prompt returns a live Gemini response via Firebase AI Logic without any hardcoded API key. | **Pending** | |
-| 20 | **Keyboard, Back Navigation & Tablet/Landscape** | IME keyboard does not obscure chat composer; system Back button closes overlays/chats predictably; landscape/tablet layout uses NavigationRail + split view cleanly. | **Pending** | |
-| 21 | **Complete Account Deletion (Re-auth + Purge)** | Deleting Account B via *Profile -> Settings -> Delete Account* removes user profile, public profile, `@username` reservation, tokens, and Auth account; Account B can no longer access chats. | **Pending** | |
-
----
-
-## Sign-Off Criteria
-Do not promote to Google Play Closed Testing until **21/21** rows above are marked **PASS** with device/OS details and zero critical or high-severity defects.
+| 01 | Cold install & launch from GitHub Actions `app-debug.apk` | Launches cleanly without crash; adaptive CollTalk launcher icon displays correctly. | `Pending — Requires physical-device execution` | — |
+| 02 | Google Sign-In via Credential Manager (Phone A & Phone B) | Real Google account picker succeeds using registered SHA-1 `2aa52bcc36a8d3b664dc9fe212be85063dc228e8`. | `Pending — Requires physical-device execution` | — |
+| 03 | 18+ age gate & Terms/Privacy acceptance on first onboarding | User confirms 18+ eligibility and accepts terms; School Bridge remains disabled. | `Pending — Requires physical-device execution` | — |
+| 04 | Unique username reservation & anti-hoarding check | Phone A claims `@student_a`; Phone B attempting `@student_a` is rejected; Phone A swapping username frees prior handle atomically. | `Pending — Requires physical-device execution` | — |
+| 05 | Default Chats screen & horizontally scrollable chat folders | App opens to **Chats** with Telegram/WhatsApp-style compact rows and working folder filters (`All`, `Unread`, `Personal`, `Campus`, `Channels`). | `Pending — Requires physical-device execution` | — |
+| 06 | Two-phone username discovery & new direct chat creation | Phone A finds `@student_b` and opens shared conversation; Phone B sees it appear immediately. | `Pending — Requires physical-device execution` | — |
+| 07 | Real-time messaging, timestamps, unread badges & typing indicator | Messages sync within ~1–2s across Phone A & Phone B with live typing indicator and unread counter clearing on open. | `Pending — Requires physical-device execution` | — |
+| 08 | Message reactions, read receipts & message edit/delete | Reactions and read ticks update live on both devices; invalid/cross-user edits fail. | `Pending — Requires physical-device execution` | — |
+| 09 | Conversation media attachment upload & membership isolation | Phone A sends photo/PDF attachment (requires Storage rules + Blaze mirror deployed); Phone B views it; **Account C** is denied access. | `Pending — Requires physical-device execution` | — |
+| 10 | Group chat creation & atomic member removal | Creator adds Phone B, then removes Phone B; removed user immediately loses conversation listing, message read/write, and attachment access. | `Pending — Requires physical-device execution` | — |
+| 11 | Push notifications (foreground, background, locked screen & mute) | Phone B receives FCM notification when app is backgrounded (requires Cloud Functions deployed on Blaze); muted thread suppresses push; `hideMessagePreview` hides body text. | `Pending — Requires physical-device execution` | — |
+| 12 | Mutual blocking across Chats, Explore & Profile | Phone A blocks Phone B; direct chat messaging is blocked and blocked user's posts/stories are hidden. | `Pending — Requires physical-device execution` | — |
+| 13 | Content/user reporting & moderation audit | Phone A submits a report against content/user; report appears in operator CLI (`scripts/colltalk-admin.js list-reports`). | `Pending — Requires physical-device execution` | — |
+| 14 | Explore media-first 3-column grid & post creation | Explore displays media-first grid cleanly without overlap; user creates a post and sees it reflected cleanly. | `Pending — Requires physical-device execution` | — |
+| 15 | Campus institutional hub (Official News vs Social Feed separation) | Campus shows institutional structure cleanly; ordinary student cannot publish Official News or spoof verified badges. | `Pending — Requires physical-device execution` | — |
+| 16 | Institutional verification request & operator approval/revocation | Student submits verification request; operator approves via `colltalk-admin.js`; then revokes — stale access is rejected immediately without waiting 1 hour. | `Pending — Requires physical-device execution` | — |
+| 17 | Career Hub (Opportunity Engine, Placements, Alumni, Mentorship, Projects, Sponsors) | All Career Hub tiles, filters, and detail flows navigate cleanly with zero dead-end buttons. | `Pending — Requires physical-device execution` | — |
+| 18 | Profile & Academic Portfolio + Dark Mode + Keyboard/Insets | Profile highlights Academic Reputation; toggling Light/Dark mode applies full palette cleanly; soft keyboard does not cover chat input or forms. | `Pending — Requires physical-device execution` | — |
+| 19 | Firebase AI Logic (Gemini) feature verification | In-app AI feature responds cleanly via Firebase AI Logic with no hardcoded key errors. | `Pending — Requires physical-device execution` | — |
+| 20 | Offline resilience, background/resume & process death | Toggle Airplane Mode, queue/retry gracefully without crash, and restore cleanly on reconnect. | `Pending — Requires physical-device execution` | — |
+| 21 | Complete in-app Account Deletion + Web Deletion Portal | Phone B deletes account via Settings (re-auth confirmed); auth account, private profile, username reservation (`usernames` + `usernameOwners`), and profile media are cleaned up; `public/legal/account-deletion.html` submits a tracked `DEL-...` request. | `Pending — Requires physical-device execution` | — |

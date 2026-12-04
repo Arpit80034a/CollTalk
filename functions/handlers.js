@@ -1,8 +1,16 @@
 /**
  * Pure, testable backend handlers for CollTalk Cloud Functions.
- * Decouples business logic from Firebase Functions triggers so every critical path
- * (idempotency, notification privacy/batching/token pruning, claim revocation,
- * paginated account deletion, moderation queue) can be unit-tested deterministically.
+ *
+ * Production reliability & security invariants:
+ * 1. Authoritative subcollection counter reconciliation (converges accurately even under out-of-order events).
+ * 2. Recoverable FCM notification state machine (pending -> processing -> completed | retryable_failed | permanent_failed).
+ *    Note: External FCM provides at-least-once delivery semantics; we never falsely claim exactly-once FCM delivery.
+ * 3. Authoritative institutional verification decision + refresh token revocation on reject/revoke/reassign.
+ * 4. Checkpointed, fail-closed, retry-safe complete account deletion (including usernameOwners cleanup & partial-failure recovery).
+ * 5. Trusted backend feed & story filtering (mutual blocks, authoritative verifiedInstitutionId, expiration, moderationStatus).
+ * 6. Named-DB -> (default) lightweight Storage authorization mirror helpers (required because Firebase Storage Rules v2
+ *    cross-service firestore.get() only reads the `(default)` Firestore database).
+ * 7. Application-level per-user rate limiting & privacy-safe structured telemetry (never logs message text or verification IDs).
  */
 
 const APPROVED_ROLES = Object.freeze([
@@ -28,7 +36,8 @@ const INVALID_TOKEN_CODES = new Set([
 ]);
 
 const FCM_MULTICAST_BATCH_SIZE = 500;
-const RECENT_AUTH_WINDOW_SECONDS = 15 * 60; // 15 minutes for sensitive account deletion
+const RECENT_AUTH_WINDOW_SECONDS = 15 * 60; // 15 minutes
+const NOTIFICATION_LEASE_MS = 60 * 1000; // 60s concurrent processing lease
 
 function isAllowedApprovedRole(role) {
   return typeof role === "string" && APPROVED_ROLES.includes(role);
@@ -47,57 +56,82 @@ function chunkArray(items, chunkSize = FCM_MULTICAST_BATCH_SIZE) {
 }
 
 /**
- * Idempotently updates a numeric counter on a post inside a transaction.
- * Guarantees:
- * - Duplicate event IDs are processed at most once (_systemEvents/{eventId}).
- * - Out-of-order deletes never drive counters below 0 or crash when parent post is gone.
+ * Authoritative counter reconciliation for post reactions and comments.
+ * Guarantees convergence to the true subcollection count even when create/delete
+ * events arrive arbitrarily out of order or are replayed as duplicates.
  */
-async function applyIdempotentPostCounter({ db, FieldValue, eventId, postId, field, delta }) {
-  if (!eventId || !postId || !["reactionCount", "commentCount"].includes(field) || delta === 0) {
-    return { applied: false, reason: "invalid_or_noop" };
+async function reconcilePostCounter({ db, FieldValue, eventId, postId, field }) {
+  if (!eventId || !postId || !["reactionCount", "commentCount"].includes(field)) {
+    return { applied: false, reason: "invalid_arguments" };
   }
 
-  const markerRef = db.collection("_systemEvents").doc(String(eventId));
+  const subcollection = field === "reactionCount" ? "reactions" : "comments";
+  const markerRef = db.collection("_systemEvents").doc(`counter_${field}_${eventId}`);
   const postRef = db.collection("posts").doc(String(postId));
+
+  // Idempotency check (skip exact duplicate event replays)
+  const existingMarker = await markerRef.get();
+  if (existingMarker.exists && existingMarker.data()?.status === "completed") {
+    return { applied: false, reason: "duplicate_event" };
+  }
+
+  // Count authoritative documents in subcollection (not blind +/-1 delta!)
+  const subSnap = await postRef.collection(subcollection).get();
+  const authoritativeCount = subSnap.size;
 
   return db.runTransaction(async (tx) => {
     const markerSnap = await tx.get(markerRef);
-    if (markerSnap.exists) {
+    if (markerSnap.exists && markerSnap.data()?.status === "completed") {
       return { applied: false, reason: "duplicate_event" };
     }
 
     const postSnap = await tx.get(postRef);
+    if (!postSnap.exists) {
+      tx.set(markerRef, {
+        eventId: String(eventId),
+        postId: String(postId),
+        field,
+        status: "completed",
+        reason: "post_not_found",
+        processedAt: FieldValue.serverTimestamp(),
+      });
+      return { applied: false, reason: "post_not_found" };
+    }
+
+    const previous = Number(postSnap.data()?.[field] || 0);
+    tx.update(postRef, {
+      [field]: authoritativeCount,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
     tx.set(markerRef, {
       eventId: String(eventId),
       postId: String(postId),
       field,
-      delta,
+      authoritativeCount,
+      status: "completed",
       processedAt: FieldValue.serverTimestamp(),
     });
-
-    if (!postSnap.exists) {
-      return { applied: false, reason: "post_not_found" };
-    }
-
-    const currentVal = Number(postSnap.data()?.[field] || 0);
-    const nextVal = Math.max(0, currentVal + delta);
-    tx.update(postRef, {
-      [field]: nextVal,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
-    return { applied: true, previous: currentVal, next: nextVal };
+    return { applied: true, previous, next: authoritativeCount };
   });
 }
 
+// Backwards-compatible wrapper that routes through authoritative reconciliation
+async function applyIdempotentPostCounter({ db, FieldValue, eventId, postId, field, delta }) {
+  if (delta === 0) return { applied: false, reason: "invalid_or_noop" };
+  return reconcilePostCounter({ db, FieldValue, eventId, postId, field });
+}
+
 /**
- * Dispatches FCM push notifications for a new shared message with:
- * - Event-ID idempotency
- * - Authoritative active-membership checks (conversations/{id}/members/{uid})
- * - Mutual block checks
- * - Conversation mute & notificationPreference checks
- * - Per-user hideMessagePreview privacy preference (separate batches for private vs preview body)
- * - Automatic chunking (<= 500 tokens per batch)
- * - Automatic removal of invalid/unregistered FCM device tokens
+ * Recoverable FCM notification state machine:
+ * States: pending -> processing (leased) -> completed | retryable_failed | permanent_failed.
+ *
+ * Guarantees:
+ * - Never marks an event `completed` before FCM dispatch finishes without retryable error.
+ * - Rejects concurrent execution while an active processing lease is held.
+ * - Allows safe automatic retry after `retryable_failed` or expired lease.
+ * - Skips duplicates once `completed` or `permanent_failed`.
+ * - Enforces active membership, mutual blocks, mutes, notificationPreference, hideMessagePreview,
+ *   500-token batching, and invalid-token pruning.
  */
 async function handleNewMessageNotification({
   db,
@@ -106,160 +140,238 @@ async function handleNewMessageNotification({
   eventId,
   conversationId,
   message,
+  nowMs = Date.now(),
 }) {
-  if (!message || message.deleted === true || !eventId) {
-    return { sent: 0, skipped: "deleted_or_missing" };
+  if (!eventId) {
+    return { sent: 0, status: "permanent_failed", skipped: "missing_event_id" };
   }
 
-  // Idempotency guard against duplicate trigger delivery
   const markerRef = db.collection("_systemEvents").doc(`msg_notify_${eventId}`);
-  const acquired = await db.runTransaction(async (tx) => {
+
+  // 1. Acquire processing lease inside a transaction
+  const leaseResult = await db.runTransaction(async (tx) => {
     const snap = await tx.get(markerRef);
-    if (snap.exists) return false;
-    tx.set(markerRef, {
-      eventId,
-      conversationId,
-      processedAt: FieldValue.serverTimestamp(),
-    });
-    return true;
+    const data = snap.exists ? snap.data() || {} : null;
+
+    if (data?.status === "completed") {
+      return { acquired: false, reason: "duplicate_completed" };
+    }
+    if (data?.status === "permanent_failed") {
+      return { acquired: false, reason: "permanent_failed" };
+    }
+    if (data?.status === "processing" && Number(data.leaseExpiresAtMs || 0) > nowMs) {
+      return { acquired: false, reason: "in_flight_concurrent" };
+    }
+
+    const attempts = Number(data?.attempts || 0) + 1;
+    tx.set(
+      markerRef,
+      {
+        eventId: String(eventId),
+        conversationId: String(conversationId || ""),
+        status: "processing",
+        attempts,
+        leaseExpiresAtMs: nowMs + NOTIFICATION_LEASE_MS,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return { acquired: true, attempts };
   });
-  if (!acquired) {
-    return { sent: 0, skipped: "duplicate_event" };
+
+  if (!leaseResult.acquired) {
+    return { sent: 0, skipped: leaseResult.reason };
   }
 
-  const senderId = message.senderId;
-  const convRef = db.collection("conversations").doc(conversationId);
-  const convSnap = await convRef.get();
-  if (!convSnap.exists || convSnap.data()?.status !== "active") {
-    return { sent: 0, skipped: "conversation_inactive" };
-  }
-  const conv = convSnap.data();
-
-  // Authoritative active members from members subcollection (cross-checked against memberIds)
-  const memberIdsSet = new Set(Array.isArray(conv.memberIds) ? conv.memberIds : []);
-  const activeMembersSnap = await convRef
-    .collection("members")
-    .where("membershipStatus", "==", "active")
-    .get();
-
-  const senderPub = await db.collection("publicProfiles").doc(senderId).get();
-  const senderName = senderPub.exists
-    ? senderPub.data()?.displayName || "CollTalk Member"
-    : "CollTalk Member";
-
-  const visibleEntries = []; // { token, tokenRef }
-  const privateEntries = []; // { token, tokenRef }
-
-  for (const memberDoc of activeMembersSnap.docs) {
-    const targetUid = memberDoc.id;
-    const memberData = memberDoc.data() || {};
-    if (targetUid === senderId) continue;
-    if (!memberIdsSet.has(targetUid)) continue;
-    if (memberData.notificationPreference === "muted") continue;
-
-    // Mutual block check
-    const [blockedSenderSnap, blockedTargetSnap] = await Promise.all([
-      db.collection("users").doc(targetUid).collection("blocks").doc(senderId).get(),
-      db.collection("users").doc(senderId).collection("blocks").doc(targetUid).get(),
-    ]);
-    if (blockedSenderSnap.exists || blockedTargetSnap.exists) continue;
-
-    // Conversation mute preference in user's conversationIndex
-    const idxSnap = await db
-      .collection("users")
-      .doc(targetUid)
-      .collection("conversationIndex")
-      .doc(conversationId)
-      .get();
-    if (idxSnap.exists && idxSnap.data()?.muted === true) continue;
-
-    // Privacy preference: hideMessagePreview
-    const userSnap = await db.collection("users").doc(targetUid).get();
-    const userData = userSnap.exists ? userSnap.data() || {} : {};
-    if (userData.accountStatus && userData.accountStatus !== "active") continue;
-    const hidePreview = userData.hideMessagePreview === true;
-
-    const tokenSnaps = await db
-      .collection("users")
-      .doc(targetUid)
-      .collection("deviceTokens")
-      .get();
-
-    for (const tokenDoc of tokenSnaps.docs) {
-      const token = tokenDoc.data()?.token;
-      if (typeof token === "string" && token.length >= 10) {
-        const entry = { token, tokenRef: tokenDoc.ref };
-        if (hidePreview) privateEntries.push(entry);
-        else visibleEntries.push(entry);
-      }
+  try {
+    if (!message || message.deleted === true) {
+      await markerRef.set(
+        { status: "permanent_failed", reason: "deleted_or_missing", updatedAt: FieldValue.serverTimestamp() },
+        { merge: true }
+      );
+      return { sent: 0, status: "permanent_failed", skipped: "deleted_or_missing" };
     }
-  }
 
-  const title =
-    conv.type === "direct"
-      ? senderName
-      : `${conv.title || "Group Chat"} · ${senderName}`;
-  const preview =
-    message.messageType === "image"
-      ? "Sent a photo"
-      : message.messageType === "pdf"
-        ? "Sent a document"
-        : String(message.text || "").slice(0, 120);
+    const senderId = message.senderId;
+    const convRef = db.collection("conversations").doc(conversationId);
+    const convSnap = await convRef.get();
+    if (!convSnap.exists || convSnap.data()?.status !== "active") {
+      await markerRef.set(
+        { status: "permanent_failed", reason: "conversation_inactive", updatedAt: FieldValue.serverTimestamp() },
+        { merge: true }
+      );
+      return { sent: 0, status: "permanent_failed", skipped: "conversation_inactive" };
+    }
+    const conv = convSnap.data();
 
-  let totalSent = 0;
-  let prunedTokens = 0;
+    const memberIdsSet = new Set(Array.isArray(conv.memberIds) ? conv.memberIds : []);
+    const activeMembersSnap = await convRef
+      .collection("members")
+      .where("membershipStatus", "==", "active")
+      .get();
 
-  async function dispatchGroup(entries, isPrivate) {
-    for (const batchEntries of chunkArray(entries, FCM_MULTICAST_BATCH_SIZE)) {
-      const response = await messaging.sendEachForMulticast({
-        tokens: batchEntries.map((e) => e.token),
-        notification: {
-          title: isPrivate ? "CollTalk" : title,
-          body: isPrivate ? "New message" : preview,
-        },
-        data: {
-          channel: "messages",
-          type: "chat",
-          targetId: conversationId,
-          privatePreview: isPrivate ? "true" : "false",
-        },
-      });
-      totalSent += Number(response.successCount || 0);
+    const senderPub = await db.collection("publicProfiles").doc(senderId).get();
+    const senderName = senderPub.exists
+      ? senderPub.data()?.displayName || "CollTalk Member"
+      : "CollTalk Member";
 
-      // Remove invalid or unregistered tokens
-      const deletions = [];
-      (response.responses || []).forEach((res, idx) => {
-        if (!res.success && res.error && INVALID_TOKEN_CODES.has(res.error.code)) {
-          deletions.push(batchEntries[idx].tokenRef.delete());
-          prunedTokens += 1;
+    const visibleEntries = [];
+    const privateEntries = [];
+
+    for (const memberDoc of activeMembersSnap.docs) {
+      const targetUid = memberDoc.id;
+      const memberData = memberDoc.data() || {};
+      if (targetUid === senderId) continue;
+      if (!memberIdsSet.has(targetUid)) continue;
+      if (memberData.notificationPreference === "muted") continue;
+
+      // Mutual block check
+      const [blockedSenderSnap, blockedTargetSnap] = await Promise.all([
+        db.collection("users").doc(targetUid).collection("blocks").doc(senderId).get(),
+        db.collection("users").doc(senderId).collection("blocks").doc(targetUid).get(),
+      ]);
+      if (blockedSenderSnap.exists || blockedTargetSnap.exists) continue;
+
+      // Conversation mute index
+      const idxSnap = await db
+        .collection("users")
+        .doc(targetUid)
+        .collection("conversationIndex")
+        .doc(conversationId)
+        .get();
+      if (idxSnap.exists && idxSnap.data()?.muted === true) continue;
+
+      const userSnap = await db.collection("users").doc(targetUid).get();
+      const userData = userSnap.exists ? userSnap.data() || {} : {};
+      if (userData.accountStatus && userData.accountStatus !== "active") continue;
+      const hidePreview = userData.hideMessagePreview === true;
+
+      const tokenSnaps = await db
+        .collection("users")
+        .doc(targetUid)
+        .collection("deviceTokens")
+        .get();
+
+      for (const tokenDoc of tokenSnaps.docs) {
+        const token = tokenDoc.data()?.token;
+        if (typeof token === "string" && token.length >= 10) {
+          const entry = { token, tokenRef: tokenDoc.ref };
+          if (hidePreview) privateEntries.push(entry);
+          else visibleEntries.push(entry);
         }
-      });
-      if (deletions.length > 0) {
-        await Promise.allSettled(deletions);
       }
     }
+
+    const title =
+      conv.type === "direct"
+        ? senderName
+        : `${conv.title || "Group Chat"} · ${senderName}`;
+    const preview =
+      message.messageType === "image"
+        ? "Sent a photo"
+        : message.messageType === "pdf"
+          ? "Sent a document"
+          : String(message.text || "").slice(0, 120);
+
+    let totalSent = 0;
+    let prunedTokens = 0;
+    let retryableFailureCount = 0;
+
+    async function dispatchGroup(entries, isPrivate) {
+      for (const batchEntries of chunkArray(entries, FCM_MULTICAST_BATCH_SIZE)) {
+        const response = await messaging.sendEachForMulticast({
+          tokens: batchEntries.map((e) => e.token),
+          notification: {
+            title: isPrivate ? "CollTalk" : title,
+            body: isPrivate ? "New message" : preview,
+          },
+          data: {
+            channel: "messages",
+            type: "chat",
+            targetId: conversationId,
+            privatePreview: isPrivate ? "true" : "false",
+          },
+        });
+        totalSent += Number(response.successCount || 0);
+
+        const deletions = [];
+        (response.responses || []).forEach((res, idx) => {
+          if (!res.success && res.error) {
+            if (INVALID_TOKEN_CODES.has(res.error.code)) {
+              deletions.push(batchEntries[idx].tokenRef.delete());
+              prunedTokens += 1;
+            } else {
+              retryableFailureCount += 1;
+            }
+          }
+        });
+        if (deletions.length > 0) {
+          await Promise.allSettled(deletions);
+        }
+      }
+    }
+
+    await dispatchGroup(visibleEntries, false);
+    await dispatchGroup(privateEntries, true);
+
+    // If every attempted delivery failed with transient errors, mark retryable_failed & rethrow so platform retries
+    const totalTargeted = visibleEntries.length + privateEntries.length;
+    if (totalTargeted > 0 && totalSent === 0 && retryableFailureCount > 0) {
+      await markerRef.set(
+        {
+          status: "retryable_failed",
+          lastError: "transient_fcm_failure",
+          leaseExpiresAtMs: 0,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      throw new Error("retryable-fcm-error: all multicast sends failed transiently");
+    }
+
+    await markerRef.set(
+      {
+        status: "completed",
+        sentCount: totalSent,
+        prunedTokens,
+        leaseExpiresAtMs: 0,
+        completedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return {
+      status: "completed",
+      sent: totalSent,
+      visibleRecipients: visibleEntries.length,
+      privateRecipients: privateEntries.length,
+      prunedTokens,
+    };
+  } catch (err) {
+    // Transition processing -> retryable_failed (NEVER completed) so retries succeed cleanly!
+    await markerRef.set(
+      {
+        status: "retryable_failed",
+        lastError: String(err?.message || "unknown_error").slice(0, 200),
+        leaseExpiresAtMs: 0,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    throw err;
   }
-
-  await dispatchGroup(visibleEntries, false);
-  await dispatchGroup(privateEntries, true);
-
-  return {
-    sent: totalSent,
-    visibleRecipients: visibleEntries.length,
-    privateRecipients: privateEntries.length,
-    prunedTokens,
-  };
 }
 
 /**
- * Approves, rejects, or revokes institutional verification with:
- * - Explicit approvedRole allowlist validation
- * - Verified institution scoping
- * - Recoverable claim synchronization (marks claimSyncPending before updating Auth claims)
- * - Clean revocation of stale approvedRole, verified, and verifiedInstitutionId claims
+ * Approves, rejects, or revokes institutional verification:
+ * - Updates authoritative Firestore users/{uid} & publicProfiles/{uid}
+ * - Mirrors verification status to (default) DB if mirrorDb is provided
+ * - Synchronizes custom claims AND revokes refresh tokens on rejection/revocation/reassignment
  */
 async function executeVerificationDecision({
   db,
+  mirrorDb = null,
   authAdmin,
   FieldValue,
   actorUid,
@@ -358,9 +470,23 @@ async function executeVerificationDecision({
 
   await batch.commit();
 
-  // Synchronize Auth custom claims (explicitly stripping stale claims on reject/revoke!)
+  // Synchronize lightweight verification state to (default) mirror DB for Storage rules
+  if (mirrorDb) {
+    await mirrorDb.collection("users").doc(targetUid).set(
+      {
+        approvedVerificationStatus: finalStatus,
+        approvedRole: finalRole,
+        verifiedInstitutionId: finalInstitutionId,
+        accountStatus: "active",
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
   const userRecord = await authAdmin.getUser(targetUid);
   const existingClaims = { ...(userRecord.customClaims || {}) };
+  const prevInstitution = String(existingClaims.verifiedInstitutionId || "");
 
   if (decision === "approved") {
     existingClaims.approvedRole = finalRole;
@@ -374,7 +500,13 @@ async function executeVerificationDecision({
 
   await authAdmin.setCustomUserClaims(targetUid, existingClaims);
 
-  // Clear recovery marker once custom claims are synchronized
+  // Immediately revoke refresh tokens on revocation, rejection, or institution reassignment
+  if (decision !== "approved" || (prevInstitution && prevInstitution !== finalInstitutionId)) {
+    if (typeof authAdmin.revokeRefreshTokens === "function") {
+      await authAdmin.revokeRefreshTokens(targetUid);
+    }
+  }
+
   await db.collection("users").doc(targetUid).set(
     {
       claimSyncPending: false,
@@ -395,9 +527,132 @@ async function executeVerificationDecision({
 }
 
 /**
- * Deletes documents from a Firestore query in bounded batches (<= 250 docs per commit)
- * so large accounts never exceed Firestore's 500-write batch limit or memory caps.
+ * Trusted server-side feed endpoint: enforces mutual blocks, moderationStatus == 'active',
+ * authoritative Firestore verifiedInstitutionId (never stale token claims!), and community membership.
  */
+async function getAuthorizedFeedItems({ db, callerUid, limitCount = 30 }) {
+  const safeLimit = Math.min(Math.max(Number(limitCount || 30), 1), 60);
+  const [userSnap, myBlocksSnap, postsSnap] = await Promise.all([
+    db.collection("users").doc(callerUid).get(),
+    db.collection("users").doc(callerUid).collection("blocks").get(),
+    db.collection("posts").where("moderationStatus", "==", "active").limit(120).get(),
+  ]);
+
+  const userData = userSnap.exists ? userSnap.data() || {} : {};
+  const verifiedInstId =
+    userData.accountStatus !== "suspended" &&
+    userData.approvedVerificationStatus === "Verified"
+      ? String(userData.verifiedInstitutionId || "")
+      : "";
+  const myBlocked = new Set(myBlocksSnap.docs.map((d) => d.id));
+
+  const authorized = [];
+  for (const doc of postsSnap.docs) {
+    if (authorized.length >= safeLimit) break;
+    const data = doc.data() || {};
+    const authorId = String(data.authorId || "");
+    if (!authorId) continue;
+
+    if (authorId !== callerUid) {
+      if (myBlocked.has(authorId)) continue;
+      const revBlock = await db
+        .collection("users")
+        .doc(authorId)
+        .collection("blocks")
+        .doc(callerUid)
+        .get();
+      if (revBlock.exists) continue;
+
+      const vis = data.visibility || "public";
+      if (vis === "private") continue;
+      if (vis === "institution" && (!verifiedInstId || data.institutionId !== verifiedInstId)) {
+        continue;
+      }
+      if (vis === "community") {
+        const commId = String(data.communityId || "");
+        if (!commId) continue;
+        const memSnap = await db
+          .collection("communities")
+          .doc(commId)
+          .collection("members")
+          .doc(callerUid)
+          .get();
+        if (!memSnap.exists || memSnap.data()?.membershipStatus !== "active") continue;
+      }
+    }
+
+    authorized.push({ id: doc.id, ...data });
+  }
+  return { posts: authorized };
+}
+
+/**
+ * Trusted server-side stories endpoint: enforces mutual blocks, active status, expiration,
+ * and authoritative Firestore verifiedInstitutionId.
+ */
+async function getAuthorizedStoryItems({ db, callerUid, nowMs = Date.now(), limitCount = 30 }) {
+  const safeLimit = Math.min(Math.max(Number(limitCount || 30), 1), 60);
+  const [userSnap, myBlocksSnap, storiesSnap] = await Promise.all([
+    db.collection("users").doc(callerUid).get(),
+    db.collection("users").doc(callerUid).collection("blocks").get(),
+    db.collection("stories").where("moderationStatus", "==", "active").limit(100).get(),
+  ]);
+
+  const userData = userSnap.exists ? userSnap.data() || {} : {};
+  const verifiedInstId =
+    userData.accountStatus !== "suspended" &&
+    userData.approvedVerificationStatus === "Verified"
+      ? String(userData.verifiedInstitutionId || "")
+      : "";
+  const myBlocked = new Set(myBlocksSnap.docs.map((d) => d.id));
+
+  const stories = [];
+  for (const doc of storiesSnap.docs) {
+    if (stories.length >= safeLimit) break;
+    const data = doc.data() || {};
+    const expMs =
+      typeof data.expiresAt?.toMillis === "function"
+        ? data.expiresAt.toMillis()
+        : Number(data.expiresAtMs || 0);
+    if (expMs > 0 && expMs <= nowMs) continue;
+
+    const authorId = String(data.authorId || "");
+    if (authorId !== callerUid) {
+      if (myBlocked.has(authorId)) continue;
+      const revBlock = await db
+        .collection("users")
+        .doc(authorId)
+        .collection("blocks")
+        .doc(callerUid)
+        .get();
+      if (revBlock.exists) continue;
+
+      const vis = data.visibility || "public";
+      if (vis === "private") continue;
+      if (vis === "institution" && (!verifiedInstId || data.institutionId !== verifiedInstId)) {
+        continue;
+      }
+    }
+    stories.push({ id: doc.id, ...data });
+  }
+  return { stories };
+}
+
+/**
+ * Syncs minimal non-PII authorization metadata from the primary named Firestore DB
+ * to the `(default)` Firestore DB required by Cloud Storage Rules v2 cross-service lookups.
+ */
+async function syncStorageAuthMirrorDoc({ mirrorDb, path, data }) {
+  if (!mirrorDb || !path) return { mirrored: false };
+  const ref = mirrorDb.doc(path);
+  if (!data) {
+    await ref.delete();
+    return { mirrored: true, action: "deleted", path };
+  }
+  await ref.set(data, { merge: false });
+  return { mirrored: true, action: "upserted", path };
+}
+
 async function deleteQueryPaginated(db, queryRef, pageSize = 250) {
   let totalDeleted = 0;
   while (true) {
@@ -413,20 +668,20 @@ async function deleteQueryPaginated(db, queryRef, pageSize = 250) {
 }
 
 /**
- * Complete, fail-closed account deletion workflow:
- * 1. Verifies recent reauthentication (unless invoked by admin).
- * 2. Deletes private Storage prefixes (fails if essential delete fails unexpectedly).
- * 3. Deletes user's subcollections in paginated batches.
- * 4. Deletes user's owned posts and stories in paginated batches.
- * 5. Removes user from active conversations & marks member doc removed.
- * 6. Releases username reservation ONLY if owned by targetUid.
- * 7. Deletes publicProfiles/{uid} and users/{uid}.
- * 8. Deletes Firebase Auth user account.
- * 9. Writes anonymized audit log entry.
- * NEVER reports ok: true if any essential cleanup step throws.
+ * Complete, checkpointed, fail-closed, retry-safe account deletion workflow.
+ *
+ * Partial-failure & retry guarantees:
+ * - Persists checkpoint state in `_deletionJobs/{targetUid}` (`in_progress` -> `failed` | `completed`).
+ * - If a step fails midway (e.g. transient Storage or Auth error), throws immediately (fail-closed)
+ *   recording `failedStep`.
+ * - When retried, every step is idempotent: already-deleted usernames, usernameOwners,
+ *   publicProfiles, users, Storage prefixes, or Auth users (`auth/user-not-found`) succeed cleanly!
+ * - Shared group conversation history is preserved with sender removed from `memberIds` and
+ *   `members/{uid}.membershipStatus = "removed"` (consistent with public Account Deletion policy).
  */
 async function executeCompleteAccountDeletion({
   db,
+  mirrorDb = null,
   authAdmin,
   storageBucket,
   FieldValue,
@@ -445,100 +700,205 @@ async function executeCompleteAccountDeletion({
     }
   }
 
+  const jobRef = db.collection("_deletionJobs").doc(targetUid);
+  const existingJob = await jobRef.get();
+  const prevUsername = existingJob.exists ? String(existingJob.data()?.usernameLower || "") : "";
+
   const userRef = db.collection("users").doc(targetUid);
   const userSnap = await userRef.get();
   const userData = userSnap.exists ? userSnap.data() || {} : {};
-  const usernameLower = String(userData.username || "").trim().toLowerCase();
+  const ownerPointerSnap = await db.collection("usernameOwners").doc(targetUid).get();
+  const pointerHandle = ownerPointerSnap.exists
+    ? String(ownerPointerSnap.data()?.usernameLower || "")
+    : "";
+  const usernameLower = String(userData.username || pointerHandle || prevUsername || "")
+    .trim()
+    .toLowerCase();
 
-  // 1. Delete user-owned private Storage files (verification docs + profile photos)
-  if (storageBucket) {
-    await storageBucket.deleteFiles({ prefix: `verificationDocuments/${targetUid}/`, force: false });
-    await storageBucket.deleteFiles({ prefix: `profileImages/${targetUid}/`, force: false });
-  }
-
-  // 2. Paginated cleanup of user subcollections
-  const subcollections = ["deviceTokens", "blocks", "conversationIndex", "savedPosts", "records"];
-  let deletedSubdocs = 0;
-  for (const sub of subcollections) {
-    deletedSubdocs += await deleteQueryPaginated(db, userRef.collection(sub), 250);
-  }
-
-  // 3. Paginated cleanup of user-authored posts and stories
-  const deletedPosts = await deleteQueryPaginated(
-    db,
-    db.collection("posts").where("authorId", "==", targetUid),
-    250
-  );
-  const deletedStories = await deleteQueryPaginated(
-    db,
-    db.collection("stories").where("authorId", "==", targetUid),
-    250
-  );
-
-  // 4. Remove user from shared conversations and mark membership removed
-  const convSnap = await db
-    .collection("conversations")
-    .where("memberIds", "array-contains", targetUid)
-    .get();
-  let updatedConversations = 0;
-  for (const convDoc of convSnap.docs) {
-    const batch = db.batch();
-    batch.update(convDoc.ref, {
-      memberIds: FieldValue.arrayRemove(targetUid),
+  await jobRef.set(
+    {
+      targetUid,
+      usernameLower,
+      status: "in_progress",
+      attempts: Number(existingJob.data()?.attempts || 0) + 1,
       updatedAt: FieldValue.serverTimestamp(),
-    });
-    batch.set(
-      convDoc.ref.collection("members").doc(targetUid),
+    },
+    { merge: true }
+  );
+
+  let currentStep = "storage_cleanup";
+  try {
+    // 1. Delete user-owned private Storage files (idempotent on retry)
+    if (storageBucket) {
+      await storageBucket.deleteFiles({ prefix: `verificationDocuments/${targetUid}/`, force: false });
+      await storageBucket.deleteFiles({ prefix: `profileImages/${targetUid}/`, force: false });
+    }
+
+    // 2. Paginated cleanup of user subcollections
+    currentStep = "subcollections_cleanup";
+    const subcollections = [
+      "deviceTokens",
+      "blocks",
+      "conversationIndex",
+      "savedPosts",
+      "records",
+      "feedItems",
+      "storyFeed",
+    ];
+    let deletedSubdocs = 0;
+    for (const sub of subcollections) {
+      deletedSubdocs += await deleteQueryPaginated(db, userRef.collection(sub), 250);
+    }
+
+    // 3. Paginated cleanup of user-authored posts and stories
+    currentStep = "content_cleanup";
+    const deletedPosts = await deleteQueryPaginated(
+      db,
+      db.collection("posts").where("authorId", "==", targetUid),
+      250
+    );
+    const deletedStories = await deleteQueryPaginated(
+      db,
+      db.collection("stories").where("authorId", "==", targetUid),
+      250
+    );
+
+    // 4. Atomically remove user from shared conversations (preserving shared group history)
+    currentStep = "conversation_membership_cleanup";
+    const convSnap = await db
+      .collection("conversations")
+      .where("memberIds", "array-contains", targetUid)
+      .get();
+    let updatedConversations = 0;
+    for (const convDoc of convSnap.docs) {
+      const batch = db.batch();
+      batch.update(convDoc.ref, {
+        memberIds: FieldValue.arrayRemove(targetUid),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      batch.set(
+        convDoc.ref.collection("members").doc(targetUid),
+        {
+          uid: targetUid,
+          membershipStatus: "removed",
+          removedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      batch.delete(convDoc.ref.collection("receipts").doc(targetUid));
+      await batch.commit();
+      if (mirrorDb) {
+        await mirrorDb.collection("conversations").doc(convDoc.id).set(
+          { memberIds: FieldValue.arrayRemove(targetUid) },
+          { merge: true }
+        );
+        await mirrorDb
+          .collection("conversations")
+          .doc(convDoc.id)
+          .collection("members")
+          .doc(targetUid)
+          .set({ uid: targetUid, membershipStatus: "removed" }, { merge: true });
+      }
+      updatedConversations += 1;
+    }
+
+    // 5. Release username reservation & 1:1 usernameOwners pointer
+    currentStep = "username_release";
+    let usernameReleased = false;
+    if (usernameLower.length >= 3) {
+      const unameRef = db.collection("usernames").doc(usernameLower);
+      const unameSnap = await unameRef.get();
+      if (unameSnap.exists && unameSnap.data()?.uid === targetUid) {
+        await unameRef.delete();
+        usernameReleased = true;
+      }
+    }
+    await db.collection("usernameOwners").doc(targetUid).delete();
+
+    // 6. Delete public & private profile documents (+ mirror cleanup)
+    currentStep = "profile_deletion";
+    await db.collection("publicProfiles").doc(targetUid).delete();
+    await userRef.delete();
+    if (mirrorDb) {
+      await mirrorDb.collection("publicProfiles").doc(targetUid).delete();
+      await mirrorDb.collection("users").doc(targetUid).delete();
+    }
+
+    // 7. Delete Firebase Auth account (idempotent if already deleted on a prior retry)
+    currentStep = "auth_deletion";
+    try {
+      await authAdmin.deleteUser(targetUid);
+    } catch (authErr) {
+      const code = String(authErr?.code || authErr?.message || "");
+      if (!code.includes("user-not-found")) {
+        throw authErr;
+      }
+    }
+
+    // 8. Mark deletion job completed & record anonymized audit event
+    currentStep = "audit_logging";
+    await jobRef.set(
       {
-        uid: targetUid,
-        membershipStatus: "removed",
-        removedAt: FieldValue.serverTimestamp(),
+        status: "completed",
+        completedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }
     );
-    batch.delete(convDoc.ref.collection("receipts").doc(targetUid));
-    await batch.commit();
-    updatedConversations += 1;
-  }
+    await db.collection("auditLogs").add({
+      action: "account_deleted",
+      targetUid,
+      deletedSubdocs,
+      deletedPosts,
+      deletedStories,
+      updatedConversations,
+      usernameReleased,
+      createdAt: FieldValue.serverTimestamp(),
+    });
 
-  // 5. Release username reservation strictly if owned by targetUid
-  let usernameReleased = false;
-  if (usernameLower.length >= 3) {
-    const unameRef = db.collection("usernames").doc(usernameLower);
-    const unameSnap = await unameRef.get();
-    if (unameSnap.exists && unameSnap.data()?.uid === targetUid) {
-      await unameRef.delete();
-      usernameReleased = true;
+    return {
+      ok: true,
+      deletedSubdocs,
+      deletedPosts,
+      deletedStories,
+      updatedConversations,
+      usernameReleased,
+    };
+  } catch (err) {
+    await jobRef.set(
+      {
+        status: "failed",
+        failedStep: currentStep,
+        lastError: String(err?.message || "unknown_error").slice(0, 240),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    throw err;
+  }
+}
+
+/**
+ * Simple application-level fixed-window rate limiter (defense-in-depth for billing & abuse protection).
+ */
+async function checkRateLimit({ db, FieldValue, bucketKey, maxRequests = 30, windowMs = 60 * 1000, nowMs = Date.now() }) {
+  const ref = db.collection("_rateLimits").doc(String(bucketKey).replace(/[^a-zA-Z0-9_:\-]/g, "_"));
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.exists ? snap.data() || {} : {};
+    const windowStart = Number(data.windowStartMs || 0);
+    const count = Number(data.count || 0);
+
+    if (nowMs - windowStart >= windowMs) {
+      tx.set(ref, { windowStartMs: nowMs, count: 1, updatedAt: FieldValue.serverTimestamp() });
+      return { allowed: true, remaining: maxRequests - 1 };
     }
-  }
-
-  // 6. Delete public & private profile documents
-  await db.collection("publicProfiles").doc(targetUid).delete();
-  await userRef.delete();
-
-  // 7. Delete Firebase Auth account (essential step; failure surfaces error)
-  await authAdmin.deleteUser(targetUid);
-
-  // 8. Record anonymized deletion audit event
-  await db.collection("auditLogs").add({
-    action: "account_deleted",
-    targetUid,
-    deletedSubdocs,
-    deletedPosts,
-    deletedStories,
-    updatedConversations,
-    usernameReleased,
-    createdAt: FieldValue.serverTimestamp(),
+    if (count >= maxRequests) {
+      return { allowed: false, remaining: 0 };
+    }
+    tx.update(ref, { count: count + 1, updatedAt: FieldValue.serverTimestamp() });
+    return { allowed: true, remaining: maxRequests - count - 1 };
   });
-
-  return {
-    ok: true,
-    deletedSubdocs,
-    deletedPosts,
-    deletedStories,
-    updatedConversations,
-    usernameReleased,
-  };
 }
 
 module.exports = {
@@ -546,12 +906,18 @@ module.exports = {
   OFFICIAL_PUBLISHER_ROLES,
   FCM_MULTICAST_BATCH_SIZE,
   RECENT_AUTH_WINDOW_SECONDS,
+  NOTIFICATION_LEASE_MS,
   isAllowedApprovedRole,
   isOfficialPublisherRole,
   chunkArray,
+  reconcilePostCounter,
   applyIdempotentPostCounter,
   handleNewMessageNotification,
   executeVerificationDecision,
+  getAuthorizedFeedItems,
+  getAuthorizedStoryItems,
+  syncStorageAuthMirrorDoc,
   deleteQueryPaginated,
   executeCompleteAccountDeletion,
+  checkRateLimit,
 };

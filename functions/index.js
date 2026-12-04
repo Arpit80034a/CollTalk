@@ -1,36 +1,47 @@
 /**
  * CollTalk Trusted Firebase Cloud Functions (Gen 2)
  *
- * Hardened production backend:
- * 1. Idempotent post reaction/comment aggregate counters (_systemEvents/{eventId}).
- * 2. Active-membership, block-aware, mute-aware, privacy-aware FCM notifications with batch splitting & invalid token pruning.
- * 3. Trusted admin verification approval/rejection/revocation with allowlisted roles, scoped verifiedInstitutionId, recoverable claim sync, & stale claim revocation.
- * 4. Trusted backend discoverable profile search (filters out blocked and undiscoverable profiles server-side).
- * 5. Fail-closed, reauthenticated, paginated account deletion workflow.
- * 6. Admin institutional/career publishing and moderator report-resolution workflows.
+ * Production backend services:
+ * 1. Authoritative post reaction/comment counter reconciliation (converges accurately under out-of-order events).
+ * 2. Recoverable FCM push dispatch state machine (active-membership, block-aware, mute-aware, preview-private, 500-token batching, invalid-token pruning).
+ * 3. Trusted institutional verification approval/rejection/revocation with refresh-token revocation & Storage mirror sync.
+ * 4. Trusted backend discoverable profile search, authorized feed & authorized stories endpoints (server-side mutual blocking + authoritative verifiedInstitutionId).
+ * 5. Named Firestore database -> `(default)` lightweight authorization mirror for Firebase Storage Rules v2 cross-service lookups.
+ * 6. Audited least-privilege private media escalation (`requestModeratedMediaAccess`) tied to an active open report.
+ * 7. Checkpointed, fail-closed, retry-safe complete account deletion (`purgeUserData`) + public web deletion request intake (`submitWebDeletionRequest`).
+ * 8. Admin institutional management, official publishing, and moderation queue workflows.
  *
  * NOTE: Deploying Cloud Functions to Firebase Console requires the Firebase Blaze plan.
  */
 
 const { onDocumentCreated, onDocumentWritten, onDocumentDeleted } = require("firebase-functions/v2/firestore");
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const crypto = require("crypto");
 const {
-  applyIdempotentPostCounter,
+  reconcilePostCounter,
   handleNewMessageNotification,
   executeVerificationDecision,
+  getAuthorizedFeedItems,
+  getAuthorizedStoryItems,
+  syncStorageAuthMirrorDoc,
   executeCompleteAccountDeletion,
+  checkRateLimit,
   isOfficialPublisherRole,
 } = require("./handlers");
 
 admin.initializeApp();
 
-// Explicitly bind to CollTalk's named Firestore database
+// Explicitly aligned with firebase.json and app/src/main/res/values/firebase_applet_config.xml
 const DATABASE_ID =
+  process.env.COLLTALK_FIRESTORE_DATABASE_ID ||
   process.env.FIRESTORE_DATABASE_ID ||
   "ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6";
+
 const db = getFirestore(admin.app(), DATABASE_ID);
+// Storage Rules v2 cross-service lookups only read `(default)`; keep lightweight auth mirror when using a named DB
+const mirrorDb = DATABASE_ID !== "(default)" ? getFirestore(admin.app(), "(default)") : null;
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK !== "false";
 
 function mapToHttpsError(err) {
@@ -40,29 +51,22 @@ function mapToHttpsError(err) {
   if (msg.startsWith("unauthenticated:")) return new HttpsError("unauthenticated", msg);
   if (msg.startsWith("failed-precondition:")) return new HttpsError("failed-precondition", msg);
   if (msg.startsWith("permission-denied:")) return new HttpsError("permission-denied", msg);
-  return new HttpsError("internal", msg);
+  if (msg.startsWith("resource-exhausted:")) return new HttpsError("resource-exhausted", msg);
+  return new HttpsError("internal", "Internal server error.");
 }
 
 // =============================================================================
-// 1. IDEMPOTENT AGGREGATE POST COUNTERS
+// 1. AUTHORITATIVE POST COUNTER RECONCILIATION (OUT-OF-ORDER SAFE)
 // =============================================================================
 exports.onPostReactionWritten = onDocumentWritten(
   { document: "posts/{postId}/reactions/{uid}", database: DATABASE_ID },
   async (event) => {
-    const beforeExists = event.data?.before?.exists;
-    const afterExists = event.data?.after?.exists;
-    let delta = 0;
-    if (!beforeExists && afterExists) delta = 1;
-    else if (beforeExists && !afterExists) delta = -1;
-    if (delta === 0) return;
-
-    await applyIdempotentPostCounter({
+    await reconcilePostCounter({
       db,
       FieldValue,
       eventId: event.id,
       postId: event.params.postId,
       field: "reactionCount",
-      delta,
     });
   }
 );
@@ -70,13 +74,12 @@ exports.onPostReactionWritten = onDocumentWritten(
 exports.onPostCommentCreated = onDocumentCreated(
   { document: "posts/{postId}/comments/{commentId}", database: DATABASE_ID },
   async (event) => {
-    await applyIdempotentPostCounter({
+    await reconcilePostCounter({
       db,
       FieldValue,
       eventId: event.id,
       postId: event.params.postId,
       field: "commentCount",
-      delta: 1,
     });
   }
 );
@@ -84,22 +87,21 @@ exports.onPostCommentCreated = onDocumentCreated(
 exports.onPostCommentDeleted = onDocumentDeleted(
   { document: "posts/{postId}/comments/{commentId}", database: DATABASE_ID },
   async (event) => {
-    await applyIdempotentPostCounter({
+    await reconcilePostCounter({
       db,
       FieldValue,
       eventId: event.id,
       postId: event.params.postId,
       field: "commentCount",
-      delta: -1,
     });
   }
 );
 
 // =============================================================================
-// 2. ACTIVE-MEMBERSHIP, BLOCK-AWARE, PRIVACY-AWARE FCM PUSH DISPATCH
+// 2. RECOVERABLE FCM PUSH DISPATCH (RETRY-SAFE STATE MACHINE)
 // =============================================================================
 exports.onNewMessageNotify = onDocumentCreated(
-  { document: "conversations/{conversationId}/messages/{messageId}", database: DATABASE_ID },
+  { document: "conversations/{conversationId}/messages/{messageId}", database: DATABASE_ID, retry: true },
   async (event) => {
     await handleNewMessageNotification({
       db,
@@ -113,37 +115,168 @@ exports.onNewMessageNotify = onDocumentCreated(
 );
 
 // =============================================================================
-// 3. TRUSTED VERIFICATION REVIEW & CLAIM REVOCATION (ADMIN ONLY + APP CHECK)
+// 3. NAMED-DB -> (default) STORAGE AUTHORIZATION MIRROR TRIGGERS
+//    Mirrors ONLY lightweight non-PII authorization metadata needed by storage.rules
 // =============================================================================
-exports.reviewVerificationRequest = onCall(
-  { enforceAppCheck: ENFORCE_APP_CHECK },
-  async (request) => {
-    if (!request.auth || request.auth.token.admin !== true) {
-      throw new HttpsError("permission-denied", "Only verified administrators can review verification requests.");
-    }
-    const { requestId, targetUid, decision, approvedRole, verifiedInstitutionId, reason } = request.data || {};
-    try {
-      return await executeVerificationDecision({
-        db,
-        authAdmin: admin.auth(),
-        FieldValue,
-        actorUid: request.auth.uid,
-        requestId,
-        targetUidOverride: targetUid,
-        decision,
-        approvedRole,
-        verifiedInstitutionId,
-        reason,
-      });
-    } catch (err) {
-      throw mapToHttpsError(err);
-    }
+exports.mirrorConversationAuth = onDocumentWritten(
+  { document: "conversations/{conversationId}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `conversations/${event.params.conversationId}`,
+      data: data
+        ? {
+            type: data.type || "direct",
+            status: data.status || "active",
+            memberIds: Array.isArray(data.memberIds) ? data.memberIds : [],
+            institutionId: data.institutionId || "",
+          }
+        : null,
+    });
+  }
+);
+
+exports.mirrorConversationMemberAuth = onDocumentWritten(
+  { document: "conversations/{conversationId}/members/{memberUid}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `conversations/${event.params.conversationId}/members/${event.params.memberUid}`,
+      data: data
+        ? {
+            uid: data.uid || event.params.memberUid,
+            role: data.role || "member",
+            membershipStatus: data.membershipStatus || "removed",
+          }
+        : null,
+    });
+  }
+);
+
+exports.mirrorPostAuth = onDocumentWritten(
+  { document: "posts/{postId}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `posts/${event.params.postId}`,
+      data: data
+        ? {
+            authorId: data.authorId || "",
+            visibility: data.visibility || "private",
+            moderationStatus: data.moderationStatus || "hidden",
+            institutionId: data.institutionId || "",
+            communityId: data.communityId || "",
+          }
+        : null,
+    });
+  }
+);
+
+exports.mirrorUserBlockAuth = onDocumentWritten(
+  { document: "users/{userId}/blocks/{blockedUid}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `users/${event.params.userId}/blocks/${event.params.blockedUid}`,
+      data: after?.exists ? { blockedUid: event.params.blockedUid } : null,
+    });
+  }
+);
+
+exports.mirrorUserVerificationAuth = onDocumentWritten(
+  { document: "users/{userId}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `users/${event.params.userId}`,
+      data: data
+        ? {
+            approvedVerificationStatus: data.approvedVerificationStatus || "Unverified",
+            approvedRole: data.approvedRole || "Unassigned",
+            verifiedInstitutionId: data.verifiedInstitutionId || "",
+            accountStatus: data.accountStatus || "active",
+          }
+        : null,
+    });
+  }
+);
+
+exports.mirrorPublicProfileAuth = onDocumentWritten(
+  { document: "publicProfiles/{profileUid}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `publicProfiles/${event.params.profileUid}`,
+      data: data
+        ? {
+            discoverable: data.discoverable === true,
+            accountStatus: data.accountStatus || "active",
+          }
+        : null,
+    });
   }
 );
 
 // =============================================================================
-// 4. TRUSTED DISCOVERABLE PROFILE SEARCH (SERVER-SIDE BLOCK & PRIVACY FILTERING)
+// 4. TRUSTED FEED, STORIES & DISCOVERABLE PROFILE SEARCH (SERVER-SIDE FILTERING)
 // =============================================================================
+exports.getAuthorizedFeed = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+    const rl = await checkRateLimit({
+      db,
+      FieldValue,
+      bucketKey: `feed:${request.auth.uid}`,
+      maxRequests: 60,
+      windowMs: 60 * 1000,
+    });
+    if (!rl.allowed) throw new HttpsError("resource-exhausted", "Feed rate limit exceeded.");
+    return getAuthorizedFeedItems({
+      db,
+      callerUid: request.auth.uid,
+      limitCount: request.data?.limit,
+    });
+  }
+);
+
+exports.getAuthorizedStories = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+    const rl = await checkRateLimit({
+      db,
+      FieldValue,
+      bucketKey: `stories:${request.auth.uid}`,
+      maxRequests: 60,
+      windowMs: 60 * 1000,
+    });
+    if (!rl.allowed) throw new HttpsError("resource-exhausted", "Stories rate limit exceeded.");
+    return getAuthorizedStoryItems({
+      db,
+      callerUid: request.auth.uid,
+      limitCount: request.data?.limit,
+    });
+  }
+);
+
 exports.searchDiscoverableProfiles = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
@@ -151,6 +284,15 @@ exports.searchDiscoverableProfiles = onCall(
       throw new HttpsError("unauthenticated", "Sign in required to discover profiles.");
     }
     const callerUid = request.auth.uid;
+    const rl = await checkRateLimit({
+      db,
+      FieldValue,
+      bucketKey: `search:${callerUid}`,
+      maxRequests: 30,
+      windowMs: 60 * 1000,
+    });
+    if (!rl.allowed) throw new HttpsError("resource-exhausted", "Search rate limit exceeded.");
+
     const rawQuery = String(request.data?.query || "").trim().toLowerCase().slice(0, 64);
     const limitCount = Math.min(Math.max(Number(request.data?.limit || 30), 1), 50);
 
@@ -178,7 +320,6 @@ exports.searchDiscoverableProfiles = onCall(
         if (!haystack.includes(rawQuery)) continue;
       }
 
-      // Exclude users who have blocked the caller
       const reverseBlock = await db
         .collection("users")
         .doc(targetUid)
@@ -210,7 +351,82 @@ exports.searchDiscoverableProfiles = onCall(
 );
 
 // =============================================================================
-// 5. COMPLETE FAIL-CLOSED ACCOUNT DELETION (REAUTHENTICATED + APP CHECK)
+// 5. VERIFICATION REVIEW & REFRESH TOKEN REVOCATION
+// =============================================================================
+exports.reviewVerificationRequest = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const isReviewer =
+      request.auth?.token?.verificationReviewer === true ||
+      request.auth?.token?.admin === true;
+    if (!request.auth || !isReviewer) {
+      throw new HttpsError("permission-denied", "Only authorized verification reviewers can perform this action.");
+    }
+    const { requestId, targetUid, decision, approvedRole, verifiedInstitutionId, reason } = request.data || {};
+    try {
+      return await executeVerificationDecision({
+        db,
+        mirrorDb,
+        authAdmin: admin.auth(),
+        FieldValue,
+        actorUid: request.auth.uid,
+        requestId,
+        targetUidOverride: targetUid,
+        decision,
+        approvedRole,
+        verifiedInstitutionId,
+        reason,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+// =============================================================================
+// 6. AUDITED LEAST-PRIVILEGE MODERATION MEDIA ACCESS (REQUIRES OPEN REPORT)
+// =============================================================================
+exports.requestModeratedMediaAccess = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth || (request.auth.token.moderator !== true && request.auth.token.admin !== true)) {
+      throw new HttpsError("permission-denied", "Moderator privileges required.");
+    }
+    const { reportId, storagePath, justification } = request.data || {};
+    if (!reportId || !storagePath || String(justification || "").trim().length < 10) {
+      throw new HttpsError("invalid-argument", "reportId, storagePath, and justification (>= 10 chars) are required.");
+    }
+
+    const reportSnap = await db.collection("reports").doc(String(reportId)).get();
+    if (!reportSnap.exists || !["open", "reviewing"].includes(reportSnap.data()?.status)) {
+      throw new HttpsError("failed-precondition", "An active open or reviewing abuse report is required.");
+    }
+
+    const [signedUrl] = await admin
+      .storage()
+      .bucket()
+      .file(String(storagePath))
+      .getSignedUrl({
+        action: "read",
+        expires: Date.now() + 15 * 60 * 1000, // 15-minute short-lived URL
+      });
+
+    await db.collection("auditLogs").add({
+      action: "moderated_media_access_granted",
+      actorUid: request.auth.uid,
+      reportId: String(reportId),
+      storagePath: String(storagePath).slice(0, 300),
+      justification: String(justification).trim().slice(0, 300),
+      expiresInMinutes: 15,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    return { ok: true, signedUrl, expiresInSeconds: 900 };
+  }
+);
+
+// =============================================================================
+// 7. COMPLETE FAIL-CLOSED, RETRY-SAFE ACCOUNT DELETION & WEB INTAKE
 // =============================================================================
 exports.purgeUserData = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK },
@@ -224,6 +440,7 @@ exports.purgeUserData = onCall(
     try {
       return await executeCompleteAccountDeletion({
         db,
+        mirrorDb,
         authAdmin: admin.auth(),
         storageBucket: admin.storage().bucket(),
         FieldValue,
@@ -237,8 +454,57 @@ exports.purgeUserData = onCall(
   }
 );
 
+/**
+ * Public HTTPS intake endpoint for /public/legal/account-deletion.html so web-initiated
+ * account deletion requests are genuinely recorded, validated, rate-limited, and tracked.
+ */
+exports.submitWebDeletionRequest = onRequest({ cors: true }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ ok: false, error: "Method not allowed" });
+    return;
+  }
+  const email = String(req.body?.email || "").trim().toLowerCase().slice(0, 160);
+  const username = String(req.body?.username || "").trim().replace(/^@/, "").toLowerCase().slice(0, 40);
+  const reason = String(req.body?.reason || "").trim().slice(0, 500);
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || username.length < 3) {
+    res.status(400).json({ ok: false, error: "Provide a valid account email and @username." });
+    return;
+  }
+
+  const rl = await checkRateLimit({
+    db,
+    FieldValue,
+    bucketKey: `web_del:${crypto.createHash("sha256").update(email).digest("hex").slice(0, 16)}`,
+    maxRequests: 3,
+    windowMs: 60 * 60 * 1000,
+  });
+  if (!rl.allowed) {
+    res.status(429).json({ ok: false, error: "Too many requests. Please wait before retrying." });
+    return;
+  }
+
+  const trackingId = `DEL-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
+  await db.collection("deletionRequests").doc(trackingId).set({
+    trackingId,
+    emailHash: crypto.createHash("sha256").update(email).digest("hex"),
+    usernameLower: username,
+    reason,
+    source: "web_form",
+    status: "pending_email_verification",
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  res.status(200).json({
+    ok: true,
+    trackingId,
+    status: "pending_email_verification",
+    message: "Your deletion request has been logged. An operator will verify ownership via your registered email within 7 business days.",
+  });
+});
+
 // =============================================================================
-// 6. ADMIN INSTITUTIONAL & CAREER MANAGEMENT WORKFLOWS
+// 8. ADMIN INSTITUTIONAL, OFFICIAL PUBLISHING & MODERATION WORKFLOWS
 // =============================================================================
 exports.adminManageInstitution = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK },
@@ -291,18 +557,23 @@ exports.adminPublishOfficialContent = onCall(
       throw new HttpsError("unauthenticated", "Sign in required.");
     }
     const isAdmin = request.auth.token.admin === true;
-    const tokenInst = String(request.auth.token.verifiedInstitutionId || "");
-    const tokenRole = String(request.auth.token.approvedRole || "");
     const { contentType, institutionId, payload } = request.data || {};
 
-    if (!["announcement", "opportunity", "club"].includes(contentType) || !institutionId || !payload) {
+    if (!["announcement", "opportunity", "club", "event", "community"].includes(contentType) || !institutionId || !payload) {
       throw new HttpsError("invalid-argument", "Provide valid contentType, institutionId, and payload.");
     }
-    const authorized =
-      isAdmin ||
-      (request.auth.token.verified === true &&
-        tokenInst === institutionId &&
-        isOfficialPublisherRole(tokenRole));
+
+    // Authoritative Firestore check (prevents stale institutional claims!)
+    let authorized = isAdmin;
+    if (!authorized) {
+      const userSnap = await db.collection("users").doc(request.auth.uid).get();
+      const userData = userSnap.exists ? userSnap.data() || {} : {};
+      authorized =
+        userData.accountStatus !== "suspended" &&
+        userData.approvedVerificationStatus === "Verified" &&
+        userData.verifiedInstitutionId === String(institutionId) &&
+        isOfficialPublisherRole(userData.approvedRole);
+    }
     if (!authorized) {
       throw new HttpsError("permission-denied", "Not authorized to publish official content for this institution.");
     }
@@ -312,12 +583,15 @@ exports.adminPublishOfficialContent = onCall(
       announcement: "officialAnnouncements",
       opportunity: "opportunities",
       club: "clubs",
+      event: "events",
+      community: "communities",
     };
     const docRef = db.collection(collectionMap[contentType]).doc();
     await docRef.set({
       ...payload,
       institutionId: String(institutionId),
       publisherUid: request.auth.uid,
+      organizerUid: request.auth.uid,
       createdBy: request.auth.uid,
       createdAt: now,
       updatedAt: now,
@@ -333,9 +607,6 @@ exports.adminPublishOfficialContent = onCall(
   }
 );
 
-// =============================================================================
-// 7. MODERATION QUEUE RESOLUTION WORKFLOW
-// =============================================================================
 exports.moderatorResolveReport = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {

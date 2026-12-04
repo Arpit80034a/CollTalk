@@ -28,6 +28,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.get('admin', false) == true;
     }
 
+    // Scoped least-privilege claim required for reading private verification materials & user profiles
+    function isVerificationReviewer() {
+      return isSignedIn() && request.auth.token.get('verificationReviewer', false) == true;
+    }
+
     function isModerator() {
       return isSignedIn() && (
         request.auth.token.get('moderator', false) == true ||
@@ -35,19 +40,19 @@ service cloud.firestore {
       );
     }
 
-    // Authoritative server-verified institution ID (NEVER uses client-editable institutionId)
+    function hasActiveAccount() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(uid())) &&
+        get(/databases/$(database)/documents/users/$(uid())).data.get('accountStatus', 'active') == 'active';
+    }
+
+    // Authoritative server-verified institution ID strictly from server-controlled users/{uid}
+    // NEVER trusts potentially stale Firebase Auth ID token claims alone after revocation or reassignment!
     function verifiedInstitutionId() {
-      return !isSignedIn() ? '' : (
-        request.auth.token.get('verified', false) == true &&
-        request.auth.token.get('verifiedInstitutionId', '') is string &&
-        request.auth.token.get('verifiedInstitutionId', '') != ''
-          ? request.auth.token.get('verifiedInstitutionId', '')
-          : (
-              exists(/databases/$(database)/documents/users/$(uid())) &&
-              get(/databases/$(database)/documents/users/$(uid())).data.get('approvedVerificationStatus', 'Unverified') == 'Verified'
-                ? get(/databases/$(database)/documents/users/$(uid())).data.get('verifiedInstitutionId', '')
-                : ''
-            )
+      return !hasActiveAccount() ? '' : (
+        get(/databases/$(database)/documents/users/$(uid())).data.get('approvedVerificationStatus', 'Unverified') == 'Verified'
+          ? get(/databases/$(database)/documents/users/$(uid())).data.get('verifiedInstitutionId', '')
+          : ''
       );
     }
 
@@ -58,16 +63,18 @@ service cloud.firestore {
         verifiedInstitutionId() == instId;
     }
 
-    // Official publishing strictly scoped to the verified institution in custom claims (or global Admin)
+    // Official publishing strictly validated against authoritative server-controlled users/{uid} state
+    // (revoking or reassigning institution in Firestore takes effect IMMEDIATELY regardless of cached JWT claims!)
     function isOfficialPublisherFor(instId) {
       return isSignedIn() && (
         isAdmin() ||
         (
+          hasActiveAccount() &&
           instId is string &&
           instId.size() >= 2 &&
-          request.auth.token.get('verified', false) == true &&
-          request.auth.token.get('verifiedInstitutionId', '') == instId &&
-          request.auth.token.get('approvedRole', '') in [
+          get(/databases/$(database)/documents/users/$(uid())).data.get('approvedVerificationStatus', 'Unverified') == 'Verified' &&
+          get(/databases/$(database)/documents/users/$(uid())).data.get('verifiedInstitutionId', '') == instId &&
+          get(/databases/$(database)/documents/users/$(uid())).data.get('approvedRole', 'Unassigned') in [
             'Institution Representative',
             'Placement Cell',
             'Faculty or Researcher'
@@ -321,7 +328,8 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isOwner(userId) || isAdmin();
+      // Least-privilege: private user records readable strictly by owner or explicitly scoped verificationReviewer
+      allow get: if isOwner(userId) || isVerificationReviewer();
       allow list: if false;
 
       allow create: if isOwner(userId) &&
@@ -452,6 +460,17 @@ service cloud.firestore {
           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
         allow delete: if isOwner(userId);
       }
+
+      // Per-user authorized feed & story materialization (written strictly by trusted backend Admin SDK)
+      match /feedItems/{postId} {
+        allow get, list: if isOwner(userId);
+        allow write: if false;
+      }
+
+      match /storyFeed/{storyId} {
+        allow get, list: if isOwner(userId);
+        allow write: if false;
+      }
     }
 
     // =========================================================================
@@ -534,6 +553,8 @@ service cloud.firestore {
       allow delete: if isOwner(profileUid) || isAdmin();
     }
 
+    // 1:1 Username ownership enforcement: prevents any single user from hoarding multiple usernames.
+    // Creating a new username requires atomically writing usernameOwners/{uid} AND deleting any prior username.
     match /usernames/{usernameLower} {
       allow get: if isSignedIn();
       allow list: if false;
@@ -544,9 +565,33 @@ service cloud.firestore {
         incoming().keys().hasOnly(['uid', 'username', 'createdAt']) &&
         incoming().uid == uid() &&
         incoming().username is string && incoming().username.size() >= 3 && incoming().username.size() <= 40 &&
-        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+        // Atomic 1:1 pointer verification via usernameOwners/{uid}
+        existsAfter(/databases/$(database)/documents/usernameOwners/$(uid())) &&
+        getAfter(/databases/$(database)/documents/usernameOwners/$(uid())).data.usernameLower == usernameLower &&
+        (
+          !exists(/databases/$(database)/documents/usernameOwners/$(uid())) ||
+          get(/databases/$(database)/documents/usernameOwners/$(uid())).data.usernameLower == usernameLower ||
+          !existsAfter(/databases/$(database)/documents/usernames/$(get(/databases/$(database)/documents/usernameOwners/$(uid())).data.usernameLower))
+        );
       allow update: if false;
       allow delete: if isSignedIn() && (existing().uid == uid() || isAdmin());
+    }
+
+    match /usernameOwners/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if false;
+      allow create, update: if isOwner(userId) &&
+        incoming().keys().hasAll(['uid', 'usernameLower', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'usernameLower', 'updatedAt']) &&
+        incoming().uid == userId &&
+        incoming().usernameLower is string &&
+        incoming().usernameLower.matches('^[a-z0-9._]{3,40}$') &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        existsAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)) &&
+        getAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)).data.uid == userId;
+      allow delete: if (isOwner(userId) || isAdmin()) &&
+        !existsAfter(/databases/$(database)/documents/usernames/$(existing().usernameLower));
     }
 
     // =========================================================================
@@ -679,20 +724,31 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['lastReadAt', 'notificationPreference']) &&
             (!('notificationPreference' in incoming()) || incoming().notificationPreference in ['all', 'mentions', 'muted'])
           ) ||
-          // Active conversation admin manages roles or removes members (cannot remove self as sole owner via invalid status)
+          // Active conversation admin manages roles or removes members.
+          // Atomic synchronization invariant: marking a member 'removed' MUST atomically remove them
+          // from conversations/{id}.memberIds in the same batch/transaction so they can never list previews!
           (
             isActiveConversationAdmin(conversationId) &&
             incoming().uid == existing().uid &&
             incoming().joinedAt == existing().joinedAt &&
             incoming().role in ['owner', 'administrator', 'moderator', 'member'] &&
             incoming().membershipStatus in ['active', 'removed'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'membershipStatus'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'membershipStatus']) &&
+            (
+              incoming().membershipStatus == 'active' ||
+              !(memberUid in getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds)
+            )
           )
         );
 
-        allow delete: if (isOwner(memberUid) && isActiveConversationMember(conversationId)) ||
+        allow delete: if (
+          (isOwner(memberUid) && isActiveConversationMember(conversationId)) ||
           isActiveConversationAdmin(conversationId) ||
-          isAdmin();
+          isAdmin()
+        ) && (
+          !existsAfter(/databases/$(database)/documents/conversations/$(conversationId)) ||
+          !(memberUid in getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds)
+        );
       }
 
       // Shared Messages
@@ -786,24 +842,14 @@ service cloud.firestore {
     // 4. SHARED SOCIAL FEED & EXPLORE POSTS + STORIES
     // =========================================================================
     match /posts/{postId} {
-      // get enforces full per-document checks (including mutual blocking & community membership);
-      // list enforces query-compatible moderationStatus + visibility + verified institution scoping
+      // get enforces full per-document checks (mutual blocking, moderationStatus, verified institution, community membership).
+      // Direct collection listing is strictly limited to author's own posts or moderators so blocked users
+      // can NEVER obtain blocked or restricted posts via collection queries.
+      // Multi-user Explore feeds use trusted backend `getAuthorizedFeed` or per-user `users/{uid}/feedItems`.
       allow get: if canViewPostData(existing());
       allow list: if isSignedIn() && (
         isModerator() ||
-        resource.data.authorId == uid() ||
-        (
-          resource.data.moderationStatus == 'active' &&
-          (
-            resource.data.visibility == 'public' ||
-            (
-              resource.data.visibility == 'institution' &&
-              request.auth.token.get('verified', false) == true &&
-              request.auth.token.get('verifiedInstitutionId', '') != '' &&
-              resource.data.institutionId == request.auth.token.get('verifiedInstitutionId', '')
-            )
-          )
-        )
+        resource.data.authorId == uid()
       );
 
       allow create: if isSignedIn() &&
@@ -923,22 +969,12 @@ service cloud.firestore {
       }
 
       allow get: if canViewStory(existing());
+      // Direct story collection listing is strictly limited to author's own stories or moderators so blocked users
+      // can NEVER read blocked or restricted stories via feed queries.
+      // Multi-user story feeds use trusted backend `getAuthorizedStories` or per-user `users/{uid}/storyFeed`.
       allow list: if isSignedIn() && (
         isModerator() ||
-        resource.data.authorId == uid() ||
-        (
-          resource.data.moderationStatus == 'active' &&
-          resource.data.expiresAt > request.time &&
-          (
-            resource.data.visibility == 'public' ||
-            (
-              resource.data.visibility == 'institution' &&
-              request.auth.token.get('verified', false) == true &&
-              request.auth.token.get('verifiedInstitutionId', '') != '' &&
-              resource.data.institutionId == request.auth.token.get('verifiedInstitutionId', '')
-            )
-          )
-        )
+        resource.data.authorId == uid()
       );
 
       allow create: if isSignedIn() &&
@@ -1327,8 +1363,8 @@ service cloud.firestore {
     // 7. INSTITUTIONAL VERIFICATION, SAFETY REPORTS & AUDIT LOGS
     // =========================================================================
     match /verificationRequests/{requestId} {
-      allow get: if isSignedIn() && (existing().userId == uid() || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isSignedIn() && (existing().userId == uid() || isVerificationReviewer());
+      allow list: if isVerificationReviewer();
       allow create: if isSignedIn() &&
         isValidId(requestId) &&
         incoming().keys().hasAll(['userId', 'requestedRole', 'institutionalEmail', 'status', 'createdAt']) &&
@@ -1341,7 +1377,7 @@ service cloud.firestore {
         incoming().requestedRole is string && isValidRequestedRole(incoming().requestedRole) &&
         (!('documentPath' in incoming()) || incoming().documentPath.matches('^verificationDocuments/' + uid() + '/[a-zA-Z0-9_\\.\\-]+$')) &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow update: if isAdmin();
+      allow update: if isVerificationReviewer();
       allow delete: if isAdmin();
     }
 
@@ -1370,8 +1406,22 @@ service cloud.firestore {
       allow write: if false; // Admin SDK / Cloud Functions only
     }
 
-    // Internal idempotency markers written strictly by Cloud Functions Admin SDK
+    // Internal backend-only operational collections (Cloud Functions Admin SDK only)
     match /_systemEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /_deletionJobs/{jobId} {
+      allow read, write: if false;
+    }
+
+    match /deletionRequests/{requestId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /_rateLimits/{limitId} {
       allow read, write: if false;
     }
   }

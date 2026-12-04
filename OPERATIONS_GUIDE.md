@@ -1,73 +1,78 @@
-# CollTalk Operations, Administration & Moderation Guide
+# CollTalk — Production Operations, Institutional Admin & Incident Guide
 
-This runbook covers ongoing institutional administration, verification reviews, official publishing, moderation workflows, and incident handling using CollTalk's hardened Cloud Functions (`functions/index.js`).
+**Scope:** Day-2 operator workflows for CollTalk (`gen-lang-client-0021037217`, primary DB `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`).  
+**Privacy Golden Rule:** **NEVER log, export, or inspect private conversation message bodies or student verification documents in application logs, crash reports, or routine operator consoles.**
 
 ---
 
-## 1. Admin & Moderator Role Architecture
+## 1. Operator-Only Institutional Administration (`scripts/colltalk-admin.js`)
 
-| Role / Custom Claim | Scope & Capabilities | Assignment Method |
+CollTalk intentionally ships with **zero fake seeded official notices, clubs, events, or internships** in production, and never exposes institutional admin controls to ordinary students. Authorized operators manage institutions using the Firebase Admin SDK CLI at `scripts/colltalk-admin.js`.
+
+### Prerequisites
+1. Generate a least-privilege service account JSON in Google Cloud Console (store securely outside git; never commit it).
+2. Export credentials and run from the repository root:
+   ```bash
+   export GOOGLE_APPLICATION_CREDENTIALS="/secure/path/colltalk-admin-sa.json"
+   node scripts/colltalk-admin.js <command> [flags]
+   ```
+
+### Supported Commands
+
+| Task | Command Example |
+|---|---|
+| Grant scoped operator roles (never grant blanket `admin` unnecessarily) | `node scripts/colltalk-admin.js grant-operator --uid <UID> --role verificationReviewer` (or `--role moderator`, `--role officialPublisher --institutionId <INST_ID>`) |
+| Register a real university/college | `node scripts/colltalk-admin.js create-institution --id du-fot --name "University of Delhi" --domain "du.ac.in"` |
+| Add a department | `node scripts/colltalk-admin.js create-department --institutionId du-fot --id cse --name "Computer Science & Engineering"` |
+| Approve or reject student verification (also updates `(default)` mirror & revokes stale refresh tokens on reject/revoke) | `node scripts/colltalk-admin.js review-verification --requestId <REQ_ID> --decision approved` (or `rejected`) |
+| Publish an official campus notice | `node scripts/colltalk-admin.js publish-notice --institutionId du-fot --title "Semester Schedule" --body "..." --department "CSE"` |
+| Create verified campus community / club / event / career opportunity | `create-community`, `publish-club`, `publish-event`, `publish-opportunity` |
+| Review open abuse/safety reports | `node scripts/colltalk-admin.js list-reports --status open` |
+| Resolve a report & log audit trail | `node scripts/colltalk-admin.js resolve-report --reportId <ID> --action dismissed\|content_removed\|user_suspended --notes "..."` |
+| Suspend or restrict an abusive user | `node scripts/colltalk-admin.js restrict-user --uid <UID> --status suspended --reason "..."` |
+| Inspect pending web account deletion requests (`DEL-...`) | `node scripts/colltalk-admin.js list-deletion-requests --status pending` |
+
+---
+
+## 2. Monitoring & Alerting Checklist
+
+| Subsystem | Where to Monitor | Alert Threshold / Action |
 |---|---|---|
-| `admin: true` | Full institutional management, verification review, role/claim revocation, official content publishing, report resolution | Bootstrapped via Firebase Admin SDK (`FIREBASE_SETUP.md` Step H) |
-| `role: "moderator"` | Resolve abuse reports, hide violating posts/comments/anonymous questions (`moderatorResolveReport`) | Granted by admin via `reviewVerificationRequest` |
-| `role: "official_publisher"` + `verifiedInstitutionId` | Publish Official News, institutional events, clubs, and resources scoped strictly to their verified institution | Granted by admin via `reviewVerificationRequest` |
-| `role: "student" \| "faculty" \| "alumni" \| "researcher"` + `verifiedInstitutionId` | Verified higher-education member accessing institution-only communities, posts, and resources | Granted by admin via `reviewVerificationRequest` |
-
-> **Security Rule:** Never edit `verifiedInstitutionId`, `verificationStatus`, or `role` directly from client apps; all role promotions and revocations must run through trusted Cloud Functions so Firestore documents and Firebase Auth custom claims stay synchronized.
-
----
-
-## 2. Institutional Onboarding & Management (`adminManageInstitution`)
-
-1. **Create or Update an Institution:**
-   - Invoke callable `adminManageInstitution` with `action: "upsert_institution"`, `institutionId`, `name`, `domains`, `location`, and `verified: true`.
-2. **Add Departments / Faculties:**
-   - Invoke `adminManageInstitution` with `action: "upsert_department"`, `institutionId`, `departmentId`, and `name`.
-3. **Verify Storage Resources Access:**
-   - Official publishers upload syllabus PDFs, circulars, and notices under `institutions/{institutionId}/resources/...`.
-   - `storage.rules` verifies that only verified members of `institutionId` can read those resources and only scoped official publishers for `institutionId` can upload them.
+| **Android Crashes & ANRs** | Google Play Console → Android Vitals (and Firebase Crashlytics if added post-beta) | Investigate any crash-free session rate < 99.0% or ANR rate > 0.47% before increasing rollout %. |
+| **Cloud Functions Reliability** | Firebase Console → Functions → Logs & Metrics | Alert on 5xx spikes, `retryable_failed` notification backlog, or `_deletionJobs` entries in `status: "failed"`. |
+| **Authentication & Abuse** | Firebase Console → Authentication & App Check Metrics | Watch for unverified App Check requests, rapid signup spikes, or repeated failed verification attempts. |
+| **Push Notifications (FCM)** | Cloud Functions `onNewMessageNotify` structured logs (metadata only — never log message text) | Monitor `permanent_failed` vs `retryable_failed` counts and invalid-token pruning rate. |
+| **Storage & Mirror Health** | Cloud Storage Usage + `mirror*Auth` Function logs | Verify `(default)` mirror stays in sync with named DB; alert on any mirror function error so revoked members never retain stale Storage access. |
+| **Firestore & Billing Cost** | Google Cloud Billing Budgets + Firestore Usage | Set budget email alerts at 50% / 90% / 100%; remember **billing alerts do NOT cap spend** — tune `checkRateLimit` limits in `functions/handlers.js` and `maxInstances` in `functions/index.js`. |
+| **Gemini AI Logic Usage** | Firebase Console → AI Logic Quotas | Monitor daily request volume and per-user throttling; keep App Check enforced to block scripted quota exhaustion. |
 
 ---
 
-## 3. Reviewing Student, Faculty & Official Publisher Verifications (`reviewVerificationRequest`)
+## 3. Moderation & Safety Operations
 
-1. Inspect pending documents in `verificationRequests` (status `pending`) and review any uploaded ID in `verificationDocuments/{uid}/...` (accessible strictly to the submitting user and admins).
-2. Confirm institutional affiliation and 18+ eligibility (reject any under-18 or unapproved school roles).
-3. Invoke `reviewVerificationRequest`:
-   - **Approve:** Sets `decision: "approved"`, `approvedRole` (strictly validated against allowlist), and `verifiedInstitutionId`. Updates `users/{uid}`, `publicProfiles/{uid}`, and Firebase Auth custom claims atomically, with `claimSyncPending` recovery tracking if Auth claim sync temporarily fails.
-   - **Reject or Revoke:** Sets `decision: "rejected"` or `"revoked"`, clears `verifiedInstitutionId`, downgrades verification status, and **removes stale custom claims** immediately so revoked users lose privileged access.
-
----
-
-## 4. Publishing Official Announcements, Clubs, Events & Opportunities (`adminPublishOfficialContent`)
-
-1. Verified admins or scoped official publishers invoke `adminPublishOfficialContent` with `collection` (`officialNotices`, `events`, `clubs`, or `opportunities`), `institutionId`, and structured payload.
-2. Backend verifies that non-admin publishers only publish for their exact `verifiedInstitutionId`.
-3. Published Official News appears separately from the user Social Feed in the **Campus -> Official News** section with a verified publisher badge.
+1. **Triage Queue:** Review `list-reports --status open` daily (or within 24 hours for urgent harassment/CSAE reports).
+2. **Escalated Media Inspection (Audited Only):** Operators **cannot** browse private chat attachments directly via `storage.rules`. If a serious safety report requires inspecting reported media, an authorized moderator invokes the audited callable **`requestModeratedMediaAccess`** with an active `open`/`reviewing` `reportId`. Every call writes an immutable entry to `auditLogs` and returns a short-lived signed URL (never a persistent token).
+3. **Account Deletion SLA:** In-app deletions execute immediately via `deleteAccountCompletely` (checkpointed in `_deletionJobs/{uid}`). Web requests from `public/legal/account-deletion.html` land in `deletionRequests` with a `DEL-...` tracking ID; verify ownership and process within 7 days (well inside the 30-day policy window).
+4. **Feature Flags (v1.0 Defaults):**
+   - `schoolBridgeEnabled = false` — **MUST remain disabled in v1.0** (18+ university/college audience only).
 
 ---
 
-## 5. Content Moderation & Abuse Report Resolution (`moderatorResolveReport`)
+## 4. Firestore Backups & Disaster Recovery
 
-1. Review open documents in `reports` (`status: "open"`).
-2. Priority SLA:
-   - **Child Safety (CSAE/CSAM):** Immediate emergency action — disable account, quarantine content, preserve evidence, and escalate to NCMEC / law enforcement per `public/legal/child-safety.html`.
-   - **Harassment, Impersonation, Doxxing, Spam:** Review within 24 hours.
-3. Invoke `moderatorResolveReport` with `reportId`, `resolution` (`dismissed`, `content_removed`, `user_warned`, or `user_suspended`), and optional `targetCollection` + `targetId` to flip `moderationStatus: "removed"` on violating posts, comments, or anonymous questions.
-4. Every moderation action appends an immutable audit record to `moderationLogs`.
+1. Enable **scheduled Firestore backups** in Google Cloud Console (`Firestore → Backups`) for primary database `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6` (daily retention: 7 days; weekly: 4 weeks) once on Blaze.
+2. Note: Because `(default)` only holds derived authorization mirror documents, you can rebuild `(default)` mirror docs from the primary database if ever needed.
+3. **Recovery Drill:** Before public launch, test exporting and restoring a backup into a separate staging project (never overwrite production directly).
 
 ---
 
-## 6. Handling Web-Submitted Account Deletion Requests
+## 5. Incident Response Runbook
 
-When a user emails `[PRIVACY_EMAIL]` per `public/legal/account-deletion.html`:
-1. Verify email ownership matches the Firebase Auth user email and `@username`.
-2. Execute complete cleanup via the same fail-closed paginated deletion pipeline (`executeCompleteAccountDeletion` in `functions/handlers.js`), removing `users/{uid}` subcollections, `publicProfiles/{uid}`, `usernames/{handle}`, conversation memberships, Cloud Storage files, and Firebase Auth credentials.
-3. Confirm completion to the user within 7 business days and retain only the non-identifying deletion audit record.
-
----
-
-## 7. Routine Operational Monitoring
-- Review Firebase Billing & Budget Alerts weekly once Blaze is enabled.
-- Inspect `_systemEvents` TTL / cleanup and Cloud Functions error logs in Google Cloud Logging.
-- Verify App Check metrics before tightening enforcement on new app versions.
+1. **Containment (0–15 min):**
+   - Abuse/spam wave: tighten `checkRateLimit` or lower Cloud Functions `maxInstances`, enforce App Check, suspend offending UIDs via `colltalk-admin.js restrict-user`.
+   - Security rule regression: roll back `firestore.rules` or `storage.rules` in Firebase Console → Rules → Version History immediately.
+   - Bad APK release: halt staged rollout in Google Play Console immediately.
+2. **Investigation (15–60 min):**
+   - Inspect `auditLogs`, `_deletionJobs`, and Cloud Functions error traces (redacting all PII).
+3. **Remediation & Postmortem:**
+   - Add a regression test to `firestore.test.js`, `storage.test.js`, or `functions.test.js`, verify 100% pass in CI, deploy fix, and document root cause in `CHANGELOG.md`.

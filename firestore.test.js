@@ -12,6 +12,7 @@ const ALICE_UID = "alice_student_1";
 const BOB_UID = "bob_student_2";
 const CHARLIE_UID = "charlie_outsider_3";
 const ADMIN_UID = "admin_reviewer_1";
+const VERIFICATION_REVIEWER_UID = "reviewer_ver_1";
 const OFFICIAL_DU_UID = "placement_cell_du_1";
 const OFFICIAL_IIT_UID = "placement_cell_iit_1";
 const MODERATOR_UID = "moderator_safety_1";
@@ -109,13 +110,34 @@ function validPublicProfile(uid, ts, overrides = {}) {
 }
 
 async function seedUsername(db, uid, username, ts) {
-  await assertSucceeds(
-    db.collection("usernames").doc(username).set({
-      uid,
-      username,
-      createdAt: ts,
-    })
-  );
+  const batch = db.batch();
+  batch.set(db.collection("usernames").doc(username), {
+    uid,
+    username,
+    createdAt: ts,
+  });
+  batch.set(db.collection("usernameOwners").doc(uid), {
+    uid,
+    usernameLower: username,
+    updatedAt: ts,
+  });
+  await assertSucceeds(batch.commit());
+}
+
+async function seedAuthoritativeUser(uid, fields) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(uid).set(
+      {
+        userId: uid,
+        accountStatus: "active",
+        approvedVerificationStatus: "Unverified",
+        approvedRole: "Unassigned",
+        verifiedInstitutionId: "",
+        ...fields,
+      },
+      { merge: true }
+    );
+  });
 }
 
 // ============================================================================
@@ -388,8 +410,12 @@ test("9, 10, 11. Privilege/self-verification/minor-role blocked; verified user o
 });
 
 test("12, 13, 15. Public posts shared, verified-institution posts isolated, aggregate count & unsupported connections blocked", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { verified: true, verifiedInstitutionId: "inst_du" }).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID, { verified: true, verifiedInstitutionId: "inst_du" }).firestore();
+  await seedAuthoritativeUser(ALICE_UID, { approvedVerificationStatus: "Verified", verifiedInstitutionId: "inst_du" });
+  await seedAuthoritativeUser(BOB_UID, { approvedVerificationStatus: "Verified", verifiedInstitutionId: "inst_du" });
+  await seedAuthoritativeUser(CHARLIE_UID, { approvedVerificationStatus: "Unverified", verifiedInstitutionId: "" });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const now = new Date(Date.now() - 5000);
 
@@ -461,17 +487,18 @@ test("12, 13, 15. Public posts shared, verified-institution posts isolated, aggr
 });
 
 test("14, 16, 17, 18, 19, 20. Blocking, applications, official publishing, verification, reports, and account deletion", async () => {
+  await seedAuthoritativeUser(OFFICIAL_DU_UID, {
+    approvedVerificationStatus: "Verified",
+    approvedRole: "Placement Cell",
+    verifiedInstitutionId: "inst_du",
+  });
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const officialDuDb = testEnv
-    .authenticatedContext(OFFICIAL_DU_UID, {
-      verified: true,
-      approvedRole: "Placement Cell",
-      verifiedInstitutionId: "inst_du",
-    })
-    .firestore();
+  const officialDuDb = testEnv.authenticatedContext(OFFICIAL_DU_UID).firestore();
   const modDb = testEnv.authenticatedContext(MODERATOR_UID, { moderator: true }).firestore();
-  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { admin: true }).firestore();
+  const reviewerDb = testEnv
+    .authenticatedContext(VERIFICATION_REVIEWER_UID, { verificationReviewer: true })
+    .firestore();
   const now = new Date(Date.now() - 5000);
 
   // Seed Alice profile + username
@@ -566,7 +593,7 @@ test("14, 16, 17, 18, 19, 20. Blocking, applications, official publishing, verif
     })
   );
   await assertFails(aliceDb.collection("verificationRequests").doc("vr_1").update({ status: "approved" }));
-  await assertSucceeds(adminDb.collection("verificationRequests").doc("vr_1").update({ status: "approved" }));
+  await assertSucceeds(reviewerDb.collection("verificationRequests").doc("vr_1").update({ status: "approved" }));
 
   await assertSucceeds(
     aliceDb.collection("reports").doc("rep_1").set({
@@ -585,7 +612,10 @@ test("14, 16, 17, 18, 19, 20. Blocking, applications, official publishing, verif
   await assertFails(bobDb.collection("users").doc(ALICE_UID).delete());
   await assertSucceeds(aliceDb.collection("publicProfiles").doc(ALICE_UID).delete());
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
-  await assertSucceeds(aliceDb.collection("usernames").doc("student.research").delete());
+  const delBatch = aliceDb.batch();
+  delBatch.delete(aliceDb.collection("usernames").doc("student.research"));
+  delBatch.delete(aliceDb.collection("usernameOwners").doc(ALICE_UID));
+  await assertSucceeds(delBatch.commit());
 });
 
 // ============================================================================
@@ -639,9 +669,8 @@ test("N2 & N3. Blocked user discovery through list queries and undiscoverable pr
 });
 
 test("N4. Fake client-edited institutionId does NOT grant institution membership", async () => {
-  const aliceVerifiedDb = testEnv
-    .authenticatedContext(ALICE_UID, { verified: true, verifiedInstitutionId: "inst_du" })
-    .firestore();
+  await seedAuthoritativeUser(ALICE_UID, { approvedVerificationStatus: "Verified", verifiedInstitutionId: "inst_du" });
+  const aliceVerifiedDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const now = new Date(Date.now() - 5000);
 
@@ -699,20 +728,18 @@ test("N4. Fake client-edited institutionId does NOT grant institution membership
 });
 
 test("N5. Cross-institution official publishing and modification MUST FAIL", async () => {
-  const officialDuDb = testEnv
-    .authenticatedContext(OFFICIAL_DU_UID, {
-      verified: true,
-      approvedRole: "Placement Cell",
-      verifiedInstitutionId: "inst_du",
-    })
-    .firestore();
-  const officialIitDb = testEnv
-    .authenticatedContext(OFFICIAL_IIT_UID, {
-      verified: true,
-      approvedRole: "Faculty or Researcher",
-      verifiedInstitutionId: "inst_iitd",
-    })
-    .firestore();
+  await seedAuthoritativeUser(OFFICIAL_DU_UID, {
+    approvedVerificationStatus: "Verified",
+    approvedRole: "Placement Cell",
+    verifiedInstitutionId: "inst_du",
+  });
+  await seedAuthoritativeUser(OFFICIAL_IIT_UID, {
+    approvedVerificationStatus: "Verified",
+    approvedRole: "Faculty or Researcher",
+    verifiedInstitutionId: "inst_iitd",
+  });
+  const officialDuDb = testEnv.authenticatedContext(OFFICIAL_DU_UID).firestore();
+  const officialIitDb = testEnv.authenticatedContext(OFFICIAL_IIT_UID).firestore();
   const now = new Date(Date.now() - 3000);
 
   // DU official publishes DU announcement
@@ -749,9 +776,8 @@ test("N5. Cross-institution official publishing and modification MUST FAIL", asy
 });
 
 test("N6 & N7. Restricted project self-enrollment and unauthorized private/institution community joining MUST FAIL", async () => {
-  const aliceDb = testEnv
-    .authenticatedContext(ALICE_UID, { verified: true, verifiedInstitutionId: "inst_du" })
-    .firestore();
+  await seedAuthoritativeUser(ALICE_UID, { approvedVerificationStatus: "Verified", verifiedInstitutionId: "inst_du" });
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const now = new Date(Date.now() - 4000);
 
@@ -903,21 +929,32 @@ test("N8, N9, N12. Removed member access, channel member unauthorized publishing
     })
   );
 
-  // N8: Alice marks Bob's membershipStatus as 'removed' (even BEFORE memberIds is pruned) -> Bob IMMEDIATELY loses read/write access!
-  await assertSucceeds(
+  // N8: Non-atomic removal leaving BOB_UID in memberIds MUST FAIL!
+  await assertFails(
     aliceDb.collection("conversations").doc("chan_updates").collection("members").doc(BOB_UID).update({
       membershipStatus: "removed",
     })
   );
+
+  // Atomic removal updates BOTH memberIds and membershipStatus in one batch -> Bob immediately loses get, list & message access!
+  const removeBatch = aliceDb.batch();
+  removeBatch.update(aliceDb.collection("conversations").doc("chan_updates"), {
+    memberIds: [ALICE_UID],
+    updatedAt: new Date(Date.now() - 200),
+  });
+  removeBatch.update(aliceDb.collection("conversations").doc("chan_updates").collection("members").doc(BOB_UID), {
+    membershipStatus: "removed",
+  });
+  await assertSucceeds(removeBatch.commit());
+
   await assertFails(bobDb.collection("conversations").doc("chan_updates").get());
   await assertFails(bobDb.collection("conversations").doc("chan_updates").collection("messages").get());
   await assertFails(bobDb.collection("conversations").doc("chan_updates").collection("messages").doc("m_chan_1").get());
 });
 
 test("N10 & N11. Moderated post collection-query access and restricted/expired story access MUST FAIL", async () => {
-  const aliceDb = testEnv
-    .authenticatedContext(ALICE_UID, { verified: true, verifiedInstitutionId: "inst_du" })
-    .firestore();
+  await seedAuthoritativeUser(ALICE_UID, { approvedVerificationStatus: "Verified", verifiedInstitutionId: "inst_du" });
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const modDb = testEnv.authenticatedContext(MODERATOR_UID, { moderator: true }).firestore();
   const now = new Date(Date.now() - 5000);
@@ -1015,3 +1052,274 @@ test("N17. Username reservation consistency is strictly enforced on publicProfil
     )
   );
 });
+
+// ============================================================================
+// NEW RELEASE-CANDIDATE REGRESSION TESTS (R1..R6)
+// ============================================================================
+
+test("R1 & R2. Blocked-user post feed queries and story queries MUST FAIL (direct collection listing cannot bypass mutual blocks)", async () => {
+  await seedAuthoritativeUser(ALICE_UID, { approvedVerificationStatus: "Verified", verifiedInstitutionId: "inst_du" });
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 4000);
+  const in6Hours = new Date(Date.now() + 6 * 60 * 60 * 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_alice_pub").set({
+      authorId: ALICE_UID,
+      institutionId: "inst_du",
+      category: "Projects",
+      caption: "Public post from Alice",
+      visibility: "public",
+      moderationStatus: "active",
+      commentCount: 0,
+      reactionCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_alice_pub").set({
+      authorId: ALICE_UID,
+      visibility: "public",
+      moderationStatus: "active",
+      createdAt: now,
+      expiresAt: in6Hours,
+    })
+  );
+
+  // Alice blocks Bob
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("blocks").doc(BOB_UID).set({
+      blockedUid: BOB_UID,
+      reason: "Blocked",
+      createdAt: now,
+    })
+  );
+
+  // R1: Bob MUST NOT obtain Alice's post via direct get OR collection list query!
+  await assertFails(bobDb.collection("posts").doc("post_alice_pub").get());
+  await assertFails(
+    bobDb.collection("posts").where("visibility", "==", "public").where("moderationStatus", "==", "active").get()
+  );
+  // Author Alice CAN still list her own posts
+  await assertSucceeds(aliceDb.collection("posts").where("authorId", "==", ALICE_UID).get());
+
+  // R2: Bob MUST NOT obtain Alice's story via direct get OR collection list query!
+  await assertFails(bobDb.collection("stories").doc("story_alice_pub").get());
+  await assertFails(
+    bobDb.collection("stories").where("visibility", "==", "public").where("moderationStatus", "==", "active").get()
+  );
+  await assertSucceeds(aliceDb.collection("stories").where("authorId", "==", ALICE_UID).get());
+});
+
+test("R3. Removed member cannot list conversation metadata or last-message previews after atomic removal", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 4000);
+
+  const createBatch = aliceDb.batch();
+  const convRef = aliceDb.collection("conversations").doc("grp_atomic_sync");
+  createBatch.set(convRef, {
+    conversationId: "grp_atomic_sync",
+    type: "group",
+    title: "Secret Research Group",
+    createdBy: ALICE_UID,
+    memberIds: [ALICE_UID, BOB_UID],
+    lastMessagePreview: "Confidential meeting link",
+    lastMessageSenderId: ALICE_UID,
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+  });
+  createBatch.set(convRef.collection("members").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    role: "owner",
+    joinedAt: now,
+    membershipStatus: "active",
+  });
+  createBatch.set(convRef.collection("members").doc(BOB_UID), {
+    uid: BOB_UID,
+    role: "member",
+    joinedAt: now,
+    membershipStatus: "active",
+  });
+  await assertSucceeds(createBatch.commit());
+
+  // While active, Bob can list his conversations
+  const beforeList = await assertSucceeds(
+    bobDb.collection("conversations").where("memberIds", "array-contains", BOB_UID).where("status", "==", "active").get()
+  );
+  if (beforeList.size !== 1) throw new Error("Expected Bob to see active group before removal");
+
+  // Atomically remove Bob from memberIds + mark member doc 'removed'
+  const removeBatch = aliceDb.batch();
+  removeBatch.update(convRef, { memberIds: [ALICE_UID], updatedAt: new Date(Date.now() - 1000) });
+  removeBatch.update(convRef.collection("members").doc(BOB_UID), { membershipStatus: "removed" });
+  await assertSucceeds(removeBatch.commit());
+
+  // After removal: Bob's conversation list returns 0 docs (never sees metadata or lastMessagePreview) and direct get fails!
+  const afterList = await assertSucceeds(
+    bobDb.collection("conversations").where("memberIds", "array-contains", BOB_UID).where("status", "==", "active").get()
+  );
+  if (afterList.size !== 0) throw new Error("Removed member must NEVER see conversation in list query!");
+  await assertFails(bobDb.collection("conversations").doc("grp_atomic_sync").get());
+  await assertFails(bobDb.collection("conversations").where("status", "==", "active").get());
+});
+
+test("R4. Stale institutional verification & publisher JWT claims are IMMEDIATELY rejected after revocation or institution reassignment", async () => {
+  await seedAuthoritativeUser(OFFICIAL_DU_UID, {
+    approvedVerificationStatus: "Verified",
+    approvedRole: "Placement Cell",
+    verifiedInstitutionId: "inst_du",
+  });
+  const now = new Date(Date.now() - 4000);
+
+  // User holds a cached Firebase Auth ID token claiming verified Placement Cell for inst_du
+  const staleTokenDb = testEnv
+    .authenticatedContext(OFFICIAL_DU_UID, {
+      verified: true,
+      approvedRole: "Placement Cell",
+      verifiedInstitutionId: "inst_du",
+    })
+    .firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("institutions").doc("inst_du").collection("resources").doc("res_du").set({
+      title: "DU Internal Calendar",
+      institutionId: "inst_du",
+    });
+  });
+
+  // While authoritative Firestore state is Verified for inst_du -> succeeds
+  await assertSucceeds(staleTokenDb.collection("institutions").doc("inst_du").collection("resources").doc("res_du").get());
+
+  // Admin revokes verification in Firestore -> even with the EXACT SAME stale JWT token, access FAILS immediately!
+  await seedAuthoritativeUser(OFFICIAL_DU_UID, {
+    approvedVerificationStatus: "Unverified",
+    approvedRole: "Unassigned",
+    verifiedInstitutionId: "",
+  });
+  await assertFails(staleTokenDb.collection("institutions").doc("inst_du").collection("resources").doc("res_du").get());
+  await assertFails(
+    staleTokenDb.collection("officialAnnouncements").doc("ann_stale").set({
+      institutionId: "inst_du",
+      publisherUid: OFFICIAL_DU_UID,
+      headline: "Stale token publish",
+      body: "Must fail immediately",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+
+  // Admin reassigns user to inst_iitd -> stale token claiming inst_du STILL cannot access inst_du!
+  await seedAuthoritativeUser(OFFICIAL_DU_UID, {
+    approvedVerificationStatus: "Verified",
+    approvedRole: "Placement Cell",
+    verifiedInstitutionId: "inst_iitd",
+  });
+  await assertFails(staleTokenDb.collection("institutions").doc("inst_du").collection("resources").doc("res_du").get());
+});
+
+test("R5. Least-privilege admin isolation: global admin without scoped verificationReviewer cannot read private users, verification requests, or private chats", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const globalAdminDb = testEnv.authenticatedContext(ADMIN_UID, { admin: true }).firestore();
+  const reviewerDb = testEnv
+    .authenticatedContext(VERIFICATION_REVIEWER_UID, { verificationReviewer: true })
+    .firestore();
+  const now = new Date(Date.now() - 4000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validPrivateProfile(ALICE_UID, now)));
+  await assertSucceeds(
+    aliceDb.collection("verificationRequests").doc("vr_priv").set({
+      userId: ALICE_UID,
+      requestedRole: "College Student",
+      institutionalEmail: "alice@du.ac.in",
+      status: "pending_review",
+      createdAt: now,
+    })
+  );
+
+  const batch = aliceDb.batch();
+  const convRef = aliceDb.collection("conversations").doc(`dm_${ALICE_UID}_${BOB_UID}`);
+  batch.set(convRef, {
+    conversationId: `dm_${ALICE_UID}_${BOB_UID}`,
+    type: "direct",
+    title: "Private DM",
+    createdBy: ALICE_UID,
+    memberIds: [ALICE_UID, BOB_UID],
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(convRef.collection("members").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    role: "owner",
+    joinedAt: now,
+    membershipStatus: "active",
+  });
+  batch.set(convRef.collection("members").doc(BOB_UID), {
+    uid: BOB_UID,
+    role: "member",
+    joinedAt: now,
+    membershipStatus: "active",
+  });
+  await assertSucceeds(batch.commit());
+
+  // Global admin WITHOUT verificationReviewer claim MUST FAIL reading private user doc, verification request, and private chat!
+  await assertFails(globalAdminDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(globalAdminDb.collection("verificationRequests").doc("vr_priv").get());
+  await assertFails(globalAdminDb.collection("conversations").doc(`dm_${ALICE_UID}_${BOB_UID}`).get());
+  await assertFails(globalAdminDb.collection("conversations").doc(`dm_${ALICE_UID}_${BOB_UID}`).collection("messages").get());
+
+  // Scoped verificationReviewer CAN review verification request, but STILL CANNOT read private chats!
+  await assertSucceeds(reviewerDb.collection("verificationRequests").doc("vr_priv").get());
+  await assertFails(reviewerDb.collection("conversations").doc(`dm_${ALICE_UID}_${BOB_UID}`).get());
+});
+
+test("R6. Excessive username reservation is blocked (max 1 active handle per user), while atomic username swap succeeds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date(Date.now() - 4000);
+
+  // Standalone username reservation WITHOUT usernameOwners/{uid} MUST FAIL
+  await assertFails(
+    aliceDb.collection("usernames").doc("hoard.one").set({
+      uid: ALICE_UID,
+      username: "hoard.one",
+      createdAt: now,
+    })
+  );
+
+  // Atomic 1:1 initial reservation SUCCEEDS
+  await seedUsername(aliceDb, ALICE_UID, "alice.first", now);
+
+  // Attempting to hoard a SECOND username without deleting 'alice.first' MUST FAIL!
+  const hoardBatch = aliceDb.batch();
+  hoardBatch.set(aliceDb.collection("usernames").doc("alice.second"), {
+    uid: ALICE_UID,
+    username: "alice.second",
+    createdAt: new Date(Date.now() - 2000),
+  });
+  hoardBatch.set(aliceDb.collection("usernameOwners").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    usernameLower: "alice.second",
+    updatedAt: new Date(Date.now() - 2000),
+  });
+  await assertFails(hoardBatch.commit());
+
+  // Atomic username swap (deleting 'alice.first', creating 'alice.second', updating usernameOwners/{uid}) SUCCEEDS!
+  const swapBatch = aliceDb.batch();
+  swapBatch.delete(aliceDb.collection("usernames").doc("alice.first"));
+  swapBatch.set(aliceDb.collection("usernames").doc("alice.second"), {
+    uid: ALICE_UID,
+    username: "alice.second",
+    createdAt: new Date(Date.now() - 1000),
+  });
+  swapBatch.set(aliceDb.collection("usernameOwners").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    usernameLower: "alice.second",
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  await assertSucceeds(swapBatch.commit());
+});
+

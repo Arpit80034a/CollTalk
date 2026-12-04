@@ -1,13 +1,14 @@
 {
   "name": "colltalk-firebase-tests",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Firestore, Cloud Storage, and Cloud Functions security test suites for CollTalk",
+  "description": "Firestore, Cloud Storage, Cloud Functions, and DB Configuration consistency security test suites for CollTalk",
   "scripts": {
-    "test:firestore": "node --test firestore.test.js",
-    "test:storage": "node --test storage.test.js",
-    "test:functions": "node --test functions.test.js",
-    "test:emulator": "firebase emulators:exec --only firestore,storage --project demo-no-project \"node --test firestore.test.js && node --test storage.test.js && node --test functions.test.js\""
+    "test:firestore": "node --test --test-reporter=spec firestore.test.js",
+    "test:storage": "node --test --test-reporter=spec storage.test.js",
+    "test:functions": "node --test --test-reporter=spec functions.test.js",
+    "test:config": "node --test --test-reporter=spec config.test.js",
+    "test:emulator": "firebase emulators:exec --only firestore,storage --project demo-no-project \"node --test --test-reporter=spec firestore.test.js && node --test --test-reporter=spec storage.test.js && node --test --test-reporter=spec functions.test.js && node --test --test-reporter=spec config.test.js\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4"

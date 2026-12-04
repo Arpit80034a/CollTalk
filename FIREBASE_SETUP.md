@@ -1,98 +1,76 @@
-# CollTalk Firebase Console Setup & Deployment Guide
+# CollTalk — Firebase Console Setup, Deployment & Cost Control Guide
 
-> **Important:** Do **not** activate paid services until you review billing limits and set up Firebase budget alerts. All core local/emulator security tests and Spark-tier Firestore features work without upgrading to Blaze; Cloud Functions deployment requires the Firebase Blaze (pay-as-you-go) plan.
-
----
-
-## 1. Prerequisites
-- Firebase CLI installed (`npm install -g firebase-tools`, verified with v15.37.0).
-- Logged in (`firebase login`) and targeting your CollTalk Firebase project (`firebase use <your-project-id>`).
-- `app/google-services.json` downloaded from Firebase Console for your Android app package ID (currently `com.aistudio.colltalk.vqxkrm`; update only if you approve migrating to `com.colltalk.app`).
+**Firebase Project ID:** `gen-lang-client-0021037217`  
+**Project Number:** `143742368347`  
+**Storage Bucket:** `gen-lang-client-0021037217.firebasestorage.app`  
+**Primary Firestore Database ID:** `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`  
+**Current Android Package:** `com.aistudio.colltalk.vqxkrm`  
+**Debug Signing SHA-1 (already in `app/google-services.json`):** `2aa52bcc36a8d3b664dc9fe212be85063dc228e8`
 
 ---
 
-## 2. Step-by-Step Firebase Console Checklist
+## 1. What Is Already Configured vs. What Requires Your Action
 
-### Step A — Authentication (Google Sign-In Only)
-1. Open **Firebase Console -> Authentication -> Sign-in method**.
-2. Enable **Google** sign-in and enter your support email.
-3. Keep **Anonymous** authentication **disabled** (CollTalk prohibits anonymous sign-in).
-4. Register SHA-1 and SHA-256 fingerprints under **Project Settings -> Your apps -> Android app**:
-   - **Debug keystore SHA-1/SHA-256** (for local & two-phone testing):
-     ```bash
-     keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android
-     ```
-   - **Upload keystore SHA-1/SHA-256** (for release builds).
-   - **Play App Signing SHA-1/SHA-256** (after enrolling in Google Play App Signing).
-5. Re-download `app/google-services.json` after adding fingerprints.
-
-### Step B — Cloud Firestore & Indexes
-1. Open **Firebase Console -> Firestore Database**.
-2. Deploy hardened rules and composite indexes:
-   ```bash
-   firebase deploy --only firestore:rules,firestore:indexes
-   ```
-3. Note on Named Databases:
-   - CollTalk's Android client reads `firebase_database_id` from `app/src/main/res/values/firebase_applet_config.xml` when present, or defaults to `(default)`.
-   - `functions/index.js` reads `COLLTALK_FIRESTORE_DATABASE_ID` (defaulting to `(default)`).
-
-### Step C — Firebase Cloud Storage (Cross-Service Rules Check)
-1. Open **Firebase Console -> Storage** and enable the default Storage bucket.
-2. **CRITICAL — Named Database Alignment:** `storage.rules` uses Firebase Storage Rules v2 cross-service lookups (`firestore.get(/databases/(default)/documents/...)`) to validate active conversation membership, parent post visibility/moderation, and verified institutional membership.
-   - If your production Firestore uses the `(default)` database, deploy directly:
-     ```bash
-     firebase deploy --only storage
-     ```
-   - If your production Firestore uses a custom named database ID, update the `/databases/(default)/documents` prefix in `storage.rules` to match your named database ID (verify Firebase Storage cross-service support for named databases in your region) before deploying.
-3. Verify that private chat attachments upload to `conversations/{id}/attachments/{uid}/{fileName}` and are denied to non-members and removed members.
-
-### Step D — Firebase App Check (Play Integrity)
-1. Open **Firebase Console -> App Check**.
-2. Register the CollTalk Android app with **Play Integrity** (release builds) and register your **Debug token** (from Android Logcat on debug builds) for local two-phone testing.
-3. Monitor metrics in unenforced mode first, then enforce App Check on Firestore, Cloud Storage, Firebase AI Logic, and Cloud Functions (`ENFORCE_APP_CHECK=true`).
-
-### Step E — Firebase AI Logic (Gemini)
-1. Open **Firebase Console -> Build -> AI Logic**.
-2. Ensure the Gemini Developer API provider is enabled for your Firebase project (no client-side `GEMINI_API_KEY` is needed or permitted).
-3. Verify App Check protection on AI Logic before public launch.
-
-### Step F — Cloud Messaging (FCM)
-1. Ensure Firebase Cloud Messaging API (V1) is enabled in Google Cloud Console for your Firebase project.
-2. On Android 13+, verify the runtime `POST_NOTIFICATIONS` permission prompt works on physical devices.
-
-### Step G — Cloud Functions (Requires Blaze Plan + Budget Alerts)
-1. **Before upgrading to Blaze:** In Google Cloud Billing, create monthly **Budget Alerts** (e.g., 50%, 90%, 100% of your chosen monthly cap).
-2. Configure environment variables for `functions/`:
-   - `COLLTALK_FIRESTORE_DATABASE_ID` (default: `(default)`)
-   - `ENFORCE_APP_CHECK` (`true` for production; `false` only during initial unenforced staging)
-3. Install dependencies and deploy:
-   ```bash
-   cd functions && npm install && cd ..
-   firebase deploy --only functions
-   ```
-4. Verify deployed functions:
-   - `onPostReactionWritten`, `onPostCommentCreated`, `onPostCommentDeleted`, `onNewMessageNotify`
-   - `reviewVerificationRequest`, `searchDiscoverableProfiles`, `purgeUserData`
-   - `adminManageInstitution`, `adminPublishOfficialContent`, `moderatorResolveReport`
-
-### Step H — Bootstrap First Production Admin Account
-1. Sign in once with your designated admin Google account in CollTalk.
-2. Using a secure local Firebase Admin SDK script (never commit service account keys to Git), set custom claims on that admin UID:
-   ```json
-   { "admin": true, "role": "admin" }
-   ```
-3. Force ID token refresh on the client (`user.getIdToken(true)`) or sign out and sign back in.
+| Item | Status | Notes |
+|---|---|---|
+| Firebase project & Android app registration (`com.aistudio.colltalk.vqxkrm`) | **Already configured** | Present in `app/google-services.json` and `app/src/main/res/values/firebase_applet_config.xml`. |
+| Named Firestore database (`ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`) | **Already configured** | Aligned across `firebase.json`, `firebase_applet_config.xml`, and `functions/index.js` (verified by `config.test.js`). |
+| Updated `firestore.rules` | **Deployed via RPC** | Deployed with all R1–R6 hardening rules. |
+| Default `(default)` Firestore database for Storage Rules v2 cross-service mirror | **Requires developer action** | Must exist in Firebase Console so Cloud Functions `mirror*Auth` can mirror authorization metadata for `storage.rules`. |
+| `firestore.indexes.json` deployment | **Requires developer action** | Deploy via Firebase CLI (`firebase deploy --only firestore:indexes`). |
+| `storage.rules` deployment | **Requires developer action** | Deploy via Firebase CLI (`firebase deploy --only storage`). |
+| Cloud Functions deployment (`functions/`) | **Requires developer action (Blaze)** | Required for push notifications, counter reconciliation, Storage auth mirror, trusted feeds/stories, moderated media access, and web account deletion. |
+| Firebase App Check (Debug + Play Integrity) | **Requires developer action** | Register in Firebase Console before public rollout. |
+| Release Upload Keystore SHA-1 / SHA-256 | **Requires developer action** | Add in Firebase Console → Project Settings after generating your upload keystore. |
+| Cloud Billing Budget Alerts | **Requires developer action** | Set hard notifications in Google Cloud Billing if upgrading to Blaze. |
 
 ---
 
-## 3. Running Local Emulator Security Suites
-Run all three security test suites sequentially against local Firestore and Storage emulators (no billing or cloud project required):
-```bash
-npm install
-npm install --prefix functions
-firebase emulators:exec --only firestore,storage --project demo-no-project \
-  "node --test --test-reporter=spec firestore.test.js && \
-   node --test --test-reporter=spec storage.test.js && \
-   node --test --test-reporter=spec functions.test.js"
-```
-Expected result: **15/15 Firestore passed**, **4/4 Storage passed**, **4/4 Cloud Functions passed**.
+## 2. Architecture Note: Why Both Named DB and `(default)` DB Are Used
+
+Firebase Cloud Storage Security Rules v2 cross-service lookups (`firestore.get()` / `firestore.exists()`) **only support the `(default)` Firestore database**. Because CollTalk's primary database is named `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`:
+1. All application data lives in `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`.
+2. Six Cloud Functions triggers (`mirrorConversationAuth`, `mirrorConversationMemberAuth`, `mirrorPostAuth`, `mirrorUserBlockAuth`, `mirrorUserVerificationAuth`, `mirrorPublicProfileAuth`) automatically mirror **minimal, non-PII authorization flags** (membership status, block state, verification status, post visibility/moderation) to the `(default)` database.
+3. `storage.rules` reads `/databases/(default)/documents/...` to enforce membership, block, verification, and reviewer checks on every file read/upload.
+
+---
+
+## 3. Exact 20-Step Firebase Console & Deployment Checklist
+
+### Phase A — Authentication & Firestore Setup (Works on Spark Free Tier)
+1. Open [Firebase Console](https://console.firebase.google.com/) and select project **`gen-lang-client-0021037217`**.
+2. Go to **Authentication → Sign-in method** and confirm **Google** is enabled (and **Anonymous** remains **disabled**).
+3. Go to **Project Settings → General → Your apps → Android (`com.aistudio.colltalk.vqxkrm`)**.
+4. Confirm debug SHA-1 `2aa52bcc36a8d3b664dc9fe212be85063dc228e8` is listed (and add its SHA-256 fingerprint too).
+5. When you later generate a Play upload keystore (and Google Play App Signing key), add **both** SHA-1 and SHA-256 fingerprints here and re-download `app/google-services.json`.
+6. Go to **Firestore Database** and confirm database `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6` exists in Native mode.
+7. Confirm the **`(default)`** Firestore database also exists in Native mode (create it in the same region if not yet present) — this receives the non-PII Storage auth mirror documents.
+8. Keep `firestore.rules` synced; verify deployed rules in **Firestore Database → Rules**.
+
+### Phase B — Cloud Storage, Cloud Functions & Billing Review (Blaze Plan Decision)
+9. Review your **Spark vs. Blaze** choice:
+   - **Spark (Free):** Supports Google Sign-In, Firestore real-time chat, username search, blocking, reporting, and profile/project CRUD. Does **not** deploy Cloud Functions (so FCM pushes, Storage auth mirror, trusted server feeds, and web deletion endpoint will not run).
+   - **Blaze (Pay-as-you-go with free tier):** Required to deploy `functions/` (Node 20 Cloud Functions v2) and typically required to activate Cloud Storage buckets on newer projects. **Do NOT upgrade without setting budget alerts first (Steps 10–11).**
+10. Open **Google Cloud Console → Billing → Budgets & alerts** for project `gen-lang-client-0021037217`.
+11. Create a monthly budget alert (e.g., `$5` or `$10` with email alerts at 50%, 90%, 100%).
+    > **Critical Distinction:** Google Cloud Billing **budget alerts only send emails — they do NOT automatically shut off spending**. True spend protection requires **application-level rate limits** (already implemented via `checkRateLimit` in `functions/handlers.js`), Cloud Functions `maxInstances` caps, and Firebase App Check.
+12. In Firebase Console, go to **Storage** and ensure bucket `gen-lang-client-0021037217.firebasestorage.app` is initialized.
+13. From any terminal with Firebase CLI logged in (`firebase login` — or Google Cloud Shell in your browser, no local Android SDK needed), deploy indexes, Storage rules, and Functions:
+    ```bash
+    firebase use gen-lang-client-0021037217
+    firebase deploy --only firestore:rules,firestore:indexes,storage
+    cd functions && npm install && cd ..
+    firebase deploy --only functions
+    ```
+14. Copy the deployed HTTPS URL of **`submitWebDeletionRequest`** printed by `firebase deploy --only functions`.
+15. Edit `public/legal/account-deletion.html` and replace `const DELETION_ENDPOINT_URL = "";` with your live `submitWebDeletionRequest` URL, then host `public/legal/` over HTTPS (e.g., `firebase deploy --only hosting` or GitHub Pages).
+
+### Phase C — App Check, Cloud Messaging & Gemini AI Logic
+16. Go to **App Check → Apps → CollTalk Android**:
+    - Register **Play Integrity** for release builds.
+    - During debug testing, register your test phone's **Debug Provider token** (printed in Logcat on first launch by `AppCheckHelper.kt`) under **Manage debug tokens**.
+    - Monitor App Check metrics first, then turn on **Enforce** for Firestore, Cloud Storage, and Firebase AI Logic before public launch.
+17. Go to **Project Settings → Cloud Messaging** and confirm **Firebase Cloud Messaging API (V1)** is enabled.
+18. Go to **AI Logic (Vertex AI / Gemini Developer API)** in Firebase Console and verify Firebase AI Logic is enabled for project `gen-lang-client-0021037217` (no hardcoded `GEMINI_API_KEY` is needed in Android code).
+19. Grant yourself operator custom claims using `scripts/colltalk-admin.js` (see `OPERATIONS_GUIDE.md`) so you can review verification requests and publish real institutional notices.
+20. If you approve migrating `applicationId` from `com.aistudio.colltalk.vqxkrm` to `com.colltalk.app`, register the new `com.colltalk.app` Android app in Firebase Console, add SHA-1/SHA-256 fingerprints, download the updated `app/google-services.json`, and re-register App Check for `com.colltalk.app`.

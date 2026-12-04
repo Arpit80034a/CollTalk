@@ -9,10 +9,16 @@ service firebase.storage {
       allow read, write: if false;
     }
 
-    // NOTE: Cross-service Firestore lookups in Cloud Storage Rules target the
-    // Firestore database used for authorization records. Keep your Storage rules
-    // database target aligned with your active Firestore database (default or
-    // named database). See FIREBASE_SETUP.md for deployment verification steps.
+    // =========================================================================
+    // NAMED DATABASE COMPATIBILITY NOTICE (Firebase Storage Rules v2):
+    // Cloud Storage cross-service firestore.get()/exists() lookups ONLY support
+    // the `(default)` Firestore database container.
+    // Because CollTalk's primary Firestore database is a named database
+    // (`ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`),
+    // Cloud Functions (`syncStorageAuthMirror` in functions/index.js) mirrors
+    // minimal non-PII authorization records into `(default)` on every change
+    // (membership, blocks, post visibility/moderation, verified institution).
+    // =========================================================================
     function isSignedIn() {
       return request.auth != null;
     }
@@ -27,6 +33,11 @@ service firebase.storage {
 
     function isAdmin() {
       return isSignedIn() && request.auth.token.get('admin', false) == true;
+    }
+
+    // Scoped least-privilege role for reviewing student/faculty verification documents
+    function isVerificationReviewer() {
+      return isSignedIn() && request.auth.token.get('verificationReviewer', false) == true;
     }
 
     function isModerator() {
@@ -69,38 +80,38 @@ service firebase.storage {
         );
     }
 
-    // Cross-service Firestore authorization helpers
+    // Cross-service Firestore authorization helpers (authoritative server-controlled state — NEVER trusts stale JWT claims!)
+    function hasActiveUserRecord() {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/users/$(uid())) &&
+        firestore.get(/databases/(default)/documents/users/$(uid())).data.get('accountStatus', 'active') == 'active';
+    }
+
     function isMutuallyUnblocked(targetUid) {
       return !firestore.exists(/databases/(default)/documents/users/$(targetUid)/blocks/$(uid())) &&
         !firestore.exists(/databases/(default)/documents/users/$(uid())/blocks/$(targetUid));
     }
 
+    // Authoritative verified institution membership from server-controlled users/{uid} (blocks stale Auth claims!)
     function isVerifiedMemberOf(instId) {
-      return isSignedIn() &&
+      return hasActiveUserRecord() &&
         instId is string &&
         instId.size() >= 2 &&
-        (
-          (
-            request.auth.token.get('verified', false) == true &&
-            request.auth.token.get('verifiedInstitutionId', '') == instId
-          ) ||
-          (
-            firestore.exists(/databases/(default)/documents/users/$(uid())) &&
-            firestore.get(/databases/(default)/documents/users/$(uid())).data.get('approvedVerificationStatus', 'Unverified') == 'Verified' &&
-            firestore.get(/databases/(default)/documents/users/$(uid())).data.get('verifiedInstitutionId', '') == instId
-          )
-        );
+        firestore.get(/databases/(default)/documents/users/$(uid())).data.get('approvedVerificationStatus', 'Unverified') == 'Verified' &&
+        firestore.get(/databases/(default)/documents/users/$(uid())).data.get('verifiedInstitutionId', '') == instId;
     }
 
+    // Scoped official publishing validated against authoritative Firestore users/{uid} state (not stale claims!)
     function isOfficialPublisherFor(instId) {
       return isSignedIn() && (
         isAdmin() ||
         (
+          hasActiveUserRecord() &&
           instId is string &&
           instId.size() >= 2 &&
-          request.auth.token.get('verified', false) == true &&
-          request.auth.token.get('verifiedInstitutionId', '') == instId &&
-          request.auth.token.get('approvedRole', '') in [
+          firestore.get(/databases/(default)/documents/users/$(uid())).data.get('approvedVerificationStatus', 'Unverified') == 'Verified' &&
+          firestore.get(/databases/(default)/documents/users/$(uid())).data.get('verifiedInstitutionId', '') == instId &&
+          firestore.get(/databases/(default)/documents/users/$(uid())).data.get('approvedRole', 'Unassigned') in [
             'Institution Representative',
             'Placement Cell',
             'Faculty or Researcher'
@@ -164,7 +175,7 @@ service firebase.storage {
     match /profileImages/{ownerUid}/{fileName} {
       allow read: if isSignedIn() && (
         isOwner(ownerUid) ||
-        isAdmin() ||
+        isVerificationReviewer() ||
         (
           firestore.exists(/databases/(default)/documents/publicProfiles/$(ownerUid)) &&
           firestore.get(/databases/(default)/documents/publicProfiles/$(ownerUid)).data.discoverable == true &&
@@ -190,16 +201,17 @@ service firebase.storage {
          firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId == uid());
     }
 
-    // 3. Private conversation attachments — strictly restricted to ACTIVE conversation members!
-    // Never use public/persistent download URLs for conversation attachments; read via authenticated Firebase Storage SDK.
+    // 3. Private conversation attachments — STRICTLY restricted to ACTIVE conversation members!
+    // Least-privilege: Blanket global admin read is REMOVED. Safety escalations must go through
+    // the audited backend moderation workflow (`requestModeratedMediaAccess`) tied to an open report.
     match /conversations/{conversationId}/attachments/{ownerUid}/{fileName} {
-      allow read: if isActiveConversationMember(conversationId) || isAdmin();
+      allow read: if isActiveConversationMember(conversationId);
       allow create: if isOwner(ownerUid) &&
         isValidFileName(fileName) &&
         canPublishInConversation(conversationId) &&
         isValidMediaOrDoc(20);
       allow update: if false;
-      allow delete: if (isOwner(ownerUid) && isActiveConversationMember(conversationId)) || isAdmin();
+      allow delete: if isOwner(ownerUid) && isActiveConversationMember(conversationId);
     }
 
     // 4. Project showcase media — strictly limited to project owner or approved project member
@@ -235,21 +247,22 @@ service firebase.storage {
 
     // 6. Institutional resources & official circular PDFs — verified institution members read, authorized institution publishers write
     match /institutions/{institutionId}/resources/{ownerUid}/{fileName} {
-      allow read: if isAdmin() || isVerifiedMemberOf(institutionId);
+      allow read: if isVerifiedMemberOf(institutionId) || isOfficialPublisherFor(institutionId);
       allow create: if isOwner(ownerUid) &&
         isValidFileName(fileName) &&
         isOfficialPublisherFor(institutionId) &&
         isValidMediaOrDoc(25);
       allow update: if false;
-      allow delete: if isOfficialPublisherFor(institutionId) || isAdmin();
+      allow delete: if isOfficialPublisherFor(institutionId);
     }
 
-    // 7. PRIVATE Verification Documents — owner and verified platform admins ONLY
+    // 7. PRIVATE Verification Documents — owner and explicitly scoped verificationReviewers ONLY!
+    // Blanket global admin read without `verificationReviewer` claim is denied for least-privilege isolation.
     match /verificationDocuments/{ownerUid}/{fileName} {
-      allow read: if isOwner(ownerUid) || isAdmin();
+      allow read: if isOwner(ownerUid) || isVerificationReviewer();
       allow create: if isOwner(ownerUid) && isValidFileName(fileName) && isValidVerificationDoc(10);
       allow update: if false;
-      allow delete: if isOwner(ownerUid) || isAdmin();
+      allow delete: if isOwner(ownerUid) || isVerificationReviewer();
     }
   }
 }

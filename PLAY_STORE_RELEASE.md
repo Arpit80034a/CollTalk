@@ -1,69 +1,82 @@
-# CollTalk Google Play Store Release Guide
+# CollTalk — Google Play Release & Store Compliance Guide
 
-> **Current Play Release Status:** **NOT Submitted / Pending User Actions.**
-> Complete every prerequisite below before uploading a release `.aab` to Google Play Console.
-
----
-
-## 1. CRITICAL Decision Required Before First Upload: `applicationId`
-
-The current Android package name in `app/build.gradle.kts` is:
-- **`com.aistudio.colltalk.vqxkrm`** (temporary workspace identifier)
-
-Google Play permanently locks an app's `applicationId` once the first `.aab` is uploaded to any track.
-- **Recommended production ID:** **`com.colltalk.app`** (or your verified domain reverse-DNS).
-- **Action Required:** Explicitly confirm whether to migrate `applicationId` from `com.aistudio.colltalk.vqxkrm` to `com.colltalk.app` **before** creating the Play Console app entry. *(If changed, you must also add the new Android app package name in Firebase Console and replace `app/google-services.json`.)*
+**Current Release Status:** `Requires developer action` — **Do NOT upload `com.aistudio.colltalk.vqxkrm` to Google Play Production before deciding on the permanent package name below.**
 
 ---
 
-## 2. Current Google Play Policy & Technical Requirements
+## 1. Permanent Package Name (`applicationId`) Approval Required
 
-| Requirement | CollTalk Status | Notes |
-|---|---|---|
-| **Target API Level** | **Compliant (`targetSdk = 36`)** | Meets Google Play's requirement targeting Android 16 (API 36) for new apps and updates. |
-| **App Bundle Format (`.aab`)** | **Supported** | Build with `.\gradlew.bat :app:bundleRelease` (signed with private upload keystore). |
-| **Play App Signing** | **Pending (Console)** | Enroll in Play App Signing; register Play's app signing SHA-1/SHA-256 in Firebase Authentication & App Check. |
-| **Personal Account Closed Testing Rule** | **Required if Personal Account** | Personal Google Play developer accounts created on or after Nov 13, 2023 must run a **Closed Test** with at least **12 opted-in testers** for **14 consecutive days** before applying for Production access. (Organization accounts with D-U-N-S verification are exempt.) |
-| **Photo & Media Permissions** | **Compliant** | Uses Android Photo Picker (`ActivityResultContracts.PickVisualMedia`) with zero `READ_EXTERNAL_STORAGE` / `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` permissions. |
-| **Audience & Age Restriction** | **18+ Enforced** | Mandatory 18+ onboarding confirmation + backend rules rejecting underage roles; School Bridge disabled in production (`BuildConfig.DEBUG == false`). |
-| **In-App & Web Account Deletion** | **Source Implemented** | In-app deletion in *Profile -> Settings -> Delete Account* + public web deletion instructions in `/public/legal/account-deletion.html`. |
+- **Current `applicationId`:** `com.aistudio.colltalk.vqxkrm`
+- **Recommended Permanent Play Store `applicationId`:** `com.colltalk.app`
+- **Why This Matters:** Once an app is uploaded to Google Play Console, its `applicationId` is **permanent forever** and can never be changed.
+- **Status:** Per project policy, `applicationId` has **NOT** been changed automatically. Reply with explicit approval (e.g., *"Approve migrating applicationId to `com.colltalk.app`"*) when ready, and we will update `app/build.gradle.kts`, register `com.colltalk.app` in Firebase, and provide the updated `google-services.json` instructions.
 
 ---
 
-## 3. Public Legal & Safety URLs (Required Before Submission)
+## 2. Upload Keystore & GitHub Release Secrets (Cloud Signed Builds)
 
-Host the static pages in `/public/legal/` on a public HTTPS domain (e.g., Firebase Hosting or GitHub Pages) after replacing `[LEGAL_ENTITY_NAME]`, `[SUPPORT_EMAIL]`, `[PRIVACY_EMAIL]`, `[CHILD_SAFETY_EMAIL]`, and completing legal counsel review:
-1. **Privacy Policy URL:** `https://<your-domain>/legal/privacy-policy.html`
-2. **Account Deletion URL:** `https://<your-domain>/legal/account-deletion.html`
-3. **Child Safety Standards URL (CSAE/CSAM):** `https://<your-domain>/legal/child-safety.html`
-4. **Terms of Service URL:** `https://<your-domain>/legal/terms-of-service.html`
-5. **Community Guidelines URL:** `https://<your-domain>/legal/community-guidelines.html`
-6. **Support & Contact URL:** `https://<your-domain>/legal/support.html`
+You can generate a Play upload keystore once (in Google Cloud Shell or any JDK terminal — no Android Studio required):
 
-> **Compliance Disclaimer:** Providing static draft HTML pages does **not** by itself constitute legal compliance. Qualified legal counsel must review and approve these disclosures for your operating jurisdiction before launch.
+```bash
+keytool -genkeypair -v \
+  -keystore colltalk-upload.jks \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -alias upload
+```
 
----
-
-## 4. Google Play Console Declarations Checklist
-
-- [ ] **Data Safety Form:**
-  - Declare collection of: Name, Email address, User IDs, Photos/Files (user-uploaded attachments/posts/verification IDs), In-app messages, Device/FCM tokens, App interactions (reports/blocks/bookmarks).
-  - Declare: Encrypted in transit (HTTPS/TLS), users can request account & data deletion in-app and via web URL, data is **not** sold to third parties.
-- [ ] **Child Safety Standards Declaration (Mandatory for Social/Messaging Apps):**
-  - Link your hosted `child-safety.html` URL.
-  - Designate an active Child Safety Point of Contact email monitored by your team.
-  - Confirm in-app abuse reporting and NCMEC/law-enforcement escalation procedures.
-- [ ] **Content Rating (IARC) & Target Audience:**
-  - Select target age group **18 and over** (do NOT select under-18 audiences while School Bridge is disabled).
-  - Accurately declare User-Generated Content (UGC), user-to-user messaging, and AI-generated content reporting controls.
-- [ ] **App Access (Reviewer Credentials):**
-  - Provide Play Store reviewers with test Google Sign-In instructions or a reviewer test account so they can evaluate Chats, Explore, Campus, Career Hub, and Profile without blockers.
-- [ ] **Store Listing Assets:**
-  - App Title (`CollTalk`, <= 30 chars, no buzzwords/emojis), short & full descriptions, 512x512 hi-res icon, 1024x500 feature graphic, and phone/tablet screenshots in light and dark mode.
+1. **Back up `colltalk-upload.jks`** in a secure password manager / encrypted vault. **NEVER commit `.jks` files or passwords to GitHub.**
+2. Convert to Base64:
+   ```bash
+   base64 -w 0 colltalk-upload.jks > colltalk-upload.b64
+   ```
+3. In GitHub → **Settings → Environments → `production` → Environment secrets**, add:
+   - `UPLOAD_KEYSTORE_BASE64` (contents of `colltalk-upload.b64`)
+   - `STORE_PASSWORD`
+   - `KEY_ALIAS` (`upload`)
+   - `KEY_PASSWORD`
+4. Run **GitHub Actions → CollTalk Signed Release Build (Play Store)** manually (`workflow_dispatch`) to produce verified signed **`CollTalk-<version>.aab`** and **`CollTalk-release.apk`** in artifact **`CollTalk-Signed-Release`**. (The workflow **never** auto-publishes to Google Play.)
 
 ---
 
-## 5. Staged Release Workflow
-1. **Internal Testing Track:** Upload signed `app-release.aab`, register Play App Signing SHA-1/SHA-256 in Firebase Console, and verify all 21 items in `DEVICE_TEST_REPORT.md` on the Play-signed build.
-2. **Closed Testing Track:** Invite 12+ real university/beta testers, keep them opted in for 14+ consecutive days, monitor Crashlytics/Firebase quotas, and resolve all user feedback.
-3. **Production Rollout:** Apply for production access (if personal account), start with a staged rollout (e.g., 10% -> 25% -> 50% -> 100%), and monitor error rates and moderation queue daily.
+## 3. 14-Step Google Play Internal Testing Guide
+
+1. Sign in to [Google Play Console](https://play.google.com/console) and click **Create app** (App name: `CollTalk`, Default language: English, Free, App).
+2. Complete **App content → Privacy policy** using your hosted HTTPS URL for `PRIVACY_POLICY.md`.
+3. Complete **App content → App access**: provide a reviewer test account or sign-in instructions (Google Sign-In).
+4. Complete **App content → Ads**: declare **"No, my app does not contain ads"**.
+5. Complete **App content → Content rating (IARC)**: answer accurately for a university/college 18+ social messaging app with user-generated content and moderation/reporting.
+6. Complete **App content → Target audience and content**: select **18 and over** (CollTalk v1.0 enforces 18+ only and keeps School Bridge disabled).
+7. Complete **App content → Child safety standards (CSAE / CSAM)**: link your hosted `CHILD_SAFETY_STANDARDS.md` and confirm in-app reporting + moderation workflows.
+8. Complete **App content → Data safety**:
+   - Declare collected data accurately: Name, Email address, User IDs, Photos/Files uploaded by user, Messages, Crash/Diagnostics (Firebase).
+   - Declare **Data encrypted in transit** (HTTPS/TLS via Firebase).
+   - Provide your hosted HTTPS **Account deletion URL** (`public/legal/account-deletion.html` wired to `submitWebDeletionRequest`).
+9. Go to **Setup → App signing**: enroll in **Play App Signing** (required for new apps) and copy the **App signing key certificate SHA-1 & SHA-256** into **Firebase Console → Project Settings → Android App** and **Firebase App Check (Play Integrity)**.
+10. Go to **Testing → Internal testing → Create new release**.
+11. Upload the signed `.aab` downloaded from GitHub Actions artifact **`CollTalk-Signed-Release`**.
+12. Add release notes, save, and roll out to your **Internal testing** email list (up to 100 testers).
+13. Copy the **Internal testing opt-in link**, install CollTalk via Google Play on your two physical Android phones, and verify Google Sign-In + Play Integrity App Check + push notifications + attachments using the Play-signed build.
+14. Fix any crashes or warnings reported in **Android Vitals** before advancing to Closed Testing.
+
+---
+
+## 4. Closed Testing & Production Access Requirements (Current Google Play Policy)
+
+If you publish under a **personal Google Play Developer account created on or after November 13, 2023**:
+- **Minimum Testers:** At least **12 opted-in testers** must participate in your **Closed testing** track.
+- **Minimum Continuous Duration:** At least **14 consecutive days** without dropping below 12 opted-in testers.
+- **Real Engagement Required:** Testers should install, open, and actively test CollTalk; Google reviews engagement, feedback incorporation, and crash-free stability before approving Production access.
+- **Production Access Application:** After 14 continuous days, submit the Production Access Questionnaire in Play Console and wait for Google review before launching publicly.
+- *(Organization developer accounts and personal accounts created before Nov 13, 2023 are exempt from the 12-tester / 14-day closed testing requirement, though staged rollout is still strongly recommended.)*
+
+---
+
+## 5. Pre-Launch Hard Checklist
+
+- [ ] Explicit approval & migration to permanent `applicationId` (`com.colltalk.app`) + fresh `google-services.json`
+- [ ] All 3 GitHub Actions CI jobs green on `main` (`CI verified`)
+- [ ] Live Firebase `firestore.indexes.json`, `storage.rules`, and `functions/` deployed
+- [ ] Firebase App Check (Play Integrity) registered & enforced
+- [ ] Hosted HTTPS legal pages (`PRIVACY_POLICY`, `TERMS_OF_SERVICE`, `CHILD_SAFETY_STANDARDS`, `account-deletion.html` with live `DELETION_ENDPOINT_URL`)
+- [ ] All 21 scenarios in `DEVICE_TEST_REPORT.md` executed & marked `PASS` on physical phones
+- [ ] Signed `.aab` verified in Play Console Internal Testing → Closed Testing (12+ testers, 14 days if personal account) → Production staged rollout (5% → 20% → 50% → 100%)

@@ -1,44 +1,29 @@
-# CollTalk Changelog
+# Changelog
 
-## [Unreleased — Production Security Hardening & Release Preparation]
+All notable changes to **CollTalk** are documented in this file.
 
-### Security Hardening (`firestore.rules`, `storage.rules`, `functions/`)
-- **Cloud Storage Authorization (`storage.rules`):**
-  - Enforced active conversation membership (`memberIds` + `members/{uid}.membershipStatus == 'active'`) for reading and uploading private chat attachments (`conversations/{id}/attachments/...`).
-  - Blocked attachment overwrites (`update: false`) and enforced channel publisher rules on channel uploads.
-  - Enforced parent post visibility, `moderationStatus == 'active'`, mutual blocks, and author ownership for `posts/{postId}/...`.
-  - Blocked arbitrary uploads to unrelated/nonexistent `projects/{projectId}/...` and `events/{eventId}/...` paths.
-  - Restricted `institutions/{institutionId}/resources/...` reads to verified institution members and uploads to scoped official publishers.
-  - Restricted `verificationDocuments/{uid}/...` strictly to the owner and admins (image/PDF <= 10 MB).
-- **Private Chat Media Client Hardening (`StorageRepository.kt`, `CollTalkRepository.kt`, `CollTalkViewModel.kt`):**
-  - Disabled persistent public download URLs on private chat attachments (`exposeDownloadUrl = false`); messages now persist `attachmentStoragePath` and load bytes via authenticated Firebase Storage SDK (`downloadAuthenticatedBytes`).
-- **Firestore Security Rules (`firestore.rules`):**
-  - Separated self-declared display `institution`, `requestedInstitutionId`, and server-only `verifiedInstitutionId`; scoped `isOfficialPublisherFor(institutionId)` strictly to verified institution claims.
-  - Enforced consistent `publicProfiles` privacy: `get` requires `discoverable == true && accountStatus == 'active' && isMutuallyUnblocked(uid)`; `list` restricted to admins (`searchDiscoverableProfiles` backend) to prevent scraping and blocked/undiscoverable exposure; enforced username reservation ownership consistency.
-  - Enforced authoritative active conversation membership (`memberIds` + `members/{uid}.membershipStatus == 'active'`), deterministic direct chat IDs, channel publisher restrictions, admin-only system messages, and strict edit/delete/reaction rules.
-  - Disabled unsupported `'connections'` post/story visibility; enforced `moderationStatus == 'active'` on feed queries, `<= 24h` story expiration, parent-post inheritance on comments/reactions, `approval_required` project join policy, community join policies (`open`, `institution_only`, `private`), exhaustive 10-item list validation, strict `hasOnly(...)` field allowlists, and 18+ role/age enforcement.
-- **Cloud Functions (`functions/index.js`, `functions/handlers.js`):**
-  - Added named Firestore database support (`getFirestore(admin.app(), DATABASE_ID)`) and configurable App Check enforcement.
-  - Made reaction/comment counters and FCM notifications idempotent via `_systemEvents/{eventId}` deduplication with floor clamping at `0`.
-  - Hardened FCM fan-out to verify active conversation membership, mutual blocks, muted conversations, notification preferences, per-user `hideMessagePreview`, 500-token chunking, and automatic invalid token pruning.
-  - Hardened `reviewVerificationRequest` with role allowlist, scoped `verifiedInstitutionId`, recoverable `claimSyncPending`, and stale custom claim removal on reject/revoke.
-  - Upgraded `purgeUserData` to require recent re-authentication (`<= 15m`), paginate all deletions, remove conversation memberships, release reserved username, and fail closed on partial errors.
-  - Added `searchDiscoverableProfiles`, `adminManageInstitution`, `adminPublishOfficialContent`, and `moderatorResolveReport`.
+## [1.0.0-rc.2] — 2026-12-04 (Security Hardening, Cloud Functions Reliability & Zero-Local-SDK Cloud APK CI)
 
-### Android Client UX & Build Tooling
-- Removed `"School Student"` role from onboarding and added mandatory 18+ confirmation checkbox (`AuthAndOnboardingScreen.kt`).
-- Added exact `@username` peer lookup in *Chats -> Find & Message People* (`CollTalkRepository.findUserByUsername`, `CollTalkViewModel.lookupAndMessageByUsername`, `ChatsScreen.kt`, `CollTalkApp.kt`) working securely on Firebase Spark tier without raw directory listing.
-- Added `gradlew.bat` for Windows 11 local builds while preserving AI Studio `gradle` compatibility.
-- Updated `.github/workflows/android-ci.yml` to run all 3 security test suites (`firestore.test.js`, `storage.test.js`, `functions.test.js`), `:app:lintDebug`, JVM unit tests, and publish debug APK + SHA-256 checksum artifacts.
+### Security & Privacy Hardening
+- **Blocked-User Feed & Story Isolation (`firestore.rules`, `functions/`, `CollTalkRepository.kt`):** Restricted direct `posts` and `stories` collection `list` queries to `isModerator() || resource.data.authorId == uid()`, added owner-only `feedItems`/`storyFeed` subcollections, implemented server-filtered `getAuthorizedFeed` / `getAuthorizedStories`, and updated client `observeSharedPosts()` to safe self-scoped queries.
+- **Atomic Conversation Member Removal (`firestore.rules`, `CollTalkRepository.kt`):** Enforced `getAfter` synchronization between `conversations/{id}/members/{uid}` and `conversations/{id}.memberIds` so removed members immediately lose conversation listing and `lastMessagePreview` visibility.
+- **Authoritative Institutional Verification (`firestore.rules`, `storage.rules`, `functions/`):** Validated institutional membership and official publisher roles strictly against server-controlled `users/{uid}` instead of trusting stale JWT claims; revoked Auth refresh tokens on rejection/revocation/reassignment.
+- **Least-Privilege Administration (`firestore.rules`, `storage.rules`, `functions/`):** Introduced scoped `verificationReviewer` claim, removed blanket global `admin` reads on private users, verification documents, and private chat attachments, and added audited `requestModeratedMediaAccess` requiring an active report ID.
+- **1:1 Username Reservation Limit (`firestore.rules`, `CollTalkRepository.kt`):** Enforced single active handle per user via `usernameOwners/{uid}` and atomic swap transactions to prevent username hoarding.
+- **Named-DB + Storage Rules v2 Compatibility (`storage.rules`, `functions/`):** Targeted Storage Rules v2 cross-service lookups at `(default)` per Firebase platform requirements and added 6 Cloud Functions mirror triggers (`mirror*Auth`) syncing minimal non-PII authorization metadata from `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6` → `(default)`.
 
-### Automated Security Verification & Build Results
-- **Firestore Emulator Rules Suite (`firestore.test.js`):** 15/15 passed, 0 failed.
-- **Storage Emulator Rules Suite (`storage.test.js`):** 4/4 passed, 0 failed.
-- **Cloud Functions Handler Suite (`functions.test.js`):** 4/4 passed, 0 failed.
-- **Android Debug APK (`:app:assembleDebug`):** `app-debug.apk` — `33,155,998` bytes (`31.62 MiB`), SHA-256 `73a12de66c9246b9a96544a3979ccc98843ddef6a96addaa12644b5f146ad07c`.
-- **Android Lint (`:app:lintDebug`):** `BUILD SUCCESSFUL`.
-- **Android JVM Unit Tests:** 4/4 passed (`CollTalkProductionModelsTest` + `ExampleUnitTest`).
+### Cloud Functions Reliability & Legal Compliance
+- **Recoverable Notification State Machine (`functions/handlers.js`):** Replaced pre-delivery lock with `pending` → `processing` (60s lease) → `completed` / `retryable_failed` / `permanent_failed` state transitions (at-least-once delivery semantics, duplicate/concurrent protection, 500-token chunking, invalid-token pruning).
+- **Authoritative Counter Reconciliation (`functions/handlers.js`):** Replaced delta-clamping with `reconcilePostCounter` to converge accurately under out-of-order reaction and comment events.
+- **Checkpointed Account Deletion (`functions/handlers.js`, `CollTalkRepository.kt`):** Added `_deletionJobs/{uid}` tracking, `usernameOwners` and `(default)` mirror cleanup, explicit partial-failure recording, and idempotent retries.
+- **Functional Web Account Deletion Request (`public/legal/account-deletion.html`, `functions/index.js`):** Added validated form + rate-limited `submitWebDeletionRequest` HTTPS endpoint generating `DEL-...` tracking references, `mailto:arpitsuman17@gmail.com` fallback, and updated shared-conversation retention disclosure.
+- **Operator-Only Institutional Admin CLI (`scripts/colltalk-admin.js`):** Added Admin SDK operator tool for institutions, departments, verification reviews, real official notices, clubs, events, opportunities, reports, restrictions, and web deletion requests (zero fake seeded production data).
 
-### Public Legal Pages & Release Documentation
-- Created deployment-ready static HTML policy pages under `/public/legal/` (`index.html`, `privacy-policy.html`, `terms-of-service.html`, `community-guidelines.html`, `account-deletion.html`, `child-safety.html`, `support.html`).
-- Updated `PRODUCTION_READINESS.md`, `SECURITY_AUDIT.md`, `FIREBASE_SETUP.md`, `ANDROID_BUILD_GUIDE.md`, `DEVICE_TEST_REPORT.md`, `PLAY_STORE_RELEASE.md`, and `OPERATIONS_GUIDE.md`.
+### Automated Cloud APK Build & Verification
+- **GitHub Actions Cloud CI (`.github/workflows/android-ci.yml`):** Configured JDK 21, `setup-android@v3` (API 36/36.1 + Build Tools 36.0.0), `chmod +x ./gradlew`, persistent debug keystore matching `google-services.json` SHA-1 (`2aa52bcc36a8d3b664dc9fe212be85063dc228e8`), manual `workflow_dispatch`, and 3 separate jobs (`build-debug-apk` → `CollTalk-Android-Debug`, `android-tests-and-lint`, `firebase-security-tests`).
+- **Manual Prerelease & Signed Play Workflows:** Added `.github/workflows/github-prerelease.yml` and `.github/workflows/play-release.yml` (manual triggers only, security-gated, never auto-publishing).
+- **Expanded Regression Suites:** Reproduced **34 / 34** passing Firebase/Node tests (Firestore 20/20, Storage 4/4, Functions 7/7, Config 3/3), **4 / 4** Android JVM tests, **0** Android Lint errors (58 warnings), and fresh Debug APK (`33,157,996` bytes, SHA-256 `2031e49cda27667ea6823846c2f13c1c2a37753504df4baedfcba0e7b2ef6903`).
+- **Updated Production Docs:** Refreshed `PRODUCTION_READINESS.md`, `SECURITY_AUDIT.md`, `ANDROID_BUILD_GUIDE.md`, `FIREBASE_SETUP.md`, `DEVICE_TEST_REPORT.md`, `PLAY_STORE_RELEASE.md`, and `OPERATIONS_GUIDE.md`.
+
+## [1.0.0-rc.1] — Initial Production Architecture
+- Native Kotlin / Jetpack Compose / Material 3 CollTalk experience with Chats-first navigation, Explore media grid, Campus institutional hub, Career Hub, Profile academic portfolio, Dark Mode, Firebase Auth/Firestore/Storage/FCM/AI Logic, and initial security rules/tests.
