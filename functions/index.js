@@ -1,33 +1,54 @@
 /**
  * CollTalk Trusted Firebase Cloud Functions (Gen 2)
  *
- * Responsibilities:
- * 1. Maintain server-authoritative aggregate reactionCount & commentCount on posts/{postId}.
- * 2. Dispatch Firebase Cloud Messaging push notifications on new conversation messages,
- *    project applications, and verification status changes (respecting muted conversations).
- * 3. Trusted admin callable for institutional verification & approvedRole custom claims + audit log.
- * 4. Complete account deletion cleanup (Firestore docs, FCM tokens, private Storage documents).
+ * Hardened production backend:
+ * 1. Idempotent post reaction/comment aggregate counters (_systemEvents/{eventId}).
+ * 2. Active-membership, block-aware, mute-aware, privacy-aware FCM notifications with batch splitting & invalid token pruning.
+ * 3. Trusted admin verification approval/rejection/revocation with allowlisted roles, scoped verifiedInstitutionId, recoverable claim sync, & stale claim revocation.
+ * 4. Trusted backend discoverable profile search (filters out blocked and undiscoverable profiles server-side).
+ * 5. Fail-closed, reauthenticated, paginated account deletion workflow.
+ * 6. Admin institutional/career publishing and moderator report-resolution workflows.
  *
- * NOTE: Requires Firebase Blaze plan to deploy to production Firebase Console.
+ * NOTE: Deploying Cloud Functions to Firebase Console requires the Firebase Blaze plan.
  */
 
 const { onDocumentCreated, onDocumentWritten, onDocumentDeleted } = require("firebase-functions/v2/firestore");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
+const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const {
+  applyIdempotentPostCounter,
+  handleNewMessageNotification,
+  executeVerificationDecision,
+  executeCompleteAccountDeletion,
+  isOfficialPublisherRole,
+} = require("./handlers");
 
 admin.initializeApp();
 
-const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || "ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6";
-const db = admin.firestore();
-db.settings({ databaseId: DATABASE_ID });
+// Explicitly bind to CollTalk's named Firestore database
+const DATABASE_ID =
+  process.env.FIRESTORE_DATABASE_ID ||
+  "ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6";
+const db = getFirestore(admin.app(), DATABASE_ID);
+const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK !== "false";
 
-/**
- * 1A. Server-authoritative reactionCount updates on posts/{postId}
- */
+function mapToHttpsError(err) {
+  const msg = String(err?.message || err);
+  if (msg.startsWith("invalid-argument:")) return new HttpsError("invalid-argument", msg);
+  if (msg.startsWith("not-found:")) return new HttpsError("not-found", msg);
+  if (msg.startsWith("unauthenticated:")) return new HttpsError("unauthenticated", msg);
+  if (msg.startsWith("failed-precondition:")) return new HttpsError("failed-precondition", msg);
+  if (msg.startsWith("permission-denied:")) return new HttpsError("permission-denied", msg);
+  return new HttpsError("internal", msg);
+}
+
+// =============================================================================
+// 1. IDEMPOTENT AGGREGATE POST COUNTERS
+// =============================================================================
 exports.onPostReactionWritten = onDocumentWritten(
   { document: "posts/{postId}/reactions/{uid}", database: DATABASE_ID },
   async (event) => {
-    const postId = event.params.postId;
     const beforeExists = event.data?.before?.exists;
     const afterExists = event.data?.after?.exists;
     let delta = 0;
@@ -35,23 +56,27 @@ exports.onPostReactionWritten = onDocumentWritten(
     else if (beforeExists && !afterExists) delta = -1;
     if (delta === 0) return;
 
-    await db.collection("posts").doc(postId).update({
-      reactionCount: admin.firestore.FieldValue.increment(delta),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    await applyIdempotentPostCounter({
+      db,
+      FieldValue,
+      eventId: event.id,
+      postId: event.params.postId,
+      field: "reactionCount",
+      delta,
     });
   }
 );
 
-/**
- * 1B. Server-authoritative commentCount updates on posts/{postId}
- */
 exports.onPostCommentCreated = onDocumentCreated(
   { document: "posts/{postId}/comments/{commentId}", database: DATABASE_ID },
   async (event) => {
-    const postId = event.params.postId;
-    await db.collection("posts").doc(postId).update({
-      commentCount: admin.firestore.FieldValue.increment(1),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    await applyIdempotentPostCounter({
+      db,
+      FieldValue,
+      eventId: event.id,
+      postId: event.params.postId,
+      field: "commentCount",
+      delta: 1,
     });
   }
 );
@@ -59,164 +84,317 @@ exports.onPostCommentCreated = onDocumentCreated(
 exports.onPostCommentDeleted = onDocumentDeleted(
   { document: "posts/{postId}/comments/{commentId}", database: DATABASE_ID },
   async (event) => {
-    const postId = event.params.postId;
-    await db.collection("posts").doc(postId).update({
-      commentCount: admin.firestore.FieldValue.increment(-1),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    await applyIdempotentPostCounter({
+      db,
+      FieldValue,
+      eventId: event.id,
+      postId: event.params.postId,
+      field: "commentCount",
+      delta: -1,
     });
   }
 );
 
-/**
- * 2. Dispatch FCM push notifications when a new shared message is sent
- */
+// =============================================================================
+// 2. ACTIVE-MEMBERSHIP, BLOCK-AWARE, PRIVACY-AWARE FCM PUSH DISPATCH
+// =============================================================================
 exports.onNewMessageNotify = onDocumentCreated(
   { document: "conversations/{conversationId}/messages/{messageId}", database: DATABASE_ID },
   async (event) => {
-    const msg = event.data?.data();
-    if (!msg || msg.deleted) return;
-
-    const conversationId = event.params.conversationId;
-    const senderId = msg.senderId;
-
-    const convSnap = await db.collection("conversations").doc(conversationId).get();
-    if (!convSnap.exists) return;
-    const conv = convSnap.data();
-    const recipients = (conv.memberIds || []).filter((id) => id !== senderId);
-    if (recipients.length === 0) return;
-
-    const senderPub = await db.collection("publicProfiles").doc(senderId).get();
-    const senderName = senderPub.exists ? senderPub.data().displayName || "CollTalk Member" : "CollTalk Member";
-
-    const tokens = [];
-    for (const targetUid of recipients) {
-      // Respect user mute setting in conversationIndex
-      const idxSnap = await db.collection("users").doc(targetUid).collection("conversationIndex").doc(conversationId).get();
-      if (idxSnap.exists && idxSnap.data().muted === true) continue;
-
-      const tokenSnaps = await db.collection("users").doc(targetUid).collection("deviceTokens").get();
-      tokenSnaps.forEach((doc) => {
-        const t = doc.data().token;
-        if (typeof t === "string" && t.length >= 10) tokens.push(t);
-      });
-    }
-
-    if (tokens.length === 0) return;
-
-    const title = conv.type === "direct" ? senderName : `${conv.title || "Group Chat"} · ${senderName}`;
-    const preview = msg.messageType === "image" ? "Sent a photo" : String(msg.text || "").slice(0, 120);
-
-    await admin.messaging().sendEachForMulticast({
-      tokens,
-      notification: { title, body: preview },
-      data: {
-        channel: "messages",
-        type: "chat",
-        targetId: conversationId,
-        privatePreview: "false",
-      },
+    await handleNewMessageNotification({
+      db,
+      messaging: admin.messaging(),
+      FieldValue,
+      eventId: event.id,
+      conversationId: event.params.conversationId,
+      message: event.data?.data(),
     });
   }
 );
 
-/**
- * 3. Trusted admin verification & role approval (sets custom claims + updates Firestore + auditLog)
- */
-exports.reviewVerificationRequest = onCall(async (request) => {
-  if (!request.auth || request.auth.token.admin !== true) {
-    throw new HttpsError("permission-denied", "Only verified administrators can review verification requests.");
+// =============================================================================
+// 3. TRUSTED VERIFICATION REVIEW & CLAIM REVOCATION (ADMIN ONLY + APP CHECK)
+// =============================================================================
+exports.reviewVerificationRequest = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth || request.auth.token.admin !== true) {
+      throw new HttpsError("permission-denied", "Only verified administrators can review verification requests.");
+    }
+    const { requestId, targetUid, decision, approvedRole, verifiedInstitutionId, reason } = request.data || {};
+    try {
+      return await executeVerificationDecision({
+        db,
+        authAdmin: admin.auth(),
+        FieldValue,
+        actorUid: request.auth.uid,
+        requestId,
+        targetUidOverride: targetUid,
+        decision,
+        approvedRole,
+        verifiedInstitutionId,
+        reason,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
   }
+);
 
-  const { requestId, decision, approvedRole, reason } = request.data || {};
-  if (!requestId || !["approved", "rejected"].includes(decision)) {
-    throw new HttpsError("invalid-argument", "Provide valid requestId and decision ('approved' | 'rejected').");
+// =============================================================================
+// 4. TRUSTED DISCOVERABLE PROFILE SEARCH (SERVER-SIDE BLOCK & PRIVACY FILTERING)
+// =============================================================================
+exports.searchDiscoverableProfiles = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required to discover profiles.");
+    }
+    const callerUid = request.auth.uid;
+    const rawQuery = String(request.data?.query || "").trim().toLowerCase().slice(0, 64);
+    const limitCount = Math.min(Math.max(Number(request.data?.limit || 30), 1), 50);
+
+    const [myBlocksSnap, candidatesSnap] = await Promise.all([
+      db.collection("users").doc(callerUid).collection("blocks").get(),
+      db
+        .collection("publicProfiles")
+        .where("discoverable", "==", true)
+        .where("accountStatus", "==", "active")
+        .limit(100)
+        .get(),
+    ]);
+
+    const myBlockedSet = new Set(myBlocksSnap.docs.map((d) => d.id));
+    const results = [];
+
+    for (const doc of candidatesSnap.docs) {
+      if (results.length >= limitCount) break;
+      const data = doc.data() || {};
+      const targetUid = data.uid || doc.id;
+      if (targetUid === callerUid || myBlockedSet.has(targetUid)) continue;
+
+      if (rawQuery.length > 0) {
+        const haystack = `${data.displayName || ""} ${data.usernameLower || ""} ${data.institution || ""} ${data.department || ""}`.toLowerCase();
+        if (!haystack.includes(rawQuery)) continue;
+      }
+
+      // Exclude users who have blocked the caller
+      const reverseBlock = await db
+        .collection("users")
+        .doc(targetUid)
+        .collection("blocks")
+        .doc(callerUid)
+        .get();
+      if (reverseBlock.exists) continue;
+
+      results.push({
+        uid: targetUid,
+        displayName: data.displayName || "",
+        username: data.username || "",
+        usernameLower: data.usernameLower || "",
+        profileImageUrl: data.profileImageUrl || "",
+        institution: data.institution || "",
+        verifiedInstitutionId: data.verifiedInstitutionId || "",
+        faculty: data.faculty || "",
+        department: data.department || "",
+        programme: data.programme || "",
+        bio: data.bio || "",
+        skills: Array.isArray(data.skills) ? data.skills.slice(0, 10) : [],
+        approvedVerificationStatus: data.approvedVerificationStatus || "Unverified",
+        messagingAvailability: data.messagingAvailability || "everyone",
+      });
+    }
+
+    return { profiles: results };
   }
+);
 
-  const reqRef = db.collection("verificationRequests").doc(requestId);
-  const reqSnap = await reqRef.get();
-  if (!reqSnap.exists) {
-    throw new HttpsError("not-found", "Verification request not found.");
+// =============================================================================
+// 5. COMPLETE FAIL-CLOSED ACCOUNT DELETION (REAUTHENTICATED + APP CHECK)
+// =============================================================================
+exports.purgeUserData = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const isAdmin = request.auth.token.admin === true;
+    const targetUid = isAdmin && request.data?.targetUid ? String(request.data.targetUid) : request.auth.uid;
+
+    try {
+      return await executeCompleteAccountDeletion({
+        db,
+        authAdmin: admin.auth(),
+        storageBucket: admin.storage().bucket(),
+        FieldValue,
+        targetUid,
+        authTimeSeconds: Number(request.auth.token.auth_time || 0),
+        isAdminActor: isAdmin,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
   }
-  const reqData = reqSnap.data();
-  const targetUid = reqData.userId;
-  const finalStatus = decision === "approved" ? "Verified" : "Unverified";
-  const finalRole = decision === "approved" ? (approvedRole || reqData.requestedRole || "College Student") : "Unassigned";
+);
 
-  const batch = db.batch();
-  const now = admin.firestore.FieldValue.serverTimestamp();
-  batch.update(reqRef, {
-    status: decision,
-    reviewedBy: request.auth.uid,
-    reviewReason: String(reason || "").slice(0, 500),
-    reviewedAt: now,
-  });
-  batch.update(db.collection("users").doc(targetUid), {
-    verificationStatus: finalStatus,
-    approvedVerificationStatus: finalStatus,
-    approvedRole: finalRole,
-    updatedAt: now,
-  });
-  batch.update(db.collection("publicProfiles").doc(targetUid), {
-    approvedVerificationStatus: finalStatus,
-    updatedAt: now,
-  });
-  batch.set(db.collection("auditLogs").doc(), {
-    action: "verification_review",
-    actorUid: request.auth.uid,
-    targetUid,
-    decision,
-    approvedRole: finalRole,
-    createdAt: now,
-  });
-  await batch.commit();
-
-  if (decision === "approved") {
-    const userRecord = await admin.auth().getUser(targetUid);
-    const existingClaims = userRecord.customClaims || {};
-    await admin.auth().setCustomUserClaims(targetUid, {
-      ...existingClaims,
-      approvedRole: finalRole,
-      verified: true,
+// =============================================================================
+// 6. ADMIN INSTITUTIONAL & CAREER MANAGEMENT WORKFLOWS
+// =============================================================================
+exports.adminManageInstitution = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth || request.auth.token.admin !== true) {
+      throw new HttpsError("permission-denied", "Platform administrator privileges required.");
+    }
+    const { institutionId, name, shortCode, domain, departmentId, departmentName } = request.data || {};
+    if (!institutionId || !name) {
+      throw new HttpsError("invalid-argument", "institutionId and name are required.");
+    }
+    const now = FieldValue.serverTimestamp();
+    const instRef = db.collection("institutions").doc(String(institutionId));
+    await instRef.set(
+      {
+        institutionId: String(institutionId),
+        name: String(name).slice(0, 120),
+        shortCode: String(shortCode || "").slice(0, 24),
+        verifiedDomain: String(domain || "").slice(0, 120),
+        status: "verified",
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+    if (departmentId && departmentName) {
+      await instRef.collection("departments").doc(String(departmentId)).set(
+        {
+          departmentId: String(departmentId),
+          name: String(departmentName).slice(0, 120),
+          institutionId: String(institutionId),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+    await db.collection("auditLogs").add({
+      action: "institution_upserted",
+      actorUid: request.auth.uid,
+      institutionId: String(institutionId),
+      createdAt: now,
     });
+    return { ok: true, institutionId: String(institutionId) };
   }
+);
 
-  return { ok: true, targetUid, finalStatus, finalRole };
-});
+exports.adminPublishOfficialContent = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const isAdmin = request.auth.token.admin === true;
+    const tokenInst = String(request.auth.token.verifiedInstitutionId || "");
+    const tokenRole = String(request.auth.token.approvedRole || "");
+    const { contentType, institutionId, payload } = request.data || {};
 
-/**
- * 4. Trusted server-side account data purge callable
- */
-exports.purgeUserData = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Sign in required.");
+    if (!["announcement", "opportunity", "club"].includes(contentType) || !institutionId || !payload) {
+      throw new HttpsError("invalid-argument", "Provide valid contentType, institutionId, and payload.");
+    }
+    const authorized =
+      isAdmin ||
+      (request.auth.token.verified === true &&
+        tokenInst === institutionId &&
+        isOfficialPublisherRole(tokenRole));
+    if (!authorized) {
+      throw new HttpsError("permission-denied", "Not authorized to publish official content for this institution.");
+    }
+
+    const now = FieldValue.serverTimestamp();
+    const collectionMap = {
+      announcement: "officialAnnouncements",
+      opportunity: "opportunities",
+      club: "clubs",
+    };
+    const docRef = db.collection(collectionMap[contentType]).doc();
+    await docRef.set({
+      ...payload,
+      institutionId: String(institutionId),
+      publisherUid: request.auth.uid,
+      createdBy: request.auth.uid,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("auditLogs").add({
+      action: `official_${contentType}_published`,
+      actorUid: request.auth.uid,
+      institutionId: String(institutionId),
+      targetId: docRef.id,
+      createdAt: now,
+    });
+    return { ok: true, id: docRef.id };
   }
-  const targetUid = request.auth.uid;
+);
 
-  // Delete private verification documents in Storage
-  try {
-    const bucket = admin.storage().bucket();
-    await bucket.deleteFiles({ prefix: `verificationDocuments/${targetUid}/` });
-    await bucket.deleteFiles({ prefix: `profileImages/${targetUid}/` });
-  } catch (err) {
-    console.warn("Storage cleanup skipped or bucket empty:", err.message);
-  }
+// =============================================================================
+// 7. MODERATION QUEUE RESOLUTION WORKFLOW
+// =============================================================================
+exports.moderatorResolveReport = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth || (request.auth.token.moderator !== true && request.auth.token.admin !== true)) {
+      throw new HttpsError("permission-denied", "Moderator or administrator privileges required.");
+    }
+    const { reportId, status, moderatorNote, action } = request.data || {};
+    if (!reportId || !["reviewing", "resolved", "dismissed"].includes(status)) {
+      throw new HttpsError("invalid-argument", "Valid reportId and status required.");
+    }
 
-  // Delete device tokens & private records
-  const subcollections = ["deviceTokens", "blocks", "conversationIndex", "savedPosts", "records"];
-  for (const sub of subcollections) {
-    const snap = await db.collection("users").doc(targetUid).collection(sub).get();
+    const reportRef = db.collection("reports").doc(String(reportId));
+    const reportSnap = await reportRef.get();
+    if (!reportSnap.exists) {
+      throw new HttpsError("not-found", "Report not found.");
+    }
+    const report = reportSnap.data();
+    const now = FieldValue.serverTimestamp();
+
     const batch = db.batch();
-    snap.forEach((doc) => batch.delete(doc.ref));
-    if (!snap.empty) await batch.commit();
+    batch.update(reportRef, {
+      status,
+      moderatorNote: String(moderatorNote || "").slice(0, 500),
+      resolvedBy: request.auth.uid,
+      resolvedAt: now,
+    });
+
+    if (action === "hide_content" && report.targetType === "post" && report.targetId) {
+      batch.update(db.collection("posts").doc(report.targetId), {
+        moderationStatus: "hidden",
+        updatedAt: now,
+      });
+    } else if (action === "hide_content" && report.targetType === "story" && report.targetId) {
+      batch.update(db.collection("stories").doc(report.targetId), {
+        moderationStatus: "hidden",
+      });
+    } else if (action === "suspend_user" && report.targetType === "user" && report.targetId) {
+      batch.set(
+        db.collection("users").doc(report.targetId),
+        { accountStatus: "suspended", updatedAt: now },
+        { merge: true }
+      );
+      batch.set(
+        db.collection("publicProfiles").doc(report.targetId),
+        { accountStatus: "suspended", discoverable: false, updatedAt: now },
+        { merge: true }
+      );
+    }
+
+    batch.set(db.collection("auditLogs").doc(), {
+      action: "report_moderated",
+      actorUid: request.auth.uid,
+      reportId: String(reportId),
+      status,
+      moderationAction: String(action || "none"),
+      createdAt: now,
+    });
+
+    await batch.commit();
+    return { ok: true, reportId: String(reportId), status };
   }
-
-  await db.collection("publicProfiles").doc(targetUid).delete().catch(() => {});
-  await db.collection("users").doc(targetUid).delete().catch(() => {});
-  await db.collection("auditLogs").add({
-    action: "account_deleted",
-    targetUid,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
-  return { ok: true };
-});
+);

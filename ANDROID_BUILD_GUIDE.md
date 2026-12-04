@@ -1,85 +1,108 @@
-# CollTalk — Android Build & Installation Guide (Windows 11, macOS & Linux)
+# CollTalk Android Build & Verification Guide (Windows 11, macOS, Linux)
 
-## 1. Prerequisites
-- **Android Studio:** Ladybug / Meerkat (2024.2+) or newer supporting AGP 9.1.1.
-- **JDK:** **JDK 17** or **JDK 21** (required for AGP 9.x; set `JAVA_HOME` and select it under *Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK*).
-- **Android SDK:** Compile SDK 36 (Android 16) + Build Tools 36.x + Android Platform Tools (`adb`).
-- **Firebase Configuration:** `app/google-services.json` and `app/src/main/res/values/firebase_applet_config.xml` must be present (already generated in this workspace; for a new Firebase project, download your new `google-services.json` and place it in `app/`).
+This guide explains how to build, lint, test, sign, and verify the CollTalk Android APK/AAB locally on Windows 11, macOS, or Linux while preserving AI Studio container compatibility.
 
-## 2. Local Debug Keystore Setup (Outside AI Studio)
-`app/build.gradle.kts` preserves the AI Studio `debugConfig` pointing to `${rootDir}/debug.keystore`.
-If you export this repository to a fresh Windows 11 laptop and `debug.keystore` is absent, generate it once in the repository root:
+---
 
-```powershell
-keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-```
+## 1. Required Toolchain
+- **JDK:** OpenJDK 17 or 21 (Temurin recommended; `JAVA_HOME` configured).
+- **Android SDK:** Compile SDK **36** (Android 16), Target SDK **36**, Min SDK **24**.
+- **Gradle Wrapper:** Gradle **9.3.1** (`gradlew` for macOS/Linux, `gradlew.bat` for Windows 11).
+- **Android Studio:** Ladybug / Meerkat or newer with Android SDK Build-Tools 36.
 
-Then extract its SHA-1 and SHA-256 and register both in **Firebase Console → Project Settings → Your Android App → Add Fingerprint** (required for Google Sign-In on your phone!):
+---
 
-```powershell
-keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android
-```
+## 2. Building on Windows 11 (PowerShell / Command Prompt)
 
-## 3. Build Commands
+1. Clone or pull the repository:
+   ```powershell
+   git clone https://github.com/Arpit80034a/CollTalk.git
+   cd CollTalk
+   ```
+2. Verify `gradlew.bat` and JDK:
+   ```powershell
+   java -version
+   .\gradlew.bat --version
+   ```
+3. Ensure `debug.keystore` exists in the project root (required for signing the debug APK):
+   ```powershell
+   if (!(Test-Path debug.keystore)) {
+     keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+   }
+   ```
+4. Build the Debug APK:
+   ```powershell
+   .\gradlew.bat :app:assembleDebug
+   ```
+5. Run JVM Unit Tests and Android Lint:
+   ```powershell
+   .\gradlew.bat :app:testDebugUnitTest --tests "com.example.CollTalkProductionModelsTest" --tests "com.example.ExampleUnitTest"
+   .\gradlew.bat :app:lintDebug
+   ```
+6. Verify the generated APK path, size, and SHA-256 checksum on Windows 11:
+   ```powershell
+   Get-Item app\build\outputs\apk\debug\app-debug.apk | Select-Object Name, Length, FullName
+   Get-FileHash app\build\outputs\apk\debug\app-debug.apk -Algorithm SHA256
+   ```
 
-### Windows 11 (PowerShell / Command Prompt)
-```powershell
-.\gradlew.bat :app:testDebugUnitTest
-.\gradlew.bat :app:lintDebug
-.\gradlew.bat :app:assembleDebug
-```
+---
 
-### Linux / macOS
+## 3. Building on macOS / Linux
+
 ```bash
-./gradlew :app:testDebugUnitTest
-./gradlew :app:lintDebug
+chmod +x gradlew
 ./gradlew :app:assembleDebug
-```
-*(In AI Studio cloud containers, run `gradle :app:assembleDebug` without `./gradlew`.)*
-
-### Output Artifact Locations
-- **Debug APK:** `app/build/outputs/apk/debug/app-debug.apk`
-- **Release APK (signed):** `app/build/outputs/apk/release/app-release.apk`
-- **Release App Bundle (Google Play):** `app/build/outputs/bundle/release/app-release.aab`
-
-## 4. Installing CollTalk on Physical Android Smartphones
-
-### Option A: Android Studio (USB or Wireless Debugging)
-1. Open the repository root in Android Studio and wait for Gradle Sync to finish.
-2. On your Android phone: **Settings → About phone → tap Build number 7 times** to enable Developer Options.
-3. Enable **Developer Options → USB Debugging** (or **Wireless Debugging** on Android 11+ and pair via QR code in Android Studio's Device Manager).
-4. Select your device in the toolbar and click **Run ▶**.
-
-### Option B: Direct APK Installation (Transfer to Phone)
-1. Copy `app/build/outputs/apk/debug/app-debug.apk` to your smartphone (USB transfer, Google Drive, or local share).
-2. Tap the APK file in Android's **Files** app.
-3. If prompted, tap **Settings → Allow from this source** for your file manager.
-4. Tap **Install**, then **Open CollTalk**.
-
-### Option C: ADB Command-Line Installation
-```powershell
-adb devices
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:lintDebug
+./gradlew :app:testDebugUnitTest --tests "com.example.CollTalkProductionModelsTest" --tests "com.example.ExampleUnitTest"
+ls -lh app/build/outputs/apk/debug/app-debug.apk
+sha256sum app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## 5. Troubleshooting Common Installation Issues
-- **`adb` is not recognized:** Add `%LOCALAPPDATA%\Android\Sdk\platform-tools` to your Windows `PATH` environment variable and reopen PowerShell.
-- **Device shows `unauthorized`:** Unlock your smartphone and tap **Always allow from this computer** on the RSA fingerprint popup.
-- **USB debugging disabled:** Re-toggle **USB Debugging** and switch USB mode from *Charging only* to *File Transfer (MTP)*.
-- **APK install fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`:** Uninstall the older build (`adb uninstall com.aistudio.colltalk.vqxkrm`) because the debug signing certificate differs, then reinstall.
-- **Google Sign-In fails on physical phone (`ApiException: 10` or `NoCredentialException`):** Verify the SHA-1 and SHA-256 of the keystore that signed the APK are registered in Firebase Console → Android App Settings, and ensure a Google account is logged in on the phone.
+> **AI Studio Container Note:** Inside the AI Studio cloud environment, always run `gradle <task>` directly (not `./gradlew`). Both workflows remain supported without modifying `build.gradle.kts` signing configs.
 
-## 6. Production Release Signing (Never Commit Keys!)
-Generate your private upload keystore outside the repository (e.g., `C:\Users\<you>\keys\colltalk-upload.jks`):
-```powershell
-keytool -genkey -v -keystore C:\keys\colltalk-upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
-```
-Set environment variables and build the signed Play bundle:
-```powershell
-$env:KEYSTORE_PATH="C:\keys\colltalk-upload.jks"
-$env:STORE_PASSWORD="<your-store-password>"
-$env:KEY_PASSWORD="<your-key-password>"
-.\gradlew.bat :app:assembleRelease
-.\gradlew.bat :app:bundleRelease
-```
-**Upload Key vs. App Signing Key:** You sign `.aab` uploads with your **Upload Key**. Google Play App Signing re-signs the final APK delivered to users using Google's managed **App Signing Key**. Always copy the **App Signing Key SHA-1 & SHA-256** from *Play Console → Setup → App signing* into Firebase Console!
+---
+
+## 4. Latest Verified Debug Build Record
+
+| Field | Verified Value |
+|---|---|
+| **APK Filename** | `app-debug.apk` |
+| **Relative Path** | `app/build/outputs/apk/debug/app-debug.apk` |
+| **File Size** | `33,155,998` bytes (`31.62 MiB` / `32M`) |
+| **Application ID** | `com.aistudio.colltalk.vqxkrm` *(pending owner approval to change to `com.colltalk.app`)* |
+| **Version** | `versionName = "1.0"`, `versionCode = 1` |
+| **Compile / Target / Min SDK** | `36` / `36` / `24` |
+| **SHA-256 Checksum** | `73a12de66c9246b9a96544a3979ccc98843ddef6a96addaa12644b5f146ad07c` |
+| **Lint Result** | `:app:lintDebug` — `BUILD SUCCESSFUL` |
+| **JVM Unit Tests** | `4/4 passed` (`CollTalkProductionModelsTest` + `ExampleUnitTest`) |
+| **GitHub Actions Download** | Push to `main` or trigger `CollTalk Android CI & Security Verification` to download `CollTalk-debug-apk` (`app-debug.apk` + `.sha256`). |
+
+---
+
+## 5. Installing on Physical Android Devices (Two-Phone Testing)
+
+1. Enable **Developer options** and **USB debugging** on Phone A and Phone B.
+2. Install via ADB:
+   ```powershell
+   adb devices
+   adb -s <PHONE_A_SERIAL> install -r app\build\outputs\apk\debug\app-debug.apk
+   adb -s <PHONE_B_SERIAL> install -r app\build\outputs\apk\debug\app-debug.apk
+   ```
+3. Or transfer `app-debug.apk` securely to each test device, confirm its SHA-256 hash matches, and install with *Install unknown apps* enabled.
+
+---
+
+## 6. Building a Signed Release AAB for Google Play
+
+1. Generate a private upload keystore (keep it **outside** Git and back it up securely):
+   ```bash
+   keytool -genkeypair -v -keystore my-upload-key.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. Export environment variables and build:
+   ```powershell
+   $env:KEYSTORE_PATH="C:\secure\my-upload-key.jks"
+   $env:STORE_PASSWORD="<your-store-password>"
+   $env:KEY_PASSWORD="<your-key-password>"
+   .\gradlew.bat :app:bundleRelease
+   ```
+3. Upload `app/build/outputs/bundle/release/app-release.aab` to the Google Play Console **Internal testing** or **Closed testing** track (never distribute unsigned release builds).

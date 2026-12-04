@@ -342,13 +342,14 @@ fun OnboardingSetupScreen(
     ) -> Unit
 ) {
     val ext = LocalCollTalkColors.current
+    // School Student role is excluded in v1.0 until minor-safety legal & technical review completes
     val roles = listOf(
         "College Student",
-        "School Student",
         "Alumni",
         "Faculty or Researcher",
         "Club Representative",
         "Placement Cell",
+        "Institution Representative",
         "Recruiter",
         "Sponsor"
     )
@@ -365,12 +366,15 @@ fun OnboardingSetupScreen(
 
     var fullName by remember(initialProfile.fullName) { mutableStateOf(initialProfile.fullName) }
     var username by remember(initialProfile.username) { mutableStateOf(initialProfile.username) }
-    var selectedRole by remember { mutableStateOf(initialProfile.role) }
+    var selectedRole by remember {
+        mutableStateOf(if (initialProfile.role in roles) initialProfile.role else "College Student")
+    }
     var institution by remember { mutableStateOf(initialProfile.institution) }
     var faculty by remember { mutableStateOf(initialProfile.faculty) }
     var programme by remember { mutableStateOf(initialProfile.programme) }
     var gradYear by remember { mutableStateOf(initialProfile.graduationYear) }
     var selectedInterests by remember { mutableStateOf(initialProfile.interests.toSet()) }
+    var ageConfirmed18Plus by remember { mutableStateOf(true) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -405,6 +409,7 @@ fun OnboardingSetupScreen(
                     }
                 }
                 TextButton(
+                    enabled = ageConfirmed18Plus,
                     onClick = {
                         onComplete(
                             fullName.ifBlank { "Student Researcher" },
@@ -506,9 +511,30 @@ fun OnboardingSetupScreen(
                 }
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { ageConfirmed18Plus = !ageConfirmed18Plus }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Checkbox(
+                    checked = ageConfirmed18Plus,
+                    onCheckedChange = { ageConfirmed18Plus = it },
+                    modifier = Modifier.testTag("age_confirmation_checkbox")
+                )
+                Text(
+                    text = "I confirm I am 18 or older and using CollTalk for higher-education or career collaboration.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.textSecondary
+                )
+            }
+
             Spacer(Modifier.height(6.dp))
 
             Button(
+                enabled = ageConfirmed18Plus,
                 onClick = {
                     onComplete(
                         fullName.ifBlank { "Student Researcher" },

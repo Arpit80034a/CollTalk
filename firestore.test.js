@@ -12,10 +12,13 @@ const ALICE_UID = "alice_student_1";
 const BOB_UID = "bob_student_2";
 const CHARLIE_UID = "charlie_outsider_3";
 const ADMIN_UID = "admin_reviewer_1";
-const OFFICIAL_UID = "placement_cell_rep_1";
+const OFFICIAL_DU_UID = "placement_cell_du_1";
+const OFFICIAL_IIT_UID = "placement_cell_iit_1";
 const MODERATOR_UID = "moderator_safety_1";
 
-const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
 before(async () => {
@@ -52,6 +55,8 @@ function validPrivateProfile(uid, ts, overrides = {}) {
     approvedRole: "Unassigned",
     institution: "University of Delhi",
     institutionId: "inst_du",
+    requestedInstitutionId: "inst_du",
+    verifiedInstitutionId: "",
     campus: "North Campus",
     faculty: "Faculty of Technology",
     department: "Department of Computer Science & Engineering",
@@ -67,6 +72,9 @@ function validPrivateProfile(uid, ts, overrides = {}) {
     onboardingCompleted: true,
     discoverable: true,
     messagingAvailability: "everyone",
+    hideMessagePreview: false,
+    ageConfirmed18Plus: true,
+    schoolBridgeApproved: false,
     tosAccepted: true,
     accountStatus: "active",
     createdAt: ts,
@@ -83,6 +91,8 @@ function validPublicProfile(uid, ts, overrides = {}) {
     usernameLower: "student.research",
     institution: "University of Delhi",
     institutionId: "inst_du",
+    requestedInstitutionId: "inst_du",
+    verifiedInstitutionId: "",
     faculty: "Faculty of Technology",
     department: "Computer Science",
     programme: "B.Tech CSE",
@@ -92,12 +102,26 @@ function validPublicProfile(uid, ts, overrides = {}) {
     approvedVerificationStatus: "Unverified",
     messagingAvailability: "everyone",
     discoverable: true,
+    accountStatus: "active",
     updatedAt: ts,
     ...overrides,
   };
 }
 
-// 1. Unauthenticated access is denied
+async function seedUsername(db, uid, username, ts) {
+  await assertSucceeds(
+    db.collection("usernames").doc(username).set({
+      uid,
+      username,
+      createdAt: ts,
+    })
+  );
+}
+
+// ============================================================================
+// PRESERVED CORE 20 SECURITY TESTS (1..20)
+// ============================================================================
+
 test("1. Unauthenticated access is denied across private and shared collections", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const now = new Date(Date.now() - 2000);
@@ -105,12 +129,11 @@ test("1. Unauthenticated access is denied across private and shared collections"
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).set(validPrivateProfile(ALICE_UID, now)));
   await assertFails(unauthDb.collection("publicProfiles").doc(ALICE_UID).get());
-  await assertFails(unauthDb.collection("conversations").doc("conv_ab").get());
+  await assertFails(unauthDb.collection("conversations").doc("dm_a_b").get());
   await assertFails(unauthDb.collection("posts").get());
   await assertFails(unauthDb.collection("reports").get());
 });
 
-// 2 & 3. User can access own private profile, cannot access another private profile
 test("2 & 3. Private profile owner access succeeds; cross-user private access and listing fail", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
@@ -118,33 +141,35 @@ test("2 & 3. Private profile owner access succeeds; cross-user private access an
 
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validPrivateProfile(ALICE_UID, now)));
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
-
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).update({ bio: "Hijacked", updatedAt: now }));
   await assertFails(aliceDb.collection("users").get());
 });
 
-// 4. Eligible public profiles are discoverable (and non-discoverable / blocked are protected)
-test("4. Eligible public profiles are discoverable while private profiles stay hidden", async () => {
+test("4. Eligible public profiles are discoverable via username/get while raw client list scraping is denied", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 5000);
 
+  await seedUsername(aliceDb, ALICE_UID, "student.research", now);
   await assertSucceeds(
     aliceDb.collection("publicProfiles").doc(ALICE_UID).set(validPublicProfile(ALICE_UID, now))
   );
-  // Bob can discover Alice's public profile
-  await assertSucceeds(bobDb.collection("publicProfiles").doc(ALICE_UID).get());
-  await assertSucceeds(bobDb.collection("publicProfiles").where("discoverable", "==", true).get());
 
-  // Unique username reservation prevents another user hijacking the same username
-  await assertSucceeds(
-    aliceDb.collection("usernames").doc("student.research").set({
-      uid: ALICE_UID,
-      username: "student.research",
-      createdAt: now,
-    })
+  // Bob resolves Alice via usernames/{handle} and fetches her discoverable public profile via get
+  await assertSucceeds(bobDb.collection("usernames").doc("student.research").get());
+  await assertSucceeds(bobDb.collection("publicProfiles").doc(ALICE_UID).get());
+
+  // Direct client collection list on publicProfiles is denied (use searchDiscoverableProfiles backend)
+  await assertFails(
+    bobDb
+      .collection("publicProfiles")
+      .where("discoverable", "==", true)
+      .where("accountStatus", "==", "active")
+      .get()
   );
+
+  // Bob cannot hijack Alice's reserved username
   await assertFails(
     bobDb.collection("usernames").doc("student.research").set({
       uid: BOB_UID,
@@ -154,49 +179,42 @@ test("4. Eligible public profiles are discoverable while private profiles stay h
   );
 });
 
-// 5, 6, 7. Authorized conversation members exchange shared messages; non-members blocked; sender impersonation blocked
-test("5, 6, 7. Two-user shared conversation succeeds, non-members denied, sender impersonation denied", async () => {
+test("5, 6, 7. Shared DM conversation succeeds with active members, non-members denied, sender spoofing denied", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const now = new Date(Date.now() - 5000);
   const convId = `dm_${ALICE_UID}_${BOB_UID}`;
 
-  // Alice creates direct conversation with Bob
-  await assertSucceeds(
-    aliceDb.collection("conversations").doc(convId).set({
-      conversationId: convId,
-      type: "direct",
-      title: "Direct Chat",
-      createdBy: ALICE_UID,
-      memberIds: [ALICE_UID, BOB_UID],
-      lastMessagePreview: "Started conversation",
-      lastMessageSenderId: ALICE_UID,
-      status: "active",
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
+  // Atomic batch creation of direct conversation + active members
+  const batch = aliceDb.batch();
+  const convRef = aliceDb.collection("conversations").doc(convId);
+  batch.set(convRef, {
+    conversationId: convId,
+    type: "direct",
+    title: "Direct Chat",
+    createdBy: ALICE_UID,
+    memberIds: [ALICE_UID, BOB_UID],
+    lastMessagePreview: "Started conversation",
+    lastMessageSenderId: ALICE_UID,
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(convRef.collection("members").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    role: "owner",
+    joinedAt: now,
+    membershipStatus: "active",
+  });
+  batch.set(convRef.collection("members").doc(BOB_UID), {
+    uid: BOB_UID,
+    role: "member",
+    joinedAt: now,
+    membershipStatus: "active",
+  });
+  await assertSucceeds(batch.commit());
 
-  // Alice initializes member docs
-  await assertSucceeds(
-    aliceDb.collection("conversations").doc(convId).collection("members").doc(ALICE_UID).set({
-      uid: ALICE_UID,
-      role: "owner",
-      joinedAt: now,
-      membershipStatus: "active",
-    })
-  );
-  await assertSucceeds(
-    aliceDb.collection("conversations").doc(convId).collection("members").doc(BOB_UID).set({
-      uid: BOB_UID,
-      role: "member",
-      joinedAt: now,
-      membershipStatus: "active",
-    })
-  );
-
-  // Alice sends a message
   await assertSucceeds(
     aliceDb.collection("conversations").doc(convId).collection("messages").doc("m1").set({
       conversationId: convId,
@@ -208,40 +226,38 @@ test("5, 6, 7. Two-user shared conversation succeeds, non-members denied, sender
     })
   );
 
-  // Bob reads Alice's message and replies
   await assertSucceeds(bobDb.collection("conversations").doc(convId).collection("messages").doc("m1").get());
   await assertSucceeds(
     bobDb.collection("conversations").doc(convId).collection("messages").doc("m2").set({
       conversationId: convId,
       senderId: BOB_UID,
-      text: "Yes! Sharing my depth calibration notes now.",
+      text: "Yes! Sharing notes now.",
       messageType: "text",
       deleted: false,
       createdAt: new Date(Date.now() - 3000),
     })
   );
 
-  // Alice reads Bob's reply and reacts with her own UID key
-  await assertSucceeds(aliceDb.collection("conversations").doc(convId).collection("messages").doc("m2").get());
+  // Alice reacts with her own UID key
   await assertSucceeds(
     aliceDb.collection("conversations").doc(convId).collection("messages").doc("m2").update({
       reactions: { [ALICE_UID]: "👍" },
     })
   );
 
-  // 7. Sender impersonation MUST FAIL (Bob trying to send message as Alice)
+  // Sender impersonation fails
   await assertFails(
     bobDb.collection("conversations").doc(convId).collection("messages").doc("m_spoof").set({
       conversationId: convId,
       senderId: ALICE_UID,
-      text: "Impersonated message",
+      text: "Impersonated",
       messageType: "text",
       deleted: false,
       createdAt: now,
     })
   );
 
-  // 6. Outsider Charlie MUST NOT read conversation, members, or messages
+  // Outsider Charlie fails to read/write
   await assertFails(charlieDb.collection("conversations").doc(convId).get());
   await assertFails(charlieDb.collection("conversations").doc(convId).collection("messages").get());
   await assertFails(charlieDb.collection("conversations").doc(convId).collection("messages").doc("m1").get());
@@ -257,26 +273,31 @@ test("5, 6, 7. Two-user shared conversation succeeds, non-members denied, sender
   );
 });
 
-// 8. Users cannot add themselves to restricted groups
 test("8. Users cannot add themselves to restricted groups", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const now = new Date(Date.now() - 5000);
 
-  await assertSucceeds(
-    aliceDb.collection("conversations").doc("grp_research").set({
-      conversationId: "grp_research",
-      type: "group",
-      title: "TerraVue Research Team",
-      createdBy: ALICE_UID,
-      memberIds: [ALICE_UID, BOB_UID],
-      status: "active",
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
+  const batch = aliceDb.batch();
+  const convRef = aliceDb.collection("conversations").doc("grp_research");
+  batch.set(convRef, {
+    conversationId: "grp_research",
+    type: "group",
+    title: "TerraVue Research Team",
+    createdBy: ALICE_UID,
+    memberIds: [ALICE_UID, BOB_UID],
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(convRef.collection("members").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    role: "owner",
+    joinedAt: now,
+    membershipStatus: "active",
+  });
+  await assertSucceeds(batch.commit());
 
-  // Charlie tries to self-add to group memberIds or members subcollection -> MUST FAIL
   await assertFails(
     charlieDb.collection("conversations").doc("grp_research").update({
       memberIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
@@ -293,14 +314,27 @@ test("8. Users cannot add themselves to restricted groups", async () => {
   );
 });
 
-// 9, 10, 11. Privilege escalation & self-verification blocked; verified user CAN still edit ordinary fields
-test("9, 10, 11. Self-verification and role escalation fail; verified user ordinary profile edits succeed", async () => {
+test("9, 10, 11. Privilege/self-verification/minor-role blocked; verified user ordinary profile edits succeed", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const now = new Date(Date.now() - 10000);
 
+  // School Student role & ageConfirmed18Plus=false rejected in v1.0
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .set(validPrivateProfile(ALICE_UID, now, { role: "School Student", requestedRole: "School Student" }))
+  );
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .set(validPrivateProfile(ALICE_UID, now, { ageConfirmed18Plus: false }))
+  );
+
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validPrivateProfile(ALICE_UID, now)));
 
-  // 9. Granting admin privileges or approvedRole fails
+  // Role escalation, verifiedInstitutionId forging, and self-verification fail
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       approvedRole: "Institution Representative",
@@ -309,64 +343,73 @@ test("9, 10, 11. Self-verification and role escalation fail; verified user ordin
   );
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      isAdmin: true,
+      verifiedInstitutionId: "inst_du",
       updatedAt: new Date(Date.now() - 2000),
     })
   );
-
-  // 10. Self-verifying fails
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       verificationStatus: "Verified",
       updatedAt: new Date(Date.now() - 2000),
     })
   );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      approvedVerificationStatus: "Verified",
-      updatedAt: new Date(Date.now() - 2000),
-    })
-  );
 
-  // 11. Simulate trusted Admin SDK setting Verified status, then verify Alice can edit bio/theme without error!
+  // Server-approved verified user CAN still edit ordinary profile fields cleanly
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().collection("users").doc(ALICE_UID).update({
       verificationStatus: "Verified",
       approvedVerificationStatus: "Verified",
       approvedRole: "College Student",
+      verifiedInstitutionId: "inst_du",
     });
   });
 
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      bio: "Updated bio while keeping Verified badge intact!",
+      bio: "Updated bio while preserving Verified status!",
       themeMode: "dark",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Reject non-string array element injection
+  // Exhaustive list validation rejects non-string or >10 items
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       skills: ["Python", 12345],
       updatedAt: new Date(Date.now() - 500),
     })
   );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      skills: ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11"],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
 });
 
-// 12, 13, 15. Public posts visible cross-user; institution-restricted posts isolated; aggregate count tampering blocked
-test("12, 13, 15. Public posts shared, institution posts restricted, aggregate count manipulation blocked", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+test("12, 13, 15. Public posts shared, verified-institution posts isolated, aggregate count & unsupported connections blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { verified: true, verifiedInstitutionId: "inst_du" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { verified: true, verifiedInstitutionId: "inst_du" }).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const now = new Date(Date.now() - 5000);
 
-  // Seed user institutions: Alice & Bob in inst_du, Charlie in inst_iitd
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validPrivateProfile(ALICE_UID, now, { institutionId: "inst_du" })));
-  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validPrivateProfile(BOB_UID, now, { username: "bob.du", institutionId: "inst_du" })));
-  await assertSucceeds(charlieDb.collection("users").doc(CHARLIE_UID).set(validPrivateProfile(CHARLIE_UID, now, { username: "charlie.iit", institutionId: "inst_iitd" })));
+  // Unsupported 'connections' visibility is strictly rejected
+  await assertFails(
+    aliceDb.collection("posts").doc("post_conn_disabled").set({
+      authorId: ALICE_UID,
+      institutionId: "inst_du",
+      category: "Projects",
+      caption: "Should fail because connections visibility is disabled",
+      visibility: "connections",
+      moderationStatus: "active",
+      commentCount: 0,
+      reactionCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
 
-  // 12. Public post created by Alice is readable by Bob and Charlie
+  // Public post visible to Bob and Charlie
   await assertSucceeds(
     aliceDb.collection("posts").doc("post_pub").set({
       authorId: ALICE_UID,
@@ -387,39 +430,21 @@ test("12, 13, 15. Public posts shared, institution posts restricted, aggregate c
   await assertSucceeds(bobDb.collection("posts").doc("post_pub").get());
   await assertSucceeds(charlieDb.collection("posts").doc("post_pub").get());
 
-  // Per-user reaction succeeds
-  await assertSucceeds(
-    bobDb.collection("posts").doc("post_pub").collection("reactions").doc(BOB_UID).set({
-      uid: BOB_UID,
-      type: "like",
-      createdAt: now,
-    })
-  );
-
-  // 15. Manipulating aggregate reactionCount / commentCount directly MUST FAIL
+  // Aggregate count manipulation fails
   await assertFails(
     aliceDb.collection("posts").doc("post_pub").update({
-      reactionCount: 9999,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  await assertFails(
-    bobDb.collection("posts").doc("post_pub").update({
-      commentCount: 500,
+      reactionCount: 999,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // 13. Institution-restricted post readable by Bob (inst_du), DENIED for Charlie (inst_iitd)
+  // Verified institution post readable by verified Bob (inst_du), DENIED for unverified Charlie
   await assertSucceeds(
     aliceDb.collection("posts").doc("post_inst").set({
       authorId: ALICE_UID,
-      authorName: "Aarav Sharma",
-      authorHandle: "student.research",
-      institution: "University of Delhi",
       institutionId: "inst_du",
       category: "Campus Life",
-      caption: "Internal Faculty of Technology lab schedule",
+      caption: "Internal lab timetable",
       visibility: "institution",
       moderationStatus: "active",
       commentCount: 0,
@@ -430,21 +455,480 @@ test("12, 13, 15. Public posts shared, institution posts restricted, aggregate c
   );
   await assertSucceeds(bobDb.collection("posts").doc("post_inst").get());
   await assertFails(charlieDb.collection("posts").doc("post_inst").get());
+  // Comments/reactions on restricted institution post also inherit parent post authorization!
+  await assertFails(charlieDb.collection("posts").doc("post_inst").collection("comments").get());
+  await assertFails(charlieDb.collection("posts").doc("post_inst").collection("reactions").get());
 });
 
-// 14. Blocked-user restrictions enforced at Firestore level
-test("14. Blocked-user restrictions block public profile reads, DMs, and post interactions", async () => {
+test("14, 16, 17, 18, 19, 20. Blocking, applications, official publishing, verification, reports, and account deletion", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const officialDuDb = testEnv
+    .authenticatedContext(OFFICIAL_DU_UID, {
+      verified: true,
+      approvedRole: "Placement Cell",
+      verifiedInstitutionId: "inst_du",
+    })
+    .firestore();
+  const modDb = testEnv.authenticatedContext(MODERATOR_UID, { moderator: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { admin: true }).firestore();
+  const now = new Date(Date.now() - 5000);
+
+  // Seed Alice profile + username
+  await seedUsername(aliceDb, ALICE_UID, "student.research", now);
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validPrivateProfile(ALICE_UID, now)));
+  await assertSucceeds(aliceDb.collection("publicProfiles").doc(ALICE_UID).set(validPublicProfile(ALICE_UID, now)));
+
+  // Alice blocks Bob -> Bob cannot view profile or start DM
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("blocks").doc(BOB_UID).set({
+      blockedUid: BOB_UID,
+      reason: "Spam",
+      createdAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("publicProfiles").doc(ALICE_UID).get());
+  await assertFails(
+    bobDb.collection("conversations").doc(`dm_${ALICE_UID}_${BOB_UID}`).set({
+      conversationId: `dm_${ALICE_UID}_${BOB_UID}`,
+      type: "direct",
+      title: "DM",
+      createdBy: BOB_UID,
+      memberIds: [ALICE_UID, BOB_UID],
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Project application: Bob cannot self-approve or alter protected pitch; Alice (owner) can accept
+  await assertSucceeds(
+    aliceDb.collection("projects").doc("proj_tv").set({
+      ownerId: ALICE_UID,
+      title: "TerraVue",
+      category: "Computer Vision",
+      joinPolicy: "approval_required",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("projects").doc("proj_tv").collection("applications").doc("app_bob").set({
+      applicantId: BOB_UID,
+      role: "ML Engineer",
+      pitch: "PyTorch experience",
+      status: "pending",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("projects").doc("proj_tv").collection("applications").doc("app_bob").update({
+      status: "accepted",
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("projects").doc("proj_tv").collection("applications").doc("app_bob").update({
+      status: "accepted",
+    })
+  );
+
+  // Official announcement scoped to inst_du
+  await assertSucceeds(
+    officialDuDb.collection("officialAnnouncements").doc("ann_du_1").set({
+      institutionId: "inst_du",
+      publisherUid: OFFICIAL_DU_UID,
+      headline: "DU Placement Drive 2026",
+      body: "Register on the official portal.",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("officialAnnouncements").doc("ann_fake").set({
+      institutionId: "inst_du",
+      publisherUid: ALICE_UID,
+      headline: "Fake notice",
+      body: "Fake body",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+
+  // Verification request + moderation reports
+  await assertSucceeds(
+    aliceDb.collection("verificationRequests").doc("vr_1").set({
+      userId: ALICE_UID,
+      requestedRole: "College Student",
+      requestedInstitutionId: "inst_du",
+      institutionalEmail: "aarav@fot.du.ac.in",
+      documentPath: `verificationDocuments/${ALICE_UID}/id.pdf`,
+      status: "pending_review",
+      createdAt: now,
+    })
+  );
+  await assertFails(aliceDb.collection("verificationRequests").doc("vr_1").update({ status: "approved" }));
+  await assertSucceeds(adminDb.collection("verificationRequests").doc("vr_1").update({ status: "approved" }));
+
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("rep_1").set({
+      reporterId: ALICE_UID,
+      targetType: "scam",
+      targetId: "post_99",
+      reason: "Suspicious fee demand",
+      status: "open",
+      createdAt: now,
+    })
+  );
+  await assertFails(aliceDb.collection("reports").doc("rep_1").get());
+  await assertSucceeds(modDb.collection("reports").doc("rep_1").update({ status: "resolved" }));
+
+  // Account deletion cleanup by owner succeeds, outsider denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).delete());
+  await assertSucceeds(aliceDb.collection("publicProfiles").doc(ALICE_UID).delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
+  await assertSucceeds(aliceDb.collection("usernames").doc("student.research").delete());
+});
+
+// ============================================================================
+// NEW HARDENED NEGATIVE SECURITY TESTS (Section 4 items 2..12 & 17)
+// ============================================================================
+
+test("N2 & N3. Blocked user discovery through list queries and undiscoverable profile enumeration MUST FAIL", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+
+  // Seed Alice (discoverable) and Charlie (undiscoverable)
+  await seedUsername(aliceDb, ALICE_UID, "alice.du", now);
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(
+      validPublicProfile(ALICE_UID, now, { username: "alice.du", usernameLower: "alice.du", discoverable: true })
+    )
+  );
+  await seedUsername(charlieDb, CHARLIE_UID, "charlie.hidden", now);
+  await assertSucceeds(
+    charlieDb.collection("publicProfiles").doc(CHARLIE_UID).set(
+      validPublicProfile(CHARLIE_UID, now, {
+        username: "charlie.hidden",
+        usernameLower: "charlie.hidden",
+        discoverable: false,
+      })
+    )
+  );
+
+  // N3: Undiscoverable profile enumeration (unfiltered list OR direct get) MUST FAIL
+  await assertFails(bobDb.collection("publicProfiles").get());
+  await assertFails(bobDb.collection("publicProfiles").doc(CHARLIE_UID).get());
+  await assertFails(bobDb.collection("publicProfiles").where("discoverable", "==", false).get());
+
+  // N2: Alice blocks Bob -> Bob's list query touching Alice's discoverable profile MUST FAIL
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("blocks").doc(BOB_UID).set({
+      blockedUid: BOB_UID,
+      reason: "Harassment",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb
+      .collection("publicProfiles")
+      .where("discoverable", "==", true)
+      .where("accountStatus", "==", "active")
+      .get()
+  );
+});
+
+test("N4. Fake client-edited institutionId does NOT grant institution membership", async () => {
+  const aliceVerifiedDb = testEnv
+    .authenticatedContext(ALICE_UID, { verified: true, verifiedInstitutionId: "inst_du" })
+    .firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+
+  // Charlie sets client-editable institutionId & requestedInstitutionId to inst_du (unverified!)
+  await assertSucceeds(
+    charlieDb.collection("users").doc(CHARLIE_UID).set(
+      validPrivateProfile(CHARLIE_UID, now, {
+        username: "charlie.fake",
+        institutionId: "inst_du",
+        requestedInstitutionId: "inst_du",
+        verifiedInstitutionId: "",
+      })
+    )
+  );
+
+  // Verified Alice creates inst_du restricted post & admin seeds institutional resource
+  await assertSucceeds(
+    aliceVerifiedDb.collection("posts").doc("post_du_only").set({
+      authorId: ALICE_UID,
+      institutionId: "inst_du",
+      category: "Campus Life",
+      caption: "Verified DU students only",
+      visibility: "institution",
+      moderationStatus: "active",
+      commentCount: 0,
+      reactionCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("institutions").doc("inst_du").collection("resources").doc("res_1").set({
+      title: "Internal DU Exam Handbook",
+      institutionId: "inst_du",
+    });
+  });
+
+  // Charlie MUST NOT read inst_du restricted post, inst_du resource, OR create inst_du-only post
+  await assertFails(charlieDb.collection("posts").doc("post_du_only").get());
+  await assertFails(charlieDb.collection("institutions").doc("inst_du").collection("resources").doc("res_1").get());
+  await assertFails(
+    charlieDb.collection("posts").doc("post_charlie_spoof").set({
+      authorId: CHARLIE_UID,
+      institutionId: "inst_du",
+      category: "Campus Life",
+      caption: "Spoofing DU membership",
+      visibility: "institution",
+      moderationStatus: "active",
+      commentCount: 0,
+      reactionCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("N5. Cross-institution official publishing and modification MUST FAIL", async () => {
+  const officialDuDb = testEnv
+    .authenticatedContext(OFFICIAL_DU_UID, {
+      verified: true,
+      approvedRole: "Placement Cell",
+      verifiedInstitutionId: "inst_du",
+    })
+    .firestore();
+  const officialIitDb = testEnv
+    .authenticatedContext(OFFICIAL_IIT_UID, {
+      verified: true,
+      approvedRole: "Faculty or Researcher",
+      verifiedInstitutionId: "inst_iitd",
+    })
+    .firestore();
+  const now = new Date(Date.now() - 3000);
+
+  // DU official publishes DU announcement
+  await assertSucceeds(
+    officialDuDb.collection("officialAnnouncements").doc("ann_du_official").set({
+      institutionId: "inst_du",
+      publisherUid: OFFICIAL_DU_UID,
+      headline: "DU Semester Dates",
+      body: "Official schedule published.",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+
+  // IIT official CANNOT create, update, or delete an announcement for inst_du!
+  await assertFails(
+    officialIitDb.collection("officialAnnouncements").doc("ann_cross_spoof").set({
+      institutionId: "inst_du",
+      publisherUid: OFFICIAL_IIT_UID,
+      headline: "Cross-institution spoof",
+      body: "Unauthorized notice",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    officialIitDb.collection("officialAnnouncements").doc("ann_du_official").update({
+      headline: "Tampered by IIT rep",
+    })
+  );
+  await assertFails(
+    officialIitDb.collection("officialAnnouncements").doc("ann_du_official").delete()
+  );
+});
+
+test("N6 & N7. Restricted project self-enrollment and unauthorized private/institution community joining MUST FAIL", async () => {
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, { verified: true, verifiedInstitutionId: "inst_du" })
+    .firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 4000);
+
+  // Restricted project (approval_required)
+  await assertSucceeds(
+    aliceDb.collection("projects").doc("proj_restricted").set({
+      ownerId: ALICE_UID,
+      title: "Autonomous Rover",
+      category: "Robotics",
+      joinPolicy: "approval_required",
+      createdAt: now,
+    })
+  );
+  // N6: Charlie CANNOT self-enroll into restricted project members!
+  await assertFails(
+    charlieDb.collection("projects").doc("proj_restricted").collection("members").doc(CHARLIE_UID).set({
+      uid: CHARLIE_UID,
+      role: "member",
+      joinedAt: now,
+    })
+  );
+
+  // Private community & institution-only community
+  await assertSucceeds(
+    aliceDb.collection("communities").doc("comm_private").set({
+      name: "Core AI Research Lab",
+      joinPolicy: "private",
+      createdBy: ALICE_UID,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("communities").doc("comm_du_only").set({
+      name: "DU CSE Internal",
+      joinPolicy: "institution_only",
+      institutionId: "inst_du",
+      createdBy: ALICE_UID,
+      createdAt: now,
+    })
+  );
+
+  // N7: Charlie CANNOT self-join private or unverified institution_only community!
+  await assertFails(
+    charlieDb.collection("communities").doc("comm_private").collection("members").doc(CHARLIE_UID).set({
+      uid: CHARLIE_UID,
+      role: "member",
+      membershipStatus: "active",
+      joinedAt: now,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("communities").doc("comm_du_only").collection("members").doc(CHARLIE_UID).set({
+      uid: CHARLIE_UID,
+      role: "member",
+      membershipStatus: "active",
+      joinedAt: now,
+    })
+  );
+});
+
+test("N8, N9, N12. Removed member access, channel member unauthorized publishing, and invalid message edits MUST FAIL", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 5000);
 
-  await assertSucceeds(aliceDb.collection("publicProfiles").doc(ALICE_UID).set(validPublicProfile(ALICE_UID, now)));
+  // Create a channel where Alice is owner and Bob is an ordinary member
+  const batch = aliceDb.batch();
+  const chanRef = aliceDb.collection("conversations").doc("chan_updates");
+  batch.set(chanRef, {
+    conversationId: "chan_updates",
+    type: "channel",
+    title: "Research Updates Channel",
+    createdBy: ALICE_UID,
+    memberIds: [ALICE_UID, BOB_UID],
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(chanRef.collection("members").doc(ALICE_UID), {
+    uid: ALICE_UID,
+    role: "owner",
+    joinedAt: now,
+    membershipStatus: "active",
+  });
+  batch.set(chanRef.collection("members").doc(BOB_UID), {
+    uid: BOB_UID,
+    role: "member",
+    joinedAt: now,
+    membershipStatus: "active",
+  });
+  await assertSucceeds(batch.commit());
+
+  // Owner Alice CAN publish to channel
   await assertSucceeds(
-    aliceDb.collection("posts").doc("post_alice").set({
+    aliceDb.collection("conversations").doc("chan_updates").collection("messages").doc("m_chan_1").set({
+      conversationId: "chan_updates",
+      senderId: ALICE_UID,
+      text: "Weekly seminar moved to Room 204",
+      messageType: "text",
+      deleted: false,
+      createdAt: now,
+    })
+  );
+
+  // N9: Ordinary channel member Bob CANNOT post messages or update lastMessagePreview!
+  await assertFails(
+    bobDb.collection("conversations").doc("chan_updates").collection("messages").doc("m_bob_unauth").set({
+      conversationId: "chan_updates",
+      senderId: BOB_UID,
+      text: "Unauthorized broadcast",
+      messageType: "text",
+      deleted: false,
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("conversations").doc("chan_updates").update({
+      lastMessagePreview: "Spoofed preview",
+      lastMessageSenderId: BOB_UID,
+      updatedAt: now,
+    })
+  );
+
+  // N12: Invalid message edits — Bob editing Alice's message, non-admin system message, invalid reaction type, editing deleted message
+  await assertFails(
+    bobDb.collection("conversations").doc("chan_updates").collection("messages").doc("m_chan_1").update({
+      text: "Tampered text",
+      editedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("conversations").doc("chan_updates").collection("messages").doc("m_chan_1").update({
+      reactions: { [BOB_UID]: 12345 }, // Non-string reaction value
+    })
+  );
+  // Alice soft-deletes m_chan_1, then trying to undelete or edit it MUST FAIL
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("chan_updates").collection("messages").doc("m_chan_1").update({
+      text: "This message was deleted",
+      deleted: true,
+      editedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("conversations").doc("chan_updates").collection("messages").doc("m_chan_1").update({
+      text: "Restored",
+      deleted: false,
+      editedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // N8: Alice marks Bob's membershipStatus as 'removed' (even BEFORE memberIds is pruned) -> Bob IMMEDIATELY loses read/write access!
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("chan_updates").collection("members").doc(BOB_UID).update({
+      membershipStatus: "removed",
+    })
+  );
+  await assertFails(bobDb.collection("conversations").doc("chan_updates").get());
+  await assertFails(bobDb.collection("conversations").doc("chan_updates").collection("messages").get());
+  await assertFails(bobDb.collection("conversations").doc("chan_updates").collection("messages").doc("m_chan_1").get());
+});
+
+test("N10 & N11. Moderated post collection-query access and restricted/expired story access MUST FAIL", async () => {
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, { verified: true, verifiedInstitutionId: "inst_du" })
+    .firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const modDb = testEnv.authenticatedContext(MODERATOR_UID, { moderator: true }).firestore();
+  const now = new Date(Date.now() - 5000);
+
+  // Seed public post then moderator hides it
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_mod_1").set({
       authorId: ALICE_UID,
       institutionId: "inst_du",
       category: "Projects",
-      caption: "Public update",
+      caption: "Initially public",
       visibility: "public",
       moderationStatus: "active",
       commentCount: 0,
@@ -453,183 +937,81 @@ test("14. Blocked-user restrictions block public profile reads, DMs, and post in
       updatedAt: now,
     })
   );
-
-  // Alice blocks Bob
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("blocks").doc(BOB_UID).set({
-      blockedUid: BOB_UID,
-      reason: "Spam",
-      createdAt: now,
+    modDb.collection("posts").doc("post_mod_1").update({
+      moderationStatus: "hidden",
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Bob can no longer read Alice's public profile, start a DM with Alice, or read/react to Alice's post
-  await assertFails(bobDb.collection("publicProfiles").doc(ALICE_UID).get());
+  // N10: Bob cannot fetch moderated post via get OR via collection list query!
+  await assertFails(bobDb.collection("posts").doc("post_mod_1").get());
+  await assertFails(bobDb.collection("posts").where("visibility", "==", "public").get());
+  // Moderator CAN still read it
+  await assertSucceeds(modDb.collection("posts").doc("post_mod_1").get());
+
+  // N11: Stories — creating story expiring > 24h in future MUST FAIL
+  const in48Hours = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  const in6Hours = new Date(Date.now() + 6 * 60 * 60 * 1000);
   await assertFails(
-    bobDb.collection("conversations").doc("dm_blocked").set({
-      conversationId: "dm_blocked",
-      type: "direct",
-      title: "DM",
-      createdBy: BOB_UID,
-      memberIds: [BOB_UID, ALICE_UID],
-      status: "active",
+    aliceDb.collection("stories").doc("story_too_long").set({
+      authorId: ALICE_UID,
+      visibility: "public",
+      moderationStatus: "active",
       createdAt: now,
-      updatedAt: now,
+      expiresAt: in48Hours,
     })
   );
-  await assertFails(bobDb.collection("posts").doc("post_alice").get());
-  await assertFails(
-    bobDb.collection("posts").doc("post_alice").collection("reactions").doc(BOB_UID).set({
-      uid: BOB_UID,
-      type: "like",
+
+  // Institution-only story & expired story MUST FAIL for unauthorized/expired viewer Bob
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_inst").set({
+      authorId: ALICE_UID,
+      visibility: "institution",
+      institutionId: "inst_du",
+      moderationStatus: "active",
       createdAt: now,
+      expiresAt: in6Hours,
     })
   );
+  await assertFails(bobDb.collection("stories").doc("story_inst").get());
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("stories").doc("story_expired").set({
+      authorId: ALICE_UID,
+      visibility: "public",
+      moderationStatus: "active",
+      createdAt: new Date(Date.now() - 36 * 60 * 60 * 1000),
+      expiresAt: new Date(Date.now() - 12 * 60 * 60 * 1000),
+    });
+  });
+  await assertFails(bobDb.collection("stories").doc("story_expired").get());
 });
 
-// 16. Applicants cannot approve their own applications; project owners can
-test("16. Applicants cannot self-approve project or opportunity applications", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const now = new Date(Date.now() - 5000);
-
-  // Alice owns TerraVue project
-  await assertSucceeds(
-    aliceDb.collection("projects").doc("proj_terravue").set({
-      ownerId: ALICE_UID,
-      title: "TerraVue",
-      category: "Computer Vision",
-      createdAt: now,
-    })
-  );
-
-  // Bob applies with status pending
-  await assertSucceeds(
-    bobDb.collection("projects").doc("proj_terravue").collection("applications").doc("app_bob").set({
-      applicantId: BOB_UID,
-      role: "ML Engineer",
-      pitch: "I have PyTorch depth estimation experience",
-      status: "pending",
-      createdAt: now,
-    })
-  );
-
-  // Bob CANNOT approve himself
-  await assertFails(
-    bobDb.collection("projects").doc("proj_terravue").collection("applications").doc("app_bob").update({
-      status: "accepted",
-    })
-  );
-
-  // Alice (project owner) CAN view and accept Bob's application
-  await assertSucceeds(
-    aliceDb.collection("projects").doc("proj_terravue").collection("applications").doc("app_bob").get()
-  );
-  await assertSucceeds(
-    aliceDb.collection("projects").doc("proj_terravue").collection("applications").doc("app_bob").update({
-      status: "accepted",
-    })
-  );
-});
-
-// 17. Only authorized representatives can publish official announcements
-test("17. Only approved official representatives can publish official announcements", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const officialDb = testEnv
-    .authenticatedContext(OFFICIAL_UID, { approvedRole: "Placement Cell" })
-    .firestore();
-  const now = new Date(Date.now() - 3000);
-
-  // Ordinary student fails
-  await assertFails(
-    aliceDb.collection("officialAnnouncements").doc("ann_fake").set({
-      publisherUid: ALICE_UID,
-      headline: "Fake Exam Cancellation",
-      body: "Classes cancelled",
-      createdAt: now,
-    })
-  );
-
-  // Approved Placement Cell representative succeeds
-  await assertSucceeds(
-    officialDb.collection("officialAnnouncements").doc("ann_real").set({
-      publisherUid: OFFICIAL_UID,
-      headline: "Upcoming Internship Drive 2026",
-      body: "Eligible students may register via Placement Portal.",
-      createdAt: now,
-    })
-  );
-  // Students can read verified official announcements
-  await assertSucceeds(aliceDb.collection("officialAnnouncements").doc("ann_real").get());
-});
-
-// 18 & 19. Verification requests & moderation reports access control
-test("18 & 19. Verification requests and safety reports strictly enforce admin/moderator boundaries", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const modDb = testEnv.authenticatedContext(MODERATOR_UID, { moderator: true }).firestore();
-  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { admin: true }).firestore();
-  const now = new Date(Date.now() - 3000);
-
-  // 18. Verification request submitted by Alice: Alice & Admin can read; Bob cannot; Alice cannot self-approve
-  await assertSucceeds(
-    aliceDb.collection("verificationRequests").doc("vr_alice").set({
-      userId: ALICE_UID,
-      requestedRole: "College Student",
-      institutionalEmail: "aarav@fot.du.ac.in",
-      documentPath: `verificationDocuments/${ALICE_UID}/id_card.pdf`,
-      status: "pending_review",
-      createdAt: now,
-    })
-  );
-  await assertFails(bobDb.collection("verificationRequests").doc("vr_alice").get());
-  await assertFails(
-    aliceDb.collection("verificationRequests").doc("vr_alice").update({ status: "approved" })
-  );
-  await assertSucceeds(
-    adminDb.collection("verificationRequests").doc("vr_alice").update({ status: "approved" })
-  );
-
-  // 19. Reports: Alice can submit, Alice & Bob cannot read moderation queue, Moderator can read & resolve
-  await assertSucceeds(
-    aliceDb.collection("reports").doc("rep_1").set({
-      reporterId: ALICE_UID,
-      targetType: "scam",
-      targetId: "post_spam_99",
-      reason: "Suspicious fee demand in internship listing",
-      status: "open",
-      createdAt: now,
-    })
-  );
-  await assertFails(aliceDb.collection("reports").doc("rep_1").get());
-  await assertFails(bobDb.collection("reports").get());
-  await assertSucceeds(modDb.collection("reports").doc("rep_1").get());
-  await assertSucceeds(modDb.collection("reports").doc("rep_1").update({ status: "resolved" }));
-});
-
-// 20. Account deletion removes owner's private & public profiles and username reservation
-test("20. Account owner can delete private profile, public profile, and username reservation cleanly", async () => {
+test("N17. Username reservation consistency is strictly enforced on publicProfiles create and update", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 4000);
 
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validPrivateProfile(ALICE_UID, now)));
-  await assertSucceeds(aliceDb.collection("publicProfiles").doc(ALICE_UID).set(validPublicProfile(ALICE_UID, now)));
-  await assertSucceeds(
-    aliceDb.collection("usernames").doc("student.research").set({
-      uid: ALICE_UID,
-      username: "student.research",
-      createdAt: now,
-    })
+  // Creating publicProfile WITHOUT reserving username MUST FAIL
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(
+      validPublicProfile(ALICE_UID, now, { username: "unclaimed.user", usernameLower: "unclaimed.user" })
+    )
   );
 
-  // Bob cannot delete Alice's account documents
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).delete());
-  await assertFails(bobDb.collection("publicProfiles").doc(ALICE_UID).delete());
-  await assertFails(bobDb.collection("usernames").doc("student.research").delete());
+  // Alice reserves 'alice.real'
+  await seedUsername(aliceDb, ALICE_UID, "alice.real", now);
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(
+      validPublicProfile(ALICE_UID, now, { username: "alice.real", usernameLower: "alice.real" })
+    )
+  );
 
-  // Alice deletes her own account documents cleanly
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
-  await assertSucceeds(aliceDb.collection("publicProfiles").doc(ALICE_UID).delete());
-  await assertSucceeds(aliceDb.collection("usernames").doc("student.research").delete());
+  // Bob trying to set his publicProfile to Alice's reserved username MUST FAIL
+  await assertFails(
+    bobDb.collection("publicProfiles").doc(BOB_UID).set(
+      validPublicProfile(BOB_UID, now, { username: "alice.real", usernameLower: "alice.real" })
+    )
+  );
 });

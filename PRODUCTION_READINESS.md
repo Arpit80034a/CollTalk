@@ -1,45 +1,65 @@
-# CollTalk — Production Readiness Audit
+# CollTalk Production Readiness Matrix
 
-**Application ID (Current):** `com.aistudio.colltalk.vqxkrm` (Namespace: `com.example`)  
-**Proposed Play Store ID:** `com.colltalk.app` (see Migration Notes below before switching)  
-**Target SDK:** 36 | **Compile SDK:** 36.1 | **Min SDK:** 24 | **Version:** 1.0 (`versionCode = 1`)  
+This report tracks CollTalk's engineering, security, build, testing, and release status using strict, honest verification stages.
 
----
+## Status Taxonomy
 
-## Feature Readiness Matrix
-
-| Feature | Existing Files | Current Functionality | Verified Evidence | Status | Remaining Work |
-|---|---|---|---|---|---|
-| **Shared Multi-User Messaging** | `CollTalkRepository.kt`, `CollTalkViewModel.kt`, `ChatsScreen.kt`, `ConversationScreen.kt`, `firestore.rules` | Real shared `conversations/{id}`, `members/{uid}`, `messages/{id}` (ownership via `senderId == uid`), `receipts/{uid}` with deterministic direct chat IDs, group/channel creation, reactions, replies, edit/delete helpers. | Rules verified via live Firestore emulator (`firestore.test.js` Tests 5, 6, 7, 8); unit tests in `CollTalkProductionModelsTest.kt`. | **Implemented (Physical 2-device test pending)** | Execute physical 2-device test (`DEVICE_TEST_REPORT.md` T-01..T-12) after installing APK on 2 phones. |
-| **Public User Discovery & Unique Usernames** | `CollTalkRepository.kt`, `ChatsScreen.kt`, `UniversalSearchAndNotifications.kt`, `firestore.rules` | Searchable `publicProfiles/{uid}` (strictly excludes email, verification docs, private fields) + unique reservation in `usernames/{usernameLower}`. | Verified in `firestore.test.js` Test 4 & `CollTalkProductionModelsTest.kt`. | **Implemented (Physical 2-device test pending)** | Verify cross-device discovery on 2 physical devices. |
-| **Shared Social Feed & Explore** | `ExploreScreen.kt`, `CollTalkRepository.kt`, `CollTalkViewModel.kt`, `firestore.rules`, `functions/index.js` | Real shared `posts/{postId}` with visibility (`public`, `institution`, `private`), per-user `reactions/{uid}`, `comments/{id}`. Client cannot tamper with `reactionCount`/`commentCount`. | Verified in `firestore.test.js` Tests 12, 13, 15. | **Implemented (Cloud Functions deploy required for live counters)** | Deploy `functions/index.js` to Firebase Console (Blaze plan) for automatic aggregate counter updates. |
-| **Firebase Cloud Storage Media Uploads** | `StorageRepository.kt`, `storage.rules`, `ConversationScreen.kt`, `ProfileScreen.kt` | Zero-permission Android Photo Picker (`PickVisualMedia`) & SAF PDF picker (`OpenDocument`) uploading to `profileImages/{uid}/`, `conversations/{id}/attachments/{uid}/`, `posts/{id}/{uid}/`, and non-public `verificationDocuments/{uid}/`. | `storage.rules` written; Android Kotlin compiles cleanly. | **Requires external configuration** | Enable Cloud Storage bucket in Firebase Console & deploy `storage.rules`. |
-| **Google Sign-In & Auth Lifecycle** | `GoogleAuthHelper.kt`, `AuthAndOnboardingScreen.kt`, `CollTalkApp.kt` | Jetpack Credential Manager Google Sign-In (`GetSignInWithGoogleOption`), auto sign-in, session restoration, sign-out with credential & FCM token cleanup. | Compiled & wired; verified with Google Services SHA-1/SHA-256. | **Implemented** | Optional: Enable Email/Password provider in your production Firebase Console if email registration is desired alongside Google Sign-In. |
-| **Institutional Verification & Role Authorization** | `firestore.rules`, `CollTalkRepository.kt`, `ProfileScreen.kt`, `functions/index.js` | Separates `requestedRole` vs server-controlled `approvedRole` & `approvedVerificationStatus`. Prevents self-verification while allowing verified users to edit ordinary profile fields. | Verified in `firestore.test.js` Tests 9, 10, 11, 18. | **Implemented (Admin Cloud Function deploy required)** | Deploy `reviewVerificationRequest` Cloud Function and assign `admin: true` custom claim to reviewer account. |
-| **Blocking, Reporting & Moderation Queue** | `firestore.rules`, `CollTalkRepository.kt`, `ChatsScreen.kt`, `ProfileScreen.kt` | Backend-enforced `users/{uid}/blocks/{targetUid}` blocks profile reads, DMs, and post interactions. Moderator-only `reports/{id}` queue. | Verified in `firestore.test.js` Tests 14 & 19. | **Implemented** | Build/deploy moderator review dashboard or admin CLI script for resolving `reports/`. |
-| **Account Deletion & Privacy Compliance** | `CollTalkRepository.kt`, `ProfileScreen.kt`, `functions/index.js`, `PRIVACY_POLICY.md`, `DATA_RETENTION.md` | In-app permanent deletion dialog removing Auth account, private/public profiles, username reservation, and FCM tokens + server `purgeUserData` Cloud Function. | Verified in `firestore.test.js` Test 20. | **Implemented (Legal review & public web URL required)** | Host public Privacy Policy & Account Deletion web pages and obtain legal review before Play release. |
-| **Firebase Cloud Messaging (Push)** | `CollTalkMessagingService.kt`, `AndroidManifest.xml`, `CollTalkApp.kt`, `functions/index.js` | Android 13+ `POST_NOTIFICATIONS` request, 3 notification channels, FCM token sync to `users/{uid}/deviceTokens/{id}`, token removal on logout, Cloud Function message push trigger. | Compiles cleanly; channels initialized in `MainActivity`. | **Requires external configuration** | Deploy `onNewMessageNotify` Cloud Function and test push delivery on physical devices. |
-| **Campus Ecosystem & Official News** | `CampusScreen.kt`, `CampusModulesSheet.kt`, `firestore.rules` | Role-gated `officialAnnouncements/{id}` rules + `institutions`, `communities`, `events/{id}/registrations/{uid}` rules. Debug builds include illustrative University of Delhi catalog; release builds hide demo data via `FeatureFlags`. | Verified in `firestore.test.js` Test 17. | **Partial (Needs production institutional seeding)** | Seed real verified universities, official notices, and assign `approvedRole` claims to institution representatives. |
-| **Career Hub (Opportunities, Projects, Mentorship, Sponsors)** | `CareerHubScreen.kt`, `CareerModulesSheet.kt`, `firestore.rules` | Shared `projects/{id}/applications/{uid}` and `opportunities/{id}/applications/{id}` rules preventing applicant self-approval. Debug builds show demo catalog; release builds use real Firestore records. | Verified in `firestore.test.js` Test 16. | **Partial (Needs real organization listings)** | Seed real employer/university opportunities and deploy status-notification Cloud Functions. |
-| **School Bridge (Minor Safety)** | `FeatureFlags.kt`, `CampusScreen.kt`, `CHILD_SAFETY_STANDARDS.md` | Preserved in architecture; **automatically disabled in production release builds (`BuildConfig.DEBUG == false`)** until full age verification and minor-safety controls are legally audited. | Enforced in `FeatureFlags.schoolBridgeEnabled`. | **Feature-flagged off for v1.0 release** | Complete independent child-safety compliance audit & parental consent flow before enabling. |
-| **Firebase AI Logic (Gemini Academic Assistant)** | `AiAssistantRepository.kt`, `AiAssistantViewModel.kt`, `AiAssistantScreen.kt`, `AppCheckHelper.kt` | Uses `Firebase.ai` (zero client API keys), App Check debug provider in debug builds and reCAPTCHA/Play Integrity in release builds, strict anti-fabrication grounding prompt. | Compiled & live-provisioned on Firebase AI Logic. | **Implemented (Configure production Play Integrity App Check before Play release)** | Register production Play Integrity SHA-256 in Firebase Console App Check and enforce quotas. |
-| **Voice / Video Calling** | `FeatureFlags.kt`, `ConversationScreen.kt` | Intentionally gated off (`webrtcCallsEnabled = false`) with clear UI status notice; no fake call simulation. | Verified in source. | **Not implemented (Planned P3)** | Integrate WebRTC / LiveKit / Agora signaling infrastructure in future release. |
+| Label | Meaning |
+|---|---|
+| **Source implemented** | Code, rules, functions, or static web pages exist in the repository. |
+| **Build verified** | Compiled and verified in the Android Gradle build & lint pipeline. |
+| **Emulator tested** | Executed and verified against Firebase local emulators or Node test runner. |
+| **Physical-device tested** | Verified end-to-end on physical Android phones with real accounts. |
+| **Firebase deployed** | Rules, indexes, Storage, or Cloud Functions deployed to the live Firebase project. |
+| **Production ready** | Passed security hardening, live deployment, physical testing, legal review, and Play policy checks. |
 
 ---
 
-## Execution Progress Checklist
+## Verified Artifact & Test Summary
 
-- [x] Full repository source audit completed (identified owner-only messaging/posts bottleneck, `ExampleRobolectricTest` mismatch, expression cap in array validation, and unguarded verified-profile edits).
-- [x] Rewritten production `firestore.rules` for shared multi-user messaging, public profile discovery, shared social feed, institutional boundaries, blocking, moderation, verification, and account deletion.
-- [x] Added `storage.rules` (isolating private `verificationDocuments/{uid}/` from public media) and `firestore.indexes.json`.
-- [x] Executed 20-case security test suite against live local Firestore emulator (`firestore.test.js` — 12/12 test groups passing).
-- [x] Added `firebase-storage`, `firebase-messaging`, `coil-compose`, `POST_NOTIFICATIONS`, and `CollTalkMessagingService`.
-- [x] Implemented `CollTalkRepository` & `CollTalkViewModel` shared multi-user conversations, `senderId` ownership, real user discovery, shared posts, zero-permission Photo/PDF pickers, blocking, reporting, and permanent account deletion.
-- [x] Created trusted Cloud Functions backend (`functions/index.js`) and GitHub Actions CI/CD workflow (`.github/workflows/android-ci.yml`).
-- [x] Fixed `ExampleRobolectricTest` and added `CollTalkProductionModelsTest` JVM unit tests (4/4 pure JVM unit tests passed in `ExampleUnitTest` + `CollTalkProductionModelsTest`; `ExampleRobolectricTest` requires outbound network in CI/local Android Studio to download Robolectric's SDK 36 runtime JAR).
-- [x] Verified static security checks (0 prohibited auth/Firestore/hardcoded client-ID patterns), clean Kotlin/Compose compilation (`compile_applet`), and assembled debug APK at `app/build/outputs/apk/debug/app-debug.apk` (32 MB).
-- [x] Deployed updated multi-user `firestore.rules` to the provisioned Firebase project.
-- [ ] **Requires Firebase Console:** Enable Cloud Storage bucket, deploy `storage.rules` & `firestore.indexes.json`, upgrade to Blaze plan to deploy `functions/index.js`, configure production Play Integrity App Check, and add Play App Signing SHA-256 fingerprints.
-- [ ] **Requires Physical Devices (2 smartphones):** Execute all acceptance tests in `DEVICE_TEST_REPORT.md` including live 2-user messaging.
-- [ ] **Requires Developer / Legal Review:** Review & host `PRIVACY_POLICY.md`, `TERMS_OF_SERVICE.md`, `COMMUNITY_GUIDELINES.md`, `DATA_RETENTION.md`, `CHILD_SAFETY_STANDARDS.md`, and public account deletion URL.
-- [ ] **Requires Google Play Console:** Confirm final permanent `applicationId` (`com.colltalk.app` vs current), create upload keystore, upload signed `.aab` to Internal Testing, complete Closed Testing, and submit for Production Review.
+| Check | Status | Verified Result |
+|---|---|---|
+| Android Debug APK (`:app:assembleDebug`) | **Build verified** | `app/build/outputs/apk/debug/app-debug.apk` — `33,155,998` bytes (`31.62 MiB` / `32M`), `versionName = "1.0"`, `versionCode = 1` |
+| Debug APK SHA-256 Checksum | **Build verified** | `73a12de66c9246b9a96544a3979ccc98843ddef6a96addaa12644b5f146ad07c` |
+| Source Commit Hash | **Not available in workspace** | `NO_GIT_REPO` (workspace has no `.git` metadata; record commit SHA after pushing to GitHub) |
+| Android Lint (`:app:lintDebug`) | **Build verified** | `BUILD SUCCESSFUL` (0 fatal errors) |
+| Android JVM Unit Tests (`:app:testDebugUnitTest`) | **Build verified** | **4/4 passed** (`CollTalkProductionModelsTest`: 3/3, `ExampleUnitTest`: 1/1). *Note: `ExampleRobolectricTest` requires online download of Robolectric Android SDK 36 runtime JARs and cannot run in an offline container.* |
+| Firestore Security Rules Suite (`firestore.test.js`) | **Emulator tested** | **15/15 passed, 0 failed** (covers all 20 baseline rules cases + hardened negative tests N2–N12, N17) |
+| Storage Security Rules Suite (`storage.test.js`) | **Emulator tested** | **4/4 passed, 0 failed** (covers S1–S4: private chat media, moderated/restricted posts, verified institutional resources, verification documents & arbitrary upload denial) |
+| Cloud Functions Handler Suite (`functions.test.js`) | **Emulator tested** | **4/4 passed, 0 failed** (covers F13–F16: idempotent counters, privacy/mute/block-aware FCM batching & pruning, role allowlist/claim revocation, reauth + fail-closed paginated account deletion) |
+| Static Security Scan (`grep`) | **Build verified** | 0 prohibited patterns (`signInAnonymously`, `BuildConfig.GEMINI_API_KEY`, hardcoded API keys, broad storage permissions) |
+| Physical-Device Two-Phone Testing | **Pending** | **Not yet executed** — see `DEVICE_TEST_REPORT.md` (21 acceptance scenarios) |
+| Live Firebase Blaze / Cloud Functions / Storage Deployment | **Pending (User Action)** | Hardened `firestore.rules` deployed via AI Studio tooling; Cloud Storage, FCM, App Check enforcement, and Cloud Functions (`functions/`) require user action in Firebase Console (see `FIREBASE_SETUP.md`) |
+| Public Legal & Safety URLs | **Source implemented** | Deployment-ready static pages in `/public/legal/` — must be reviewed by legal counsel and hosted on a public HTTPS domain |
+| Google Play Store Approval | **Pending (User Action)** | **Not yet submitted** — see `PLAY_STORE_RELEASE.md` |
+
+---
+
+## Feature & Subsystem Readiness Matrix
+
+| Subsystem | Current Stage | Notes & Remaining Actions |
+|---|---|---|
+| Google Sign-In (`CredentialManager`) & 18+ Onboarding Gate | **Build verified / Emulator tested** | School Student role removed; mandatory 18+ confirmation enforced in UI and `firestore.rules`. Requires 2-phone verification. |
+| Shared Conversations, Messages, Reactions & Receipts | **Build verified / Emulator tested** | Authoritative active membership (`memberIds` + `members/{uid}.membershipStatus == 'active'`), channel publishing restrictions, edit/delete/reaction validation. |
+| Private Chat Media (`StorageRepository.kt` + `storage.rules`) | **Build verified / Emulator tested** | Stores `attachmentStoragePath` with `exposeDownloadUrl = false` (no unauthenticated persistent download URLs); Storage rules verify active conversation membership. |
+| User Discovery & Blocking (`usernames` + `publicProfiles`) | **Build verified / Emulator tested** | Raw `publicProfiles` `list` restricted to admins; client resolves `@username` via `usernames/{handle}` -> `publicProfiles/{uid}.get()` with mutual block & discoverability checks; `searchDiscoverableProfiles` callable provided in Cloud Functions. |
+| Verified Institutional Membership & Official Publishers | **Build verified / Emulator tested** | Separates display `institution`, `requestedInstitutionId`, and server-only `verifiedInstitutionId`. Official publisher claims scoped to verified institution. |
+| Shared Social Feed (`posts`, `stories`, `comments`, `reactions`) | **Build verified / Emulator tested** | Disabled unsupported `connections` visibility; enforced `moderationStatus == 'active'` and `expiresAt <= 24h` on stories; comments/reactions inherit parent post authorization. |
+| Communities & Project Marketplace | **Build verified / Emulator tested** | Default `approval_required` project join policy prevents self-enrollment; `open` / `institution_only` / `private` community join rules enforced. |
+| Cloud Functions (`functions/index.js`, `functions/handlers.js`) | **Source implemented / Emulator tested** | Named DB support, App Check enforcement toggle, idempotent triggers, 500-token FCM batching, invalid token cleanup, reauth-gated fail-closed `purgeUserData`, admin institutional & report resolution callables. Requires Blaze deployment by user. |
+| AI Academic Assistant (`Firebase.ai`) | **Build verified** | Uses Firebase AI Logic (`Firebase.ai`). Requires physical-device & App Check verification. |
+| School Bridge | **Gated off in Production** | Disabled when `BuildConfig.DEBUG == false`; backend rules enforce `schoolBridgeApproved == false`. |
+| Windows 11 & CI Build Tooling (`gradlew.bat`, GitHub Actions) | **Source implemented / Build verified** | Added `gradlew.bat` and updated `.github/workflows/android-ci.yml` to run all 3 security test suites, lint, unit tests, and publish APK + SHA-256 artifact. |
+
+---
+
+## Overall Production Status
+
+**Current State:** **Security Hardened & Build/Emulator Verified — NOT Yet Production Ready.**
+
+CollTalk is ready for **local debug APK installation and two-phone physical testing** after Firebase Console verification (OAuth SHA-1 registration, Storage enablement, and optional Blaze Cloud Functions deployment). It is **not** ready for public Google Play production launch until:
+1. All 21 scenarios in `DEVICE_TEST_REPORT.md` pass on physical Android devices.
+2. Live Firebase Storage rules, Firestore indexes, App Check, and Cloud Functions are deployed and verified (`FIREBASE_SETUP.md`).
+3. Final `applicationId` decision (`com.aistudio.colltalk.vqxkrm` vs `com.colltalk.app`) is confirmed by the owner.
+4. Legal counsel reviews and hosts `/public/legal/` on a public HTTPS domain.
+5. Google Play Console closed testing (12 opted-in testers for 14 consecutive days for personal accounts) and Play policy declarations are completed (`PLAY_STORE_RELEASE.md`).

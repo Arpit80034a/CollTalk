@@ -456,6 +456,29 @@ class CollTalkViewModel(
         }
     }
 
+    fun lookupAndMessageByUsername(rawUsername: String, onCreated: (String) -> Unit) {
+        val cleaned = rawUsername.trim().removePrefix("@").lowercase()
+        if (cleaned.length < 3) {
+            showToast("Enter a valid @username (at least 3 characters)")
+            return
+        }
+        viewModelScope.launch {
+            repository.findUserByUsername(cleaned)
+                .onSuccess { peer ->
+                    if (peer == null) {
+                        showToast("No discoverable CollTalk user found for @$cleaned")
+                    } else if (peer.uid == currentUserId) {
+                        showToast("That's your own CollTalk username")
+                    } else {
+                        startDirectChatWithUser(peer, onCreated)
+                    }
+                }
+                .onFailure { err ->
+                    showToast("Could not look up @$cleaned: ${err.localizedMessage ?: "Access restricted"}")
+                }
+        }
+    }
+
     fun createSharedConversation(
         title: String,
         kind: ChatKind,
@@ -491,7 +514,8 @@ class CollTalkViewModel(
         attachmentSubtitle: String? = null,
         attachmentRefId: String? = null,
         replyToText: String? = null,
-        attachmentUrl: String? = null
+        attachmentUrl: String? = null,
+        attachmentStoragePath: String? = null
     ) {
         if (isDemoOnlyConversation(conversationId)) {
             val localMsg = UiChatMessage(
@@ -523,6 +547,7 @@ class CollTalkViewModel(
                 text = text,
                 messageType = messageType,
                 attachmentUrl = attachmentUrl,
+                attachmentStoragePath = attachmentStoragePath,
                 attachmentTitle = attachmentTitle,
                 attachmentSubtitle = attachmentSubtitle,
                 attachmentRefId = attachmentRefId,
@@ -550,7 +575,7 @@ class CollTalkViewModel(
                     attachmentType = type,
                     attachmentTitle = result.fileName,
                     attachmentSubtitle = "${(result.sizeBytes / 1024).coerceAtLeast(1)} KB · ${result.mimeType}",
-                    attachmentUrl = result.downloadUrl
+                    attachmentStoragePath = result.storagePath
                 )
                 showToast("Uploaded ${result.fileName}")
             }.onFailure { err ->

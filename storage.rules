@@ -2,30 +2,55 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
 
-    // Global default deny
+    // =========================================================================
+    // GLOBAL DEFAULT-DENY SAFETY NET
+    // =========================================================================
     match /{allPaths=**} {
       allow read, write: if false;
     }
 
+    // NOTE: Cross-service Firestore lookups in Cloud Storage Rules target the
+    // Firestore database used for authorization records. Keep your Storage rules
+    // database target aligned with your active Firestore database (default or
+    // named database). See FIREBASE_SETUP.md for deployment verification steps.
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function isOwner(ownerUid) {
+      return isSignedIn() && uid() == ownerUid;
     }
 
     function isAdmin() {
-      return isSignedIn() && request.auth.token.admin == true;
+      return isSignedIn() && request.auth.token.get('admin', false) == true;
+    }
+
+    function isModerator() {
+      return isSignedIn() && (
+        request.auth.token.get('moderator', false) == true ||
+        request.auth.token.get('admin', false) == true
+      );
+    }
+
+    function isValidFileName(name) {
+      return name is string && name.size() >= 3 && name.size() <= 140 && name.matches('^[a-zA-Z0-9_\\.\\-]+$');
     }
 
     function isValidImage(maxMb) {
-      return request.resource.size <= maxMb * 1024 * 1024 &&
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= maxMb * 1024 * 1024 &&
         request.resource.contentType.matches('image/(jpeg|png|webp)');
     }
 
     function isValidMediaOrDoc(maxMb) {
-      return request.resource.size <= maxMb * 1024 * 1024 &&
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= maxMb * 1024 * 1024 &&
         (
           request.resource.contentType.matches('image/(jpeg|png|webp)') ||
           request.resource.contentType.matches('video/(mp4|quicktime)') ||
@@ -34,59 +59,197 @@ service firebase.storage {
         );
     }
 
-    // 1. User profile photos (max 5 MB, images only)
-    match /profileImages/{uid}/{fileName} {
-      allow read: if isSignedIn();
-      allow write: if isOwner(uid) && isValidImage(5);
-      allow delete: if isOwner(uid) || isAdmin();
-    }
-
-    // 2. Social feed post images/videos (max 25 MB)
-    match /posts/{postId}/{uid}/{fileName} {
-      allow read: if isSignedIn();
-      allow write: if isOwner(uid) && isValidMediaOrDoc(25);
-      allow delete: if isOwner(uid) || isAdmin();
-    }
-
-    // 3. Conversation attachments (max 20 MB, authenticated sender scoped)
-    match /conversations/{conversationId}/attachments/{uid}/{fileName} {
-      allow read: if isSignedIn();
-      allow write: if isOwner(uid) && isValidMediaOrDoc(20);
-      allow delete: if isOwner(uid) || isAdmin();
-    }
-
-    // 4. Project showcase media (max 15 MB)
-    match /projects/{projectId}/{uid}/{fileName} {
-      allow read: if isSignedIn();
-      allow write: if isOwner(uid) && isValidImage(15);
-      allow delete: if isOwner(uid) || isAdmin();
-    }
-
-    // 5. Event banners (max 10 MB)
-    match /events/{eventId}/{uid}/{fileName} {
-      allow read: if isSignedIn();
-      allow write: if isOwner(uid) && isValidImage(10);
-      allow delete: if isOwner(uid) || isAdmin();
-    }
-
-    // 6. Institutional resources & official circular PDFs (max 25 MB)
-    match /institutions/{institutionId}/resources/{uid}/{fileName} {
-      allow read: if isSignedIn();
-      allow write: if isOwner(uid) && isValidMediaOrDoc(25);
-      allow delete: if isOwner(uid) || isAdmin();
-    }
-
-    // 7. PRIVATE Verification Documents — NEVER publicly readable!
-    // Only the submitting user and verified admins can read/download.
-    match /verificationDocuments/{uid}/{fileName} {
-      allow read: if isOwner(uid) || isAdmin();
-      allow write: if isOwner(uid) &&
-        request.resource.size <= 10 * 1024 * 1024 &&
+    function isValidVerificationDoc(maxMb) {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= maxMb * 1024 * 1024 &&
         (
           request.resource.contentType.matches('image/(jpeg|png|webp)') ||
           request.resource.contentType == 'application/pdf'
         );
-      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // Cross-service Firestore authorization helpers
+    function isMutuallyUnblocked(targetUid) {
+      return !firestore.exists(/databases/(default)/documents/users/$(targetUid)/blocks/$(uid())) &&
+        !firestore.exists(/databases/(default)/documents/users/$(uid())/blocks/$(targetUid));
+    }
+
+    function isVerifiedMemberOf(instId) {
+      return isSignedIn() &&
+        instId is string &&
+        instId.size() >= 2 &&
+        (
+          (
+            request.auth.token.get('verified', false) == true &&
+            request.auth.token.get('verifiedInstitutionId', '') == instId
+          ) ||
+          (
+            firestore.exists(/databases/(default)/documents/users/$(uid())) &&
+            firestore.get(/databases/(default)/documents/users/$(uid())).data.get('approvedVerificationStatus', 'Unverified') == 'Verified' &&
+            firestore.get(/databases/(default)/documents/users/$(uid())).data.get('verifiedInstitutionId', '') == instId
+          )
+        );
+    }
+
+    function isOfficialPublisherFor(instId) {
+      return isSignedIn() && (
+        isAdmin() ||
+        (
+          instId is string &&
+          instId.size() >= 2 &&
+          request.auth.token.get('verified', false) == true &&
+          request.auth.token.get('verifiedInstitutionId', '') == instId &&
+          request.auth.token.get('approvedRole', '') in [
+            'Institution Representative',
+            'Placement Cell',
+            'Faculty or Researcher'
+          ]
+        )
+      );
+    }
+
+    function isActiveConversationMember(conversationId) {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/conversations/$(conversationId)) &&
+        uid() in firestore.get(/databases/(default)/documents/conversations/$(conversationId)).data.memberIds &&
+        firestore.exists(/databases/(default)/documents/conversations/$(conversationId)/members/$(uid())) &&
+        firestore.get(/databases/(default)/documents/conversations/$(conversationId)/members/$(uid())).data.membershipStatus == 'active';
+    }
+
+    function canPublishInConversation(conversationId) {
+      let conv = firestore.get(/databases/(default)/documents/conversations/$(conversationId)).data;
+      let mem = firestore.get(/databases/(default)/documents/conversations/$(conversationId)/members/$(uid())).data;
+      return isActiveConversationMember(conversationId) &&
+        conv.status == 'active' &&
+        (
+          conv.type != 'channel' ||
+          mem.role in ['owner', 'administrator', 'moderator'] ||
+          isOfficialPublisherFor(conv.get('institutionId', ''))
+        );
+    }
+
+    function isCommunityMember(communityId) {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/communities/$(communityId)/members/$(uid())) &&
+        firestore.get(/databases/(default)/documents/communities/$(communityId)/members/$(uid())).data.get('membershipStatus', 'active') == 'active';
+    }
+
+    function canReadPostMedia(postId) {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/posts/$(postId)) &&
+        (
+          isModerator() ||
+          firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId == uid() ||
+          (
+            firestore.get(/databases/(default)/documents/posts/$(postId)).data.moderationStatus == 'active' &&
+            isMutuallyUnblocked(firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId) &&
+            (
+              firestore.get(/databases/(default)/documents/posts/$(postId)).data.visibility == 'public' ||
+              (
+                firestore.get(/databases/(default)/documents/posts/$(postId)).data.visibility == 'institution' &&
+                isVerifiedMemberOf(firestore.get(/databases/(default)/documents/posts/$(postId)).data.get('institutionId', ''))
+              ) ||
+              (
+                firestore.get(/databases/(default)/documents/posts/$(postId)).data.visibility == 'community' &&
+                firestore.get(/databases/(default)/documents/posts/$(postId)).data.get('communityId', '') != '' &&
+                isCommunityMember(firestore.get(/databases/(default)/documents/posts/$(postId)).data.get('communityId', ''))
+              )
+            )
+          )
+        );
+    }
+
+    // 1. User profile photos (respects discoverability & blocking)
+    match /profileImages/{ownerUid}/{fileName} {
+      allow read: if isSignedIn() && (
+        isOwner(ownerUid) ||
+        isAdmin() ||
+        (
+          firestore.exists(/databases/(default)/documents/publicProfiles/$(ownerUid)) &&
+          firestore.get(/databases/(default)/documents/publicProfiles/$(ownerUid)).data.discoverable == true &&
+          firestore.get(/databases/(default)/documents/publicProfiles/$(ownerUid)).data.get('accountStatus', 'active') == 'active' &&
+          isMutuallyUnblocked(ownerUid)
+        )
+      );
+      allow create, update: if isOwner(ownerUid) && isValidFileName(fileName) && isValidImage(5);
+      allow delete: if isOwner(ownerUid) || isAdmin();
+    }
+
+    // 2. Social feed post media — enforces parent post audience, moderation status, & author ownership
+    match /posts/{postId}/{ownerUid}/{fileName} {
+      allow read: if canReadPostMedia(postId);
+      allow create: if isOwner(ownerUid) &&
+        isValidFileName(fileName) &&
+        firestore.exists(/databases/(default)/documents/posts/$(postId)) &&
+        firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId == uid() &&
+        isValidMediaOrDoc(25);
+      allow update: if false;
+      allow delete: if isModerator() ||
+        (isOwner(ownerUid) && firestore.exists(/databases/(default)/documents/posts/$(postId)) &&
+         firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId == uid());
+    }
+
+    // 3. Private conversation attachments — strictly restricted to ACTIVE conversation members!
+    // Never use public/persistent download URLs for conversation attachments; read via authenticated Firebase Storage SDK.
+    match /conversations/{conversationId}/attachments/{ownerUid}/{fileName} {
+      allow read: if isActiveConversationMember(conversationId) || isAdmin();
+      allow create: if isOwner(ownerUid) &&
+        isValidFileName(fileName) &&
+        canPublishInConversation(conversationId) &&
+        isValidMediaOrDoc(20);
+      allow update: if false;
+      allow delete: if (isOwner(ownerUid) && isActiveConversationMember(conversationId)) || isAdmin();
+    }
+
+    // 4. Project showcase media — strictly limited to project owner or approved project member
+    match /projects/{projectId}/{ownerUid}/{fileName} {
+      allow read: if isSignedIn() && firestore.exists(/databases/(default)/documents/projects/$(projectId));
+      allow create: if isOwner(ownerUid) &&
+        isValidFileName(fileName) &&
+        firestore.exists(/databases/(default)/documents/projects/$(projectId)) &&
+        (
+          firestore.get(/databases/(default)/documents/projects/$(projectId)).data.ownerId == uid() ||
+          firestore.exists(/databases/(default)/documents/projects/$(projectId)/members/$(uid()))
+        ) &&
+        isValidImage(15);
+      allow update: if false;
+      allow delete: if isAdmin() ||
+        (isOwner(ownerUid) && firestore.exists(/databases/(default)/documents/projects/$(projectId)) &&
+         firestore.get(/databases/(default)/documents/projects/$(projectId)).data.ownerId == uid());
+    }
+
+    // 5. Event banners — strictly limited to the event organizer or admin
+    match /events/{eventId}/{ownerUid}/{fileName} {
+      allow read: if isSignedIn() && firestore.exists(/databases/(default)/documents/events/$(eventId));
+      allow create: if isOwner(ownerUid) &&
+        isValidFileName(fileName) &&
+        firestore.exists(/databases/(default)/documents/events/$(eventId)) &&
+        (firestore.get(/databases/(default)/documents/events/$(eventId)).data.organizerUid == uid() || isAdmin()) &&
+        isValidImage(10);
+      allow update: if false;
+      allow delete: if isAdmin() ||
+        (isOwner(ownerUid) && firestore.exists(/databases/(default)/documents/events/$(eventId)) &&
+         firestore.get(/databases/(default)/documents/events/$(eventId)).data.organizerUid == uid());
+    }
+
+    // 6. Institutional resources & official circular PDFs — verified institution members read, authorized institution publishers write
+    match /institutions/{institutionId}/resources/{ownerUid}/{fileName} {
+      allow read: if isAdmin() || isVerifiedMemberOf(institutionId);
+      allow create: if isOwner(ownerUid) &&
+        isValidFileName(fileName) &&
+        isOfficialPublisherFor(institutionId) &&
+        isValidMediaOrDoc(25);
+      allow update: if false;
+      allow delete: if isOfficialPublisherFor(institutionId) || isAdmin();
+    }
+
+    // 7. PRIVATE Verification Documents — owner and verified platform admins ONLY
+    match /verificationDocuments/{ownerUid}/{fileName} {
+      allow read: if isOwner(ownerUid) || isAdmin();
+      allow create: if isOwner(ownerUid) && isValidFileName(fileName) && isValidVerificationDoc(10);
+      allow update: if false;
+      allow delete: if isOwner(ownerUid) || isAdmin();
     }
   }
 }

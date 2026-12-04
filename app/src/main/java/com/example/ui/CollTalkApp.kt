@@ -479,6 +479,11 @@ private fun CollTalkMainShell(
                                                             openConversation(convId, isExpanded = true)
                                                         }
                                                     },
+                                                    onLookupUsername = { handle ->
+                                                        collTalkViewModel.lookupAndMessageByUsername(handle) { convId ->
+                                                            openConversation(convId, isExpanded = true)
+                                                        }
+                                                    },
                                                     onBlockUser = { uid, name -> collTalkViewModel.blockUser(uid, name) },
                                                     onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
                                                     onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
@@ -541,6 +546,11 @@ private fun CollTalkMainShell(
                                             },
                                             onStartDirectChat = { peer ->
                                                 collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                                                    openConversation(convId, isExpanded = false)
+                                                }
+                                            },
+                                            onLookupUsername = { handle ->
+                                                collTalkViewModel.lookupAndMessageByUsername(handle) { convId ->
                                                     openConversation(convId, isExpanded = false)
                                                 }
                                             },

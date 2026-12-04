@@ -64,21 +64,61 @@ class CollTalkRepository(
         )
     }
 
+    /**
+     * Resolves a discoverable CollTalk user by exact @username using usernames/{usernameLower}
+     * followed by an authorized publicProfiles/{uid}.get() (enforcing discoverability & blocking).
+     */
+    suspend fun findUserByUsername(rawUsername: String): Result<PublicProfileDoc?> {
+        val uid = requireUserId()
+        val handle = ConversationIdFactory.normalizeUsername(rawUsername)
+        if (handle.length < 3) return Result.success(null)
+        return try {
+            val unameSnap = db.collection("usernames").document(handle).get().await()
+            if (!unameSnap.exists()) return Result.success(null)
+            val targetUid = unameSnap.getString("uid").orEmpty()
+            if (targetUid.isBlank() || targetUid == uid) return Result.success(null)
+            val profileSnap = publicProfileRef(targetUid).get().await()
+            if (!profileSnap.exists()) return Result.success(null)
+            Result.success(
+                profileSnap.toObject(PublicProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches authorized public profiles for known peer UIDs (e.g. active conversation participants)
+     * via per-document get(), avoiding raw collection list scraping of publicProfiles.
+     */
     fun observeDiscoverableProfiles(): Flow<List<PublicProfileDoc>> = flow {
         val uid = requireUserId()
-        val path = "publicProfiles"
         emitAll(
-            db.collection("publicProfiles")
-                .whereEqualTo("discoverable", true)
-                .limit(100)
+            db.collection("conversations")
+                .whereArrayContains("memberIds", uid)
+                .whereEqualTo("status", "active")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(PublicProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { it.uid.isNotBlank() && it.uid != uid }
+                    val peerUids = snap.toObjects(ConversationDoc::class.java)
+                        .flatMap { it.memberIds }
+                        .filter { it.isNotBlank() && it != uid }
+                        .distinct()
+                        .take(30)
+                    peerUids.mapNotNull { peerId ->
+                        try {
+                            publicProfileRef(peerId).get().await()
+                                .takeIf { it.exists() }
+                                ?.toObject(PublicProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
                 }
                 .catch { error ->
-                    handleFlowError(error, OperationType.LIST, path, uid)
-                    throw error
+                    handleFlowError(error, OperationType.GET, "publicProfiles", uid)
+                    emit(emptyList())
                 }
         )
     }
@@ -128,6 +168,7 @@ class CollTalkRepository(
         emitAll(
             db.collection("conversations")
                 .whereArrayContains("memberIds", uid)
+                .whereEqualTo("status", "active")
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ConversationDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -245,7 +286,7 @@ class CollTalkRepository(
         val convId = "${cleanType}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val path = "conversations/$convId"
         return try {
-            val allMembers = (listOf(uid) + memberUids).distinct().take(100)
+            val allMembers = (listOf(uid) + memberUids).distinct().take(10)
             val convRef = db.collection("conversations").document(convId)
             val batch = db.batch()
             val now = FieldValue.serverTimestamp()
@@ -292,6 +333,7 @@ class CollTalkRepository(
         text: String,
         messageType: String = "text",
         attachmentUrl: String? = null,
+        attachmentStoragePath: String? = null,
         attachmentTitle: String? = null,
         attachmentSubtitle: String? = null,
         attachmentRefId: String? = null,
@@ -307,7 +349,7 @@ class CollTalkRepository(
         return try {
             val trimmed = text.trim().take(4000)
             require(trimmed.isNotEmpty()) { "Message cannot be empty" }
-            val safeType = if (messageType in listOf("text", "image", "pdf", "project", "opportunity", "event", "voice", "system")) {
+            val safeType = if (messageType in listOf("text", "image", "pdf", "project", "opportunity", "event", "voice")) {
                 messageType
             } else "text"
 
@@ -320,6 +362,7 @@ class CollTalkRepository(
                 "replyToMessageId" to replyToMessageId?.take(128)?.takeIf { it.isNotBlank() },
                 "replyToPreview" to replyToPreview?.take(300)?.takeIf { it.isNotBlank() },
                 "attachmentUrl" to attachmentUrl?.take(1000)?.takeIf { it.isNotBlank() },
+                "attachmentStoragePath" to attachmentStoragePath?.take(500)?.takeIf { it.isNotBlank() },
                 "attachmentTitle" to attachmentTitle?.take(160)?.takeIf { it.isNotBlank() },
                 "attachmentSubtitle" to attachmentSubtitle?.take(200)?.takeIf { it.isNotBlank() },
                 "attachmentRefId" to attachmentRefId?.take(64)?.takeIf { it.isNotBlank() },
@@ -458,11 +501,11 @@ class CollTalkRepository(
         emitAll(
             db.collection("posts")
                 .whereEqualTo("visibility", "public")
+                .whereEqualTo("moderationStatus", "active")
                 .limit(60)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(SharedPostDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { it.moderationStatus == "active" }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .catch { error ->
@@ -490,7 +533,8 @@ class CollTalkRepository(
         return try {
             val trimmed = caption.trim().take(3000)
             require(trimmed.isNotEmpty()) { "Post caption cannot be empty" }
-            val safeVis = if (visibility in listOf("public", "connections", "institution", "community", "private")) visibility else "public"
+            // 'connections' visibility is disabled until verified mutual-connections graph is implemented
+            val safeVis = if (visibility in listOf("public", "institution", "community", "private")) visibility else "public"
             val now = FieldValue.serverTimestamp()
             val payload = mapOf<String, Any?>(
                 "authorId" to uid,
@@ -610,6 +654,8 @@ class CollTalkRepository(
                     "approvedRole" to "Unassigned",
                     "institution" to "University of Delhi",
                     "institutionId" to "inst_du",
+                    "requestedInstitutionId" to "inst_du",
+                    "verifiedInstitutionId" to "",
                     "campus" to "North Campus",
                     "faculty" to "Faculty of Technology",
                     "department" to "Department of Computer Science & Engineering",
@@ -625,6 +671,9 @@ class CollTalkRepository(
                     "onboardingCompleted" to false,
                     "discoverable" to true,
                     "messagingAvailability" to "everyone",
+                    "hideMessagePreview" to false,
+                    "ageConfirmed18Plus" to true,
+                    "schoolBridgeApproved" to false,
                     "tosAccepted" to true,
                     "accountStatus" to "active",
                     "createdAt" to now,
@@ -726,6 +775,8 @@ class CollTalkRepository(
                     "profileImageUrl" to profileImageUrl.takeIf { it.isNotBlank() },
                     "institution" to institution.trim().take(120).ifEmpty { "University of Delhi" },
                     "institutionId" to institutionId.ifBlank { "inst_du" },
+                    "requestedInstitutionId" to institutionId.ifBlank { "inst_du" },
+                    "verifiedInstitutionId" to "",
                     "faculty" to faculty.take(120),
                     "department" to department.take(120),
                     "programme" to programme.take(120),
@@ -735,6 +786,7 @@ class CollTalkRepository(
                     "approvedVerificationStatus" to "Unverified",
                     "messagingAvailability" to messagingAvailability,
                     "discoverable" to discoverable,
+                    "accountStatus" to "active",
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null } as Map<String, Any>
             ).await()
@@ -998,21 +1050,29 @@ class CollTalkRepository(
         val uid = requireUserId()
         return try {
             FcmTokenManager.removeCurrentTokenOnLogout(context)
-            val cleanHandle = ConversationIdFactory.normalizeUsername(currentUsername)
-            if (cleanHandle.length >= 3) {
-                try {
-                    db.collection("usernames").document(cleanHandle).delete().await()
-                } catch (_: Exception) {
+
+            // Clean up user-owned subcollections before removing profile & Auth account
+            val subcollections = listOf("deviceTokens", "blocks", "conversationIndex", "savedPosts", "records")
+            for (sub in subcollections) {
+                val snap = userDocRef(uid).collection(sub).limit(250).get().await()
+                if (!snap.isEmpty) {
+                    val batch = db.batch()
+                    snap.documents.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
                 }
             }
-            try {
-                publicProfileRef(uid).delete().await()
-            } catch (_: Exception) {
+
+            val cleanHandle = ConversationIdFactory.normalizeUsername(currentUsername)
+            if (cleanHandle.length >= 3) {
+                val unameRef = db.collection("usernames").document(cleanHandle)
+                val unameSnap = unameRef.get().await()
+                if (unameSnap.exists() && unameSnap.getString("uid") == uid) {
+                    unameRef.delete().await()
+                }
             }
-            try {
-                userDocRef(uid).delete().await()
-            } catch (_: Exception) {
-            }
+
+            publicProfileRef(uid).delete().await()
+            userDocRef(uid).delete().await()
             auth.currentUser?.delete()?.await()
             Result.success(Unit)
         } catch (e: CancellationException) {

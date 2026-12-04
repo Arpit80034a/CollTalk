@@ -39,6 +39,7 @@ fun ChatsScreen(
     selectedConversationId: String? = null,
     onOpenConversation: (ConversationItem) -> Unit,
     onStartDirectChat: (PublicProfileDoc) -> Unit,
+    onLookupUsername: (String) -> Unit = {},
     onBlockUser: (String, String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenNotifications: () -> Unit,
@@ -429,17 +430,34 @@ fun ChatsScreen(
                 OutlinedTextField(
                     value = peopleQuery,
                     onValueChange = { peopleQuery = it },
-                    placeholder = { Text("Search @username, name, institution, skill...") },
+                    placeholder = { Text("Enter exact @username or filter known peers...") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("discover_people_input")
                 )
+                val normalizedHandle = peopleQuery.trim().removePrefix("@").lowercase()
+                if (normalizedHandle.length >= 3 && !normalizedHandle.contains(" ")) {
+                    Button(
+                        onClick = {
+                            showFindPeopleSheet = false
+                            onLookupUsername(normalizedHandle)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lookup_username_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Outlined.PersonSearch, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Find & Message @$normalizedHandle")
+                    }
+                }
                 if (filteredPeople.isEmpty()) {
                     Text(
-                        text = "No other registered users matched yet. Sign in with a second account on another device to message in real time!",
+                        text = "Enter a peer's exact @username above to start a real-time chat. Directory listing is restricted for user privacy.",
                         style = MaterialTheme.typography.bodySmall,
                         color = ext.textSecondary,
-                        modifier = Modifier.padding(vertical = 12.dp)
+                        modifier = Modifier.padding(vertical = 8.dp)
                     )
                 } else {
                     filteredPeople.take(20).forEach { person ->

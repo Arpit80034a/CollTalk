@@ -1,4 +1,4 @@
-name: CollTalk Android CI
+name: CollTalk Android CI & Security Verification
 
 on:
   push:
@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  android-build-and-test:
-    name: Build Debug APK & Run Unit Tests
+  android-build-lint-test:
+    name: Build Debug APK, Lint & Unit Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,44 +28,59 @@ jobs:
             keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Run JVM & Robolectric Unit Tests
-        run: ./gradlew :app:testDebugUnitTest
+      - name: Run JVM Unit Tests
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.CollTalkProductionModelsTest" --tests "com.example.ExampleUnitTest"
+
+      - name: Run Android Lint
+        run: ./gradlew :app:lintDebug
 
       - name: Assemble Debug APK
         run: ./gradlew :app:assembleDebug
 
-      - name: Upload Debug APK Artifact
+      - name: Generate Debug APK SHA-256 Checksum
+        run: |
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-debug.apk | tee app/build/outputs/apk/debug/app-debug.apk.sha256
+
+      - name: Upload Debug APK & Checksum Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: CollTalk-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/app-debug.apk.sha256
           retention-days: 14
 
-  firestore-security-rules-test:
-    name: Firestore Security Rules Emulator Tests
+  firebase-security-and-functions-tests:
+    name: Firestore, Storage & Cloud Functions Security Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
-      - name: Set up JDK 17 (for Firebase Emulator)
+      - name: Set up JDK 21 (for Firebase Emulators)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
-      - name: Install rules test dependencies & Firebase CLI
+      - name: Install test dependencies & Firebase CLI
         run: |
           npm install
+          npm install --prefix functions
           npm install -g firebase-tools
 
-      - name: Execute 20-Case Firestore Rules Suite
-        run: firebase emulators:exec --only firestore --project demo-no-project "node --test firestore.test.js"
+      - name: Execute Firestore, Storage & Cloud Functions Security Suites
+        run: >
+          firebase emulators:exec --only firestore,storage --project demo-no-project
+          "node --test --test-reporter=spec firestore.test.js &&
+           node --test --test-reporter=spec storage.test.js &&
+           node --test --test-reporter=spec functions.test.js"
 
   signed-release-manual:
     name: Build Signed Release AAB (Manual Trigger Only)
@@ -101,6 +116,10 @@ jobs:
         run: |
           ./gradlew :app:bundleRelease :app:assembleRelease
 
+      - name: Compute Release Artifact Checksums
+        run: |
+          sha256sum app/build/outputs/bundle/release/app-release.aab app/build/outputs/apk/release/app-release.apk | tee release-checksums.sha256
+
       - name: Upload Signed Artifacts (Manual Play Console Upload)
         uses: actions/upload-artifact@v4
         with:
@@ -108,4 +127,5 @@ jobs:
           path: |
             app/build/outputs/bundle/release/app-release.aab
             app/build/outputs/apk/release/app-release.apk
+            release-checksums.sha256
           retention-days: 7

@@ -58,6 +58,11 @@ class StorageRepository(
         onProgress = onProgress
     )
 
+    /**
+     * Uploads a private conversation attachment under conversations/{conversationId}/attachments/{uid}/.
+     * Does NOT generate a persistent public download token URL (which would bypass Storage rules);
+     * authorized members read via [downloadAuthenticatedBytes] so active membership is enforced on every read.
+     */
     suspend fun uploadChatAttachment(
         context: Context,
         conversationId: String,
@@ -72,9 +77,29 @@ class StorageRepository(
             "image/jpeg", "image/png", "image/webp",
             "application/pdf", "video/mp4", "audio/mpeg", "audio/mp4"
         ),
-        exposeDownloadUrl = true,
+        exposeDownloadUrl = false,
         onProgress = onProgress
     )
+
+    /**
+     * Downloads a private Storage object directly through the authenticated Firebase Storage SDK,
+     * ensuring active conversation membership / post audience / owner Storage rules are enforced.
+     */
+    suspend fun downloadAuthenticatedBytes(
+        storagePath: String,
+        maxBytes: Long = FeatureFlags.MAX_UPLOAD_DOCUMENT_BYTES
+    ): Result<ByteArray> {
+        return try {
+            requireUid()
+            require(storagePath.isNotBlank() && !storagePath.contains("..")) { "Invalid storage path" }
+            val bytes = storage.reference.child(storagePath).getBytes(maxBytes).await()
+            Result.success(bytes)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     /**
      * Uploads private institutional verification proof into verificationDocuments/{uid}/.
