@@ -655,10 +655,16 @@ private fun MessageBubbleRow(
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (!message.fromSelf) {
+                    val senderTint = if (ext.isDark) {
+                        if (message.senderName.hashCode() % 2 == 0) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.secondary
+                    } else {
+                        message.senderColor
+                    }
                     Text(
                         text = message.senderName,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = message.senderColor
+                        color = senderTint
                     )
                 }
 

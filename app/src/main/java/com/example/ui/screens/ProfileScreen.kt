@@ -34,17 +34,20 @@ import com.example.data.model.ProjectItem
 import com.example.data.model.RecordTypes
 import com.example.data.model.VerificationTier
 import com.example.ui.components.*
-import com.example.ui.theme.BrandPrimary
-import com.example.ui.theme.BrandPrimaryDark
+import com.example.ui.theme.BrandGradientEnd
+import com.example.ui.theme.BrandGradientStart
 import com.example.ui.theme.LocalCollTalkColors
+import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.CollTalkUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     uiState: CollTalkUiState,
+    currentThemeMode: ThemeMode = ThemeMode.SYSTEM,
     openSettingsInitially: Boolean = false,
     onSettingsConsumed: () -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
     onUpdateProfile: (
         fullName: String,
         username: String,
@@ -172,7 +175,7 @@ fun ProfileScreen(
                     modifier = Modifier
                         .size(76.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(BrandPrimary, BrandPrimaryDark))),
+                        .background(Brush.linearGradient(listOf(BrandGradientStart, BrandGradientEnd))),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -603,16 +606,14 @@ fun ProfileScreen(
             ) {
                 Text("Settings & Privacy", style = MaterialTheme.typography.titleLarge)
 
-                Text("Appearance", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("light" to "Light", "dark" to "Dark", "system" to "System").forEach { (mode, label) ->
-                        CollTalkFilterChip(
-                            label = label,
-                            selected = profile.themeMode == mode,
-                            onClick = { onChangeThemeMode(mode) },
-                            modifier = Modifier.weight(1f).testTag("theme_mode_$mode")
-                        )
-                    }
+                SettingsRow(
+                    icon = Icons.Outlined.Palette,
+                    title = "Appearance",
+                    subtitle = "App Theme: ${currentThemeMode.label}",
+                    testTag = "settings_appearance_row"
+                ) {
+                    showSettingsSheet = false
+                    onOpenAppearance()
                 }
 
                 ThinHairlineDivider()
@@ -816,12 +817,14 @@ private fun SettingsRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
+    testTag: String? = null,
     onClick: () -> Unit
 ) {
     val ext = LocalCollTalkColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp),
@@ -833,5 +836,11 @@ private fun SettingsRow(
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = ext.textSecondary,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }

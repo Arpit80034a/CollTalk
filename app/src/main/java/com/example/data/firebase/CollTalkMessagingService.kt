@@ -157,7 +157,8 @@ class CollTalkMessagingService : FirebaseMessagingService() {
         )
 
         val notification = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_colltalk)
+            .setColor(getColor(R.color.colltalk_primary))
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)

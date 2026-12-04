@@ -23,15 +23,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.onGoogleSignInClicked
 import com.example.data.model.UserProfileDoc
 import com.example.ui.components.BackendStatusPill
+import com.example.ui.components.CollTalkBrandLockup
 import com.example.ui.components.CollTalkFilterChip
 import com.example.ui.components.CollTalkLogoMark
-import com.example.ui.theme.BrandPrimary
-import com.example.ui.theme.BrandPrimaryDark
+import com.example.ui.components.CollTalkWordmark
+import com.example.ui.theme.BrandGradientEnd
+import com.example.ui.theme.BrandGradientStart
 import com.example.ui.theme.LocalCollTalkColors
 
 @Composable
@@ -86,33 +89,30 @@ fun AuthScreen(
         color = MaterialTheme.colorScheme.background
     ) {
         if (isAutoChecking) {
-            // Minimal CollTalk Splash Screen
+            // Premium Branded CollTalk Splash Screen (Light & Dark Adaptive)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
                     .systemBarsPadding(),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CollTalkLogoMark(size = 76.dp)
-                    Text(
-                        text = "CollTalk",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = BrandPrimary
-                    )
+                    CollTalkLogoMark(size = 88.dp)
+                    CollTalkWordmark(fontSize = 30.sp)
                     Text(
                         text = "Connect. Collaborate. Grow.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = ext.textSecondary
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(24.dp),
                         strokeWidth = 2.5.dp,
-                        color = BrandPrimary
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -136,23 +136,13 @@ fun AuthScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CollTalkLogoMark(size = 38.dp)
-                            Text(
-                                text = "CollTalk",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = BrandPrimary
-                            )
-                        }
+                        CollTalkBrandLockup(logoSize = 34.dp, fontSize = 22.sp)
                         BackendStatusPill(label = "Firebase Auth", connected = true)
                     }
 
-                    Spacer(Modifier.height(36.dp))
+                    Spacer(Modifier.height(32.dp))
 
-                    // Interactive onboarding highlight card
+                    // Interactive onboarding highlight card (selective brand gradient)
                     val (title, subtitle, icon) = slides[currentSlide]
                     Box(
                         modifier = Modifier
@@ -160,7 +150,7 @@ fun AuthScreen(
                             .clip(RoundedCornerShape(22.dp))
                             .background(
                                 Brush.linearGradient(
-                                    listOf(BrandPrimaryDark, BrandPrimary)
+                                    listOf(BrandGradientStart, BrandGradientEnd)
                                 )
                             )
                             .padding(24.dp)

@@ -1,0 +1,1479 @@
+# COLLTALK — CRITICAL CI/CD REPAIR, CLOUD APK GENERATION AND GOOGLE PLAY RELEASE
+
+## 1. Project information
+
+Application: CollTalk
+
+GitHub repository:
+https://github.com/Arpit80034a/CollTalk.git
+
+Branch: main
+
+Latest observed commit: cbe25eb
+
+Latest commit message:
+ci: overhaul GitHub Actions and build workflows
+
+Application architecture:
+
+- Native Android
+- Kotlin
+- Jetpack Compose
+- Material 3
+- Gradle
+- Firebase Authentication
+- Cloud Firestore
+- Firebase Cloud Storage
+- Firebase Cloud Messaging
+- Firebase AI Logic
+- Firebase Cloud Functions
+
+CollTalk is intended to become a publicly available academic social networking application published through the Google Play Store.
+
+I have already developed a substantial portion of the application using Google AI Studio.
+
+Do not recreate the application.
+
+Do not redesign the user interface.
+
+Do not migrate the application to another technology stack.
+
+Do not remove any previously implemented features.
+
+My immediate priority is to obtain a functional APK that I can download from GitHub and install directly on an Android smartphone.
+
+---
+
+# 2. IMPORTANT: Review the three attached screenshots
+
+I have attached three screenshots showing:
+
+## Screenshot 1 — Latest GitHub Actions status
+
+The repository currently has three workflow runs.
+
+Workflow Run #1:
+
+- Commit: 40d0a5c
+- Description: feat: implement Firebase Cloud Messaging and Storage
+- Status: Failed
+- Duration: 2 minutes 12 seconds
+
+Workflow Run #2:
+
+- Commit: c24fd5a
+- Description: feat(security): implement strict institution verification
+- Status: Failed
+- Duration: 2 minutes 30 seconds
+
+Workflow Run #3:
+
+- Commit: cbe25eb
+- Description: ci: overhaul GitHub Actions and build workflows
+- Status: Failed
+- Duration: 1 minute 53 seconds
+
+The latest screenshot confirms that the changes were successfully pushed to GitHub.
+
+However, none of the three displayed workflows has completed successfully.
+
+The screenshot also confirms the creation of the following workflows:
+
+1. CollTalk Cloud APK Build & Verification
+2. Build Signed Google Play Release (Manual)
+3. Publish CollTalk Testing Prerelease (Manual)
+
+Therefore, the problem is no longer the absence of GitHub Actions workflows.
+
+The problem is that the workflows are failing during execution.
+
+## Screenshot 2 — Previous production readiness checklist
+
+The previous milestone tracker showed:
+
+8 out of 20 tasks completed.
+
+Previous progress: 40%.
+
+## Screenshot 3 — Previous workflow information
+
+The earlier screenshot showed workflow #2 as in progress and workflow #1 as failed.
+
+This information is outdated.
+
+The latest GitHub screenshot confirms that workflows #1, #2 and #3 have all failed.
+
+Use the latest screenshot as the authoritative source for the displayed workflow status.
+
+Do not incorrectly describe any of these runs as currently successful or in progress.
+
+---
+
+# 3. UPDATED DEVELOPMENT COMPLETION TALLY
+
+The following checklist is the starting point for your implementation.
+
+Current progress:
+
+10 out of 20 milestones completed or configured.
+
+Current milestone completion: 50%.
+
+Previous milestone completion: 40%.
+
+Improvement: 10 percentage points.
+
+## Completed or configured — 10/20
+
+[x] 1. Native Android application.
+
+[x] 2. Kotlin and Jetpack Compose implementation.
+
+[x] 3. Initial Firebase backend implementation.
+
+[x] 4. GitHub Actions configuration.
+
+[x] 5. Automatic APK build configuration.
+
+[x] 6. Manual workflow trigger configuration.
+
+[x] 7. APK checksum generation configuration.
+
+[x] 8. APK artifact upload configuration.
+
+[x] 9. Separate testing APK workflow definition.
+
+[x] 10. Separate production release workflow definition.
+
+These tasks have implementation or configuration evidence. They are not necessarily fully validated in production.
+
+## Remaining — 10/20
+
+[ ] 11. Successful GitHub Actions cloud build.
+
+[ ] 12. Actual downloadable APK verified.
+
+[ ] 13. Persistent testing signing certificate configured and verified.
+
+[ ] 14. APK installed on an Android smartphone.
+
+[ ] 15. Firebase Authentication successfully tested on the installed APK.
+
+[ ] 16. Real-time two-device messaging successfully tested.
+
+[ ] 17. Signed Android App Bundle generated.
+
+[ ] 18. Google Play internal testing completed.
+
+[ ] 19. Google Play closed testing completed.
+
+[ ] 20. Public Google Play production release.
+
+The immediate target is to complete milestones 11 through 14.
+
+Target progress after achieving these milestones:
+
+14/20 = 70%.
+
+The subsequent target is to complete real authentication and two-device communication testing:
+
+16/20 = 80%.
+
+Do not artificially increase this completion percentage by counting additional source files or documentation as completed runtime milestones.
+
+---
+
+# 4. My development environment and workflow
+
+I DO NOT have Android Studio installed.
+
+I DO NOT want to install Android Studio.
+
+I DO NOT want to configure an Android SDK locally.
+
+I DO NOT want to maintain a local Java or Gradle development environment.
+
+I DO NOT want to compile the APK manually on my laptop.
+
+All coding is being performed using Google AI Studio.
+
+GitHub is my source-code repository.
+
+GitHub Actions must be my cloud compilation and distribution environment.
+
+My desired workflow is:
+
+Google AI Studio
+→ Update existing CollTalk source code
+→ Push updates to GitHub
+→ GitHub Actions builds APK
+→ Download generated APK
+→ Install APK on Android smartphone
+→ Test application
+→ Report issues
+→ Update through Google AI Studio
+→ Repeat
+
+My eventual production workflow should be:
+
+Google AI Studio
+→ GitHub
+→ Automated tests
+→ Android release build
+→ Signed Android App Bundle
+→ Google Play internal testing
+→ Closed testing
+→ Production approval
+→ Public Google Play release
+
+Design the entire build and deployment infrastructure around this requirement.
+
+Do not recommend Android Studio as a mandatory step.
+
+---
+
+# 5. PRIMARY TASK: Identify actual GitHub Actions failures
+
+Stop generating new workflows without identifying why the existing workflows fail.
+
+The latest three GitHub Actions executions have failed.
+
+Your first task is to investigate the actual causes.
+
+Inspect:
+
+https://github.com/Arpit80034a/CollTalk/actions
+
+Retrieve the actual workflow runs for commits:
+
+- 40d0a5c
+- c24fd5a
+- cbe25eb
+
+Inspect every failed job and every failed step.
+
+Identify:
+
+- Workflow run ID.
+- Failed job name.
+- Failed step name.
+- Exit code.
+- Actual error message.
+- Relevant log lines.
+- Root cause.
+- Affected source or configuration file.
+- Required correction.
+- Whether the same error occurred in earlier runs.
+
+Create a report:
+
+CI_FAILURE_ANALYSIS.md
+
+Use the following format:
+
+Run | Commit | Failed Job | Failed Step | Actual Error | Root Cause | Required Fix | Status
+
+Do not fabricate log messages.
+
+Do not assume the failure is caused by Gradle, Firebase or Android SDK without inspecting the actual logs.
+
+If Google AI Studio cannot access GitHub Actions logs, explicitly explain that limitation.
+
+In that case, give me exact browser instructions to retrieve the failed job log and provide it to you.
+
+Do not request the entire repository again when only the failing log is required.
+
+---
+
+# 6. Verify the latest repository
+
+Before changing anything, inspect the latest repository version.
+
+Confirm that cbe25eb is still the latest commit.
+
+If a newer commit exists, use the newer commit.
+
+Review:
+
+- .github/workflows/
+- app/build.gradle.kts
+- build.gradle.kts
+- settings.gradle.kts
+- gradle.properties
+- gradle/libs.versions.toml
+- gradle/wrapper/gradle-wrapper.properties
+- gradle/wrapper/gradle-wrapper.jar
+- gradlew
+- gradlew.bat
+- AndroidManifest.xml
+- Firebase configuration files
+- firebase.json
+- firestore.rules
+- storage.rules
+- firestore.indexes.json
+- firestore.test.js
+- functions/package.json
+- functions/package-lock.json
+- functions/index.js
+- functions/handlers.js
+- .gitignore
+- PRODUCTION_READINESS.md
+- ANDROID_BUILD_GUIDE.md
+- SECURITY_AUDIT.md
+- CHANGELOG.md
+
+Do not overwrite functioning files unnecessarily.
+
+Use the existing project structure.
+
+---
+
+# 7. Investigate Android SDK and Gradle compatibility
+
+I previously attempted to build the APK locally and received the following actual error:
+
+Could not determine the dependencies of task ':app:compileDebugJavaWithJavac'.
+
+SDK location not found.
+
+Define a valid SDK location with an ANDROID_HOME environment variable or by setting the sdk.dir path in local.properties.
+
+This local error occurred because I do not have an Android SDK installed.
+
+It does not establish the cause of the GitHub Actions failure.
+
+Nevertheless, the cloud workflow must automatically configure the complete Android build environment.
+
+Inspect the actual project configuration.
+
+Previously observed Android settings:
+
+- Minimum SDK: 24
+- Target SDK: 36
+- Compile SDK: 36.1
+- Kotlin-based Android application
+- Gradle Kotlin DSL
+
+Verify these values against the latest source.
+
+## Android SDK
+
+Ensure the GitHub runner has the exact Android SDK platform required by compileSdk.
+
+Do not assume that an installed Android 36 SDK automatically satisfies a compile SDK minor version of 36.1.
+
+Use the official Android SDK Manager to identify the correct package identifier.
+
+Install the correct platform and build-tools versions.
+
+Check:
+
+- ANDROID_HOME
+- Android SDK directory
+- Android SDK command-line tools
+- Platform-tools
+- Required SDK platform
+- Required build-tools
+- SDK licences
+
+Generate local.properties dynamically on the cloud runner if necessary.
+
+Do not commit a local.properties file containing a developer-specific filesystem path.
+
+## Java JDK
+
+Determine the required JDK version from the actual Android Gradle Plugin and Gradle wrapper configuration.
+
+Do not blindly assume JDK 17 is sufficient for every dependency combination.
+
+Install a compatible JDK.
+
+Verify JAVA_HOME and java -version.
+
+## Gradle
+
+Check:
+
+- Gradle wrapper executable permissions.
+- Gradle wrapper JAR availability.
+- Gradle distribution URL.
+- Android Gradle Plugin compatibility.
+- Kotlin compatibility.
+- Compose compiler compatibility.
+- KSP compatibility.
+- Dependency repositories.
+- Google Maven repository.
+- Maven Central.
+- Gradle configuration cache compatibility.
+
+Do not arbitrarily downgrade Android SDK, Kotlin or Gradle merely to make the build pass.
+
+If a version change is necessary, explain the compatibility reason and verify that existing application functionality is preserved.
+
+---
+
+# 8. Correct CI/CD workflow architecture
+
+The three workflows already exist.
+
+Do not create duplicate workflows with different names unless the existing workflows cannot be repaired.
+
+Maintain three independent workflows.
+
+## Workflow A — CollTalk Cloud APK Build & Verification
+
+Purpose:
+
+Build the testing APK and verify the application.
+
+Triggers:
+
+- Manual workflow_dispatch.
+- Push to the main branch.
+- Pull requests where appropriate.
+
+This workflow must not require production signing credentials.
+
+It must contain separately identifiable jobs for:
+
+1. Android debug APK build.
+2. Android JVM unit tests.
+3. Android Lint.
+4. Firebase security tests.
+5. Cloud Functions tests where appropriate.
+
+Do not combine all operations into one opaque command that makes failures difficult to diagnose.
+
+The APK compilation job should remain independent from unrelated backend test jobs.
+
+If the APK compiles but security tests fail, the artifact may remain available for controlled development testing with an explicit warning that it is not approved for public distribution.
+
+A failed security check must block production release.
+
+## Workflow B — Build Signed Google Play Release (Manual)
+
+Purpose:
+
+Generate production-signed release artifacts.
+
+Trigger:
+
+Manual workflow_dispatch only, or another explicitly approved release mechanism.
+
+Requires appropriate release-signing credentials.
+
+Must generate:
+
+- Signed release APK.
+- Signed Android App Bundle.
+- Signing certificate details.
+- SHA-256 checksums.
+- Release metadata.
+- Build verification reports.
+
+This workflow must not run automatically when I only request a testing APK.
+
+Production builds must require successful applicable verification checks.
+
+## Workflow C — Publish CollTalk Testing Prerelease (Manual)
+
+Purpose:
+
+Publish an approved testing APK to GitHub Releases.
+
+Trigger:
+
+Manual workflow_dispatch only.
+
+Must select an existing successfully compiled APK associated with the intended source commit.
+
+Verify its checksum before publishing.
+
+Clearly label the GitHub release as:
+
+Pre-release / Development Testing.
+
+Do not misrepresent a debug build as a production application.
+
+Do not automatically publish builds that failed required release security checks.
+
+Do not publish without my explicit authorization.
+
+---
+
+# 9. Implement a reliable cloud Android build job
+
+Configure the Android APK job to follow this exact logical sequence:
+
+1. Checkout repository.
+2. Record Git commit SHA.
+3. Configure the compatible JDK.
+4. Configure Android SDK command-line tools.
+5. Install exact required SDK components.
+6. Accept required SDK licences through the supported process.
+7. Configure Android environment variables.
+8. Verify Java version.
+9. Verify Android SDK availability.
+10. Verify Gradle wrapper.
+11. Configure Gradle caching.
+12. Configure Firebase application resources.
+13. Configure testing signing.
+14. Resolve application dependencies.
+15. Compile Kotlin and Java sources.
+16. Assemble debug APK.
+17. Verify APK existence.
+18. Verify APK signing.
+19. Generate APK checksum.
+20. Generate build metadata.
+21. Upload APK as a downloadable artifact.
+
+Use the existing Gradle wrapper.
+
+Core build command:
+
+./gradlew :app:assembleDebug --stacktrace
+
+Use additional diagnostic flags only where necessary.
+
+When an error occurs, report the actual failing step.
+
+Do not suppress errors using:
+
+- Arbitrary continue-on-error.
+- Commands ending with || true.
+- Fake successful exit codes.
+- Removed security tests.
+- Disabled compilation checks.
+- Empty placeholder APK files.
+
+The workflow must produce a genuine Android installation package.
+
+---
+
+# 10. Firebase configuration in GitHub Actions
+
+Verify whether the current repository contains all Firebase configuration required by the Android build.
+
+Inspect:
+
+- Google Services Gradle plugin.
+- google-services.json.
+- Existing AI Studio Firebase resource configuration.
+- firebase_applet_config.xml.
+- Application ID.
+- Firebase project ID.
+- Firestore database ID.
+- Firebase Authentication configuration.
+
+The GitHub build environment may not contain files that were automatically injected into Google AI Studio.
+
+Identify any AI Studio-specific generated configuration.
+
+Make the build reproducible outside AI Studio.
+
+Do not generate fake Firebase project identifiers simply to make the APK compile.
+
+If a configuration file is required, provide a supported mechanism to supply it using approved configuration variables or GitHub Secrets where appropriate.
+
+Explain which configuration values are normal client identifiers and which are sensitive credentials.
+
+Never expose:
+
+- Firebase service-account private keys.
+- Production signing passwords.
+- Private Gemini API credentials.
+- App Check debug tokens.
+- Administrative backend credentials.
+
+A successfully compiled APK must connect to the intended CollTalk testing backend.
+
+Separate development and production configurations.
+
+If the necessary Firebase project configuration is missing, provide the exact console steps I must complete.
+
+---
+
+# 11. Fix Android debug signing
+
+Ensure the cloud build produces a correctly signed debug APK.
+
+Inspect the existing signing configuration in app/build.gradle.kts.
+
+Earlier versions of the project referenced a root-level debug.keystore.
+
+Verify whether this file is currently required.
+
+Do not allow the workflow to fail because an AI Studio-specific debug signing file is unavailable.
+
+For ordinary testing, either use:
+
+- Android's standard debug signing configuration.
+- A generated temporary debug keystore.
+- A persistent private testing signing key.
+
+## Persistent testing signing
+
+I want to install new APK versions over existing versions.
+
+If every GitHub Actions run generates a different signing certificate, Android may reject updates because the signatures do not match.
+
+Therefore, implement support for a persistent testing signing certificate.
+
+Use protected GitHub Secrets.
+
+Suggested secret names:
+
+- TEST_KEYSTORE_BASE64
+- TEST_KEYSTORE_PASSWORD
+- TEST_KEY_ALIAS
+- TEST_KEY_PASSWORD
+
+Use a clearly documented configuration approach.
+
+Do not reuse the production upload key for ordinary testing builds.
+
+If the testing secrets are not configured, provide a safe development fallback and clearly warn that updates and Google Sign-In may not work consistently.
+
+Provide exact instructions to create a persistent testing key without requiring Android Studio.
+
+Where possible, use a trusted cloud or local command-line procedure that does not require installing the Android SDK.
+
+Explain the security implications of storing signing material.
+
+Never print the keystore contents or passwords in GitHub Actions logs.
+
+Generate and display the public SHA-1 and SHA-256 certificate fingerprints.
+
+Guide me through registering the appropriate fingerprints in Firebase so that Google Sign-In can work correctly.
+
+---
+
+# 12. Execute automated verification
+
+The previous CollTalk documentation reported:
+
+- Firestore tests: 15/15.
+- Storage tests: 4/4.
+- Cloud Functions tests: 4/4.
+- Android JVM tests: 4/4.
+- Android Lint: Successful.
+- Debug APK build: Successful.
+
+These are historical repository-reported results.
+
+They do not establish the success of the latest GitHub Actions workflow.
+
+Reproduce the relevant tests in the cloud environment.
+
+## Android tests
+
+Execute:
+
+./gradlew :app:testDebugUnitTest
+
+## Android Lint
+
+Execute:
+
+./gradlew :app:lintDebug
+
+## Firebase security tests
+
+Inspect firebase.json and existing test scripts.
+
+Install compatible Node.js and Firebase CLI versions.
+
+Install dependencies using lockfiles where available.
+
+Configure required emulator services.
+
+Execute the existing Firestore and Storage security test suites.
+
+## Cloud Functions tests
+
+Install the functions module dependencies.
+
+Execute the existing Cloud Functions tests.
+
+Verify that the tests use the intended testing or emulator environment.
+
+Do not connect automated destructive tests to the live production database.
+
+## Test reports
+
+Generate downloadable reports for:
+
+- Android unit tests.
+- Android Lint.
+- Firestore security tests.
+- Storage security tests.
+- Cloud Functions tests.
+
+Use actual observed results.
+
+Do not modify security rules merely to bypass a failing security test.
+
+Correct the underlying authorization or implementation problem.
+
+---
+
+# 13. Generate the actual downloadable APK
+
+This is the most important deliverable.
+
+After successful Android compilation, verify that the following file exists:
+
+app/build/outputs/apk/debug/app-debug.apk
+
+Rename or copy the final downloadable artifact as:
+
+CollTalk-debug.apk
+
+Do not create a text file or placeholder with an APK extension.
+
+Verify:
+
+- The file exists.
+- The file is non-empty.
+- The file is a valid Android APK.
+- The file is correctly signed.
+- The application ID is correct.
+- The application version is correct.
+- The minimum Android SDK is correct.
+- The target Android SDK is correct.
+- The source commit matches the intended build.
+
+Use supported APK verification tools.
+
+Calculate the APK SHA-256 checksum.
+
+Generate:
+
+build-info.txt
+
+Include:
+
+- Application name.
+- Application version.
+- Version code.
+- Application ID.
+- Build type.
+- Source commit SHA.
+- Workflow run ID.
+- Build date.
+- APK filename.
+- APK size in bytes.
+- APK SHA-256.
+- Signing certificate SHA-1.
+- Signing certificate SHA-256.
+- Test results.
+- Known limitations.
+- Production readiness status.
+
+Do not copy the checksum from an older build.
+
+Calculate it from the newly generated APK.
+
+---
+
+# 14. Upload artifacts to GitHub Actions
+
+Use the appropriate supported GitHub artifact-upload action.
+
+Artifact name:
+
+CollTalk-Android-Debug
+
+Include:
+
+- CollTalk-debug.apk
+- SHA256SUMS.txt
+- build-info.txt
+
+Set an appropriate artifact retention period.
+
+Make the build easy for a non-developer to download.
+
+When the workflow succeeds, I should be able to:
+
+1. Open the GitHub repository.
+2. Open Actions.
+3. Select CollTalk Cloud APK Build & Verification.
+4. Open the latest successful run.
+5. Scroll to Artifacts.
+6. Download CollTalk-Android-Debug.
+7. Extract the ZIP.
+8. Obtain CollTalk-debug.apk.
+9. Transfer it to my Android phone.
+10. Install CollTalk.
+
+Provide the exact successful workflow URL when available.
+
+Do not provide an invented download URL.
+
+Do not claim the artifact is downloadable unless the upload actually succeeded.
+
+---
+
+# 15. Improve GitHub Actions diagnostics
+
+Make the workflow easier to troubleshoot.
+
+Add separate and clearly named steps:
+
+- Verify JDK.
+- Verify Android SDK.
+- Install Required SDK Packages.
+- Verify Gradle.
+- Validate Firebase Configuration.
+- Configure Debug Signing.
+- Build Android APK.
+- Verify APK.
+- Generate Build Metadata.
+- Upload APK Artifact.
+
+When a failure occurs, preserve relevant non-sensitive build reports.
+
+Upload diagnostic reports when appropriate, even if another job fails.
+
+Do not upload files containing credentials.
+
+Create a GitHub Actions job summary showing:
+
+CollTalk Build Summary
+
+- Commit SHA.
+- Android compilation status.
+- Android unit test status.
+- Lint status.
+- Firebase security test status.
+- Cloud Functions test status.
+- APK availability.
+- APK size.
+- APK checksum.
+- Release eligibility.
+- Remaining issues.
+
+Use actual results.
+
+A failed workflow should identify the precise blocking step.
+
+---
+
+# 16. Push the corrected changes to GitHub
+
+After implementing the corrections, ensure that the changes are actually synchronized with GitHub.
+
+Previous development changes were not immediately visible because they had not been pushed.
+
+Do not stop after modifying files inside Google AI Studio.
+
+Commit and push the corrected source where authorized.
+
+Use a meaningful commit message, for example:
+
+fix(ci): resolve Android cloud build failures and verify APK artifacts
+
+Before pushing:
+
+- Inspect modified files.
+- Check for accidentally exposed credentials.
+- Verify workflow syntax.
+- Verify build configuration.
+- Verify application functionality has been preserved.
+
+After pushing:
+
+- Confirm the latest commit SHA.
+- Confirm the changes are present on GitHub.
+- Confirm that the expected workflow has been triggered.
+
+If Google AI Studio cannot push automatically, provide exact synchronization or commit instructions.
+
+Do not claim a commit was pushed unless it actually appears in GitHub.
+
+---
+
+# 17. Verify the actual GitHub Actions outcome
+
+After the corrections are pushed, inspect the new GitHub Actions run.
+
+Expected new run:
+
+Workflow #4 or a later run.
+
+The goal is not merely to create another workflow run.
+
+The goal is a successful workflow run.
+
+If the new run fails:
+
+1. Retrieve the failed job logs.
+2. Identify the actual error.
+3. Correct the root cause.
+4. Preserve all valid existing work.
+5. Push the correction.
+6. Trigger or guide me through triggering a new run.
+7. Verify the new outcome.
+
+Do not repeat previously unsuccessful changes without evidence.
+
+Do not describe an in-progress run as completed.
+
+Do not claim that all checks passed before the workflow finishes.
+
+If the current environment cannot monitor the external workflow, provide precise instructions for checking its status and sharing the failed logs.
+
+---
+
+# 18. Provide Android phone installation instructions
+
+Once the APK is genuinely available, provide the simplest possible installation method.
+
+I do not have Android Studio.
+
+I do not want to use ADB.
+
+I do not want to configure USB debugging unless absolutely necessary.
+
+Preferred installation process:
+
+1. Open GitHub on my Android phone or laptop.
+2. Download the successful APK artifact.
+3. Extract the ZIP.
+4. Locate CollTalk-debug.apk.
+5. Open the APK on my Android phone.
+6. Allow installation from the trusted file source if prompted.
+7. Install the application.
+8. Open CollTalk.
+9. Revoke unnecessary unknown-app installation permission afterward.
+
+Provide instructions for troubleshooting:
+
+- App not installed.
+- Invalid package.
+- Signing certificate mismatch.
+- Installation blocked.
+- Unsupported Android version.
+- Firebase initialization failure.
+- Google Sign-In failure.
+- Blank screen.
+- Application crash.
+
+Do not recommend disabling device security protections permanently.
+
+---
+
+# 19. Validate the installed CollTalk application
+
+Once I confirm installation, begin physical-device validation.
+
+Use the existing DEVICE_TEST_REPORT.md.
+
+The first testing milestone should be:
+
+- Install CollTalk on Device A.
+- Open the application.
+- Complete onboarding.
+- Authenticate successfully.
+- Create a user profile.
+- Close and reopen the application.
+- Verify that the session persists.
+
+The second testing milestone:
+
+- Install CollTalk on Device B.
+- Create a different account.
+- Search for Account A.
+- Establish a conversation.
+- Send a message.
+- Receive the message on Device A.
+- Reply.
+- Confirm real-time synchronization.
+
+Continue testing:
+
+- Photo sharing.
+- Document sharing.
+- Push notifications.
+- Group chats.
+- Explore content.
+- Social posts.
+- Comments.
+- Communities.
+- Official notices.
+- Project Marketplace.
+- Career Hub.
+- Blocking.
+- Reporting.
+- Account deletion.
+- Offline recovery.
+
+Do not mark these tests as passed until actual results have been observed.
+
+The application must work across multiple phones without my laptop remaining switched on.
+
+---
+
+# 20. Firebase Console configuration guide
+
+The generated APK must be functional, not merely installable.
+
+Provide a detailed, browser-based Firebase configuration guide.
+
+Include:
+
+- Selecting the correct Firebase project.
+- Confirming Android application registration.
+- Confirming the application ID.
+- Enabling appropriate authentication providers.
+- Registering testing signing fingerprints.
+- Registering production signing fingerprints later.
+- Obtaining the required client configuration.
+- Deploying the correct Firestore rules.
+- Deploying Firestore indexes.
+- Enabling Cloud Storage.
+- Deploying Storage security rules.
+- Deploying Cloud Functions.
+- Configuring Cloud Messaging.
+- Configuring App Check.
+- Configuring Firebase AI Logic.
+- Reviewing billing requirements.
+- Configuring usage quotas and budget alerts.
+
+Distinguish:
+
+- Already implemented code.
+- Already deployed services.
+- Services requiring manual configuration.
+- Services requiring billing.
+- Services requiring production approval.
+
+Do not claim Firebase deployment is complete simply because the corresponding dependencies exist.
+
+Do not upgrade billing without my authorization.
+
+---
+
+# 21. Prepare the Google Play signed release workflow
+
+The separate manual production release workflow has already been created.
+
+Inspect and preserve it.
+
+The production release workflow must generate:
+
+- CollTalk-release.apk
+- CollTalk-release.aab
+
+It must be independent of the ordinary debug APK build.
+
+It must require:
+
+- An approved permanent application ID.
+- Secure production upload signing.
+- Passing required security checks.
+- Appropriate production Firebase configuration.
+- Valid production versionCode.
+- Valid production versionName.
+
+Use protected GitHub Secrets.
+
+Existing proposed production secret names:
+
+- UPLOAD_KEYSTORE_BASE64
+- STORE_PASSWORD
+- KEY_PASSWORD
+
+Verify the existing key alias configuration.
+
+If necessary, support:
+
+- KEY_ALIAS
+
+Provide instructions for creating and securing a production upload key without installing Android Studio.
+
+Do not use the development signing key as the production upload key.
+
+Explain:
+
+- Upload key.
+- Google Play App Signing key.
+- Testing signing key.
+- Signing certificate fingerprints.
+- Update compatibility.
+
+Verify the latest Google Play target API requirements before generating the release.
+
+Do not publish to Google Play automatically.
+
+---
+
+# 22. Confirm permanent CollTalk application identity
+
+Earlier project configuration used:
+
+com.aistudio.colltalk.vqxkrm
+
+Proposed production identity:
+
+com.colltalk.app
+
+Do not automatically change this identifier simply because the new name looks cleaner.
+
+Determine:
+
+- Whether the proposed package name is available for the intended Google Play registration.
+- Whether the current Firebase project is registered for the existing package.
+- Whether changing the package affects Google Sign-In.
+- Whether existing app installations would become incompatible.
+- Whether the existing package has already been used in Play Console.
+
+Request my approval before changing the permanent application ID.
+
+Once confirmed, update all relevant configuration consistently.
+
+---
+
+# 23. Google Play internal testing
+
+After producing a functional and securely configured testing APK, prepare the signed Android App Bundle for Google Play.
+
+Guide me through the process entirely through the browser and cloud workflows.
+
+Steps:
+
+1. Create or access Google Play Developer Account.
+2. Complete required identity and account verification.
+3. Create the CollTalk application.
+4. Configure Google Play App Signing.
+5. Generate a signed AAB through GitHub Actions.
+6. Download the AAB.
+7. Upload it to the internal testing track.
+8. Add approved testers.
+9. Generate tester opt-in link.
+10. Install CollTalk through Google Play.
+11. Verify Google Play-signed Firebase Authentication.
+12. Verify application functionality.
+13. Collect feedback.
+14. Resolve defects.
+
+No Android Studio installation should be required.
+
+Do not claim internal testing is complete until an actual release has been created and tested.
+
+---
+
+# 24. Google Play closed testing and public launch
+
+After internal testing, guide me through the applicable closed-testing requirements.
+
+Verify the current Google Play requirements for my developer account.
+
+If applicable, explain the requirement for at least 12 opted-in testers participating continuously for at least 14 days, or any updated requirement in force at submission.
+
+Prepare:
+
+- Tester invitation message.
+- Test instructions.
+- Testing schedule.
+- Feedback collection process.
+- Bug reporting template.
+- Tester participation tracker.
+- Release update process.
+
+Then guide me through:
+
+- Production access application.
+- Store listing.
+- App screenshots.
+- Privacy Policy URL.
+- Functional account deletion URL.
+- Data Safety declaration.
+- Content rating.
+- App access.
+- Target audience.
+- User-generated content policies.
+- Child safety requirements.
+- Production release submission.
+- Review.
+- Public release.
+
+Keep School Bridge and unsupported minor-access functionality disabled until appropriate safety requirements are fully addressed.
+
+Do not fabricate tester participation or policy compliance.
+
+---
+
+# 25. Preserve CollTalk security requirements
+
+Do not weaken application security just to obtain a green GitHub Actions check mark.
+
+Preserve and validate:
+
+- Private user profile protections.
+- Conversation membership authorization.
+- Secure private attachments.
+- Server-approved institutional membership.
+- Official publisher authorization.
+- Restricted community membership.
+- Project application approval.
+- User blocking.
+- Content reporting.
+- Notification privacy.
+- Account deletion.
+- App Check.
+- Trusted Cloud Functions.
+- Secure Firebase rules.
+
+Previously identified privacy and backend reliability issues must remain tracked until resolved and tested.
+
+A working APK is not automatically a production-ready APK.
+
+Use controlled testing environments for development builds.
+
+Production release must remain blocked when critical security requirements are unresolved.
+
+---
+
+# 26. Update production readiness documentation
+
+Update the existing:
+
+- PRODUCTION_READINESS.md
+- SECURITY_AUDIT.md
+- ANDROID_BUILD_GUIDE.md
+- DEVICE_TEST_REPORT.md
+- FIREBASE_SETUP.md
+- PLAY_STORE_RELEASE.md
+- CHANGELOG.md
+
+Create or update:
+
+- CI_FAILURE_ANALYSIS.md
+- GITHUB_ACTIONS_GUIDE.md
+- APK_DOWNLOAD_GUIDE.md
+
+The APK download guide must be written for someone who does not have Android Studio installed.
+
+At the top of PRODUCTION_READINESS.md, maintain the exact 20-milestone tracker.
+
+Current starting status:
+
+Completed or configured: 10/20.
+
+Remaining: 10/20.
+
+Completion percentage: 50%.
+
+For each milestone, include:
+
+- Milestone number.
+- Feature or task.
+- Status.
+- Supporting evidence.
+- Relevant source file.
+- Commit SHA.
+- Actual workflow result.
+- Required next action.
+
+Allowed statuses:
+
+- Implemented.
+- Configured.
+- Build verified.
+- Artifact verified.
+- Device tested.
+- Failed.
+- Pending.
+- Requires developer action.
+- Production ready.
+
+Do not use a single Completed status for everything.
+
+When a workflow is configured but has failed execution, the workflow configuration can be marked complete, but the successful execution milestone must remain incomplete.
+
+---
+
+# 27. Required development progress dashboard
+
+At the beginning and end of your response, display a progress dashboard.
+
+Use:
+
+COLLTALK DEVELOPMENT STATUS
+
+Previous completion: 40%.
+
+Current baseline: 50%.
+
+Completed milestones: 10/20.
+
+Remaining milestones: 10/20.
+
+Current blocker: GitHub Actions workflows failing.
+
+Latest observed commit: cbe25eb.
+
+Latest observed workflow: #3.
+
+Latest observed workflow status: Failed.
+
+APK availability: Unverified.
+
+Physical-device testing: Pending.
+
+Google Play release: Pending.
+
+After performing the work, update these values using actual evidence.
+
+For example, if the cloud build succeeds and the downloadable APK is verified:
+
+Completed milestones: 12/20.
+
+Completion percentage: 60%.
+
+If persistent signing is configured and the APK is successfully installed on my phone:
+
+Completed milestones: 14/20.
+
+Completion percentage: 70%.
+
+Do not mark installation complete until I confirm it.
+
+---
+
+# 28. Final deliverables
+
+Your implementation should produce the following:
+
+## Immediate deliverables
+
+1. Actual GitHub Actions failure analysis.
+2. Corrected existing CI/CD workflows.
+3. Verified Android SDK and JDK configuration.
+4. Corrected Firebase build configuration.
+5. Successful Android debug build.
+6. Actual downloadable CollTalk-debug.apk.
+7. APK signing verification.
+8. APK SHA-256 checksum.
+9. Build metadata.
+10. Successful GitHub Actions workflow link.
+11. Exact APK download instructions.
+12. Android phone installation instructions.
+
+## Secondary deliverables
+
+13. Persistent testing signing configuration.
+14. Firebase Authentication setup guide.
+15. Physical-device testing guide.
+16. Updated security test results.
+17. Updated production readiness tracker.
+
+## Production deliverables
+
+18. Working manual signed release workflow.
+19. Signed release APK.
+20. Signed Android App Bundle.
+21. Google Play internal testing instructions.
+22. Google Play closed testing instructions.
+23. Store listing and policy documentation.
+24. Public launch readiness report.
+
+Only mark deliverables complete when they actually exist and have been verified appropriately.
+
+---
+
+# 29. Strict execution instructions
+
+Do not provide another general development roadmap without implementing changes.
+
+Do not simply redesign the workflow and leave it untested.
+
+Do not add more unnecessary workflows.
+
+Do not recreate CollTalk.
+
+Do not ask me to install Android Studio.
+
+Do not ask me to install Android SDK locally.
+
+Do not ask me to compile the application on my laptop.
+
+Do not replace existing functionality with mock data.
+
+Do not fake successful builds.
+
+Do not fake successful tests.
+
+Do not invent downloadable APK links.
+
+Do not report deployment as complete without evidence.
+
+Do not weaken security rules to obtain passing tests.
+
+Do not expose credentials.
+
+Do not publish a production release without my authorization.
+
+Your highest-priority task is to investigate the actual failed GitHub Actions logs and repair the existing cloud APK build.
+
+After correcting the build, ensure the source changes are pushed to GitHub and verify the actual workflow result wherever your environment permits.
+
+If an external action requires my participation, give me exact step-by-step browser instructions.
+
+If access to GitHub Actions logs is unavailable, state that blocker clearly and tell me precisely which log to provide.
+
+---
+
+# 30. START IMPLEMENTATION NOW
+
+Follow this order:
+
+STEP 1: Inspect latest GitHub repository.
+
+STEP 2: Inspect the failed workflow #3 logs.
+
+STEP 3: Compare with workflow #1 and workflow #2 failures.
+
+STEP 4: Identify the actual root cause.
+
+STEP 5: Fix the relevant project and workflow files.
+
+STEP 6: Validate workflow configuration.
+
+STEP 7: Preserve all existing CollTalk functionality.
+
+STEP 8: Execute available automated tests.
+
+STEP 9: Push the corrected changes to GitHub.
+
+STEP 10: Trigger the cloud APK build where authorized.
+
+STEP 11: Verify actual build success.
+
+STEP 12: Verify that CollTalk-debug.apk exists.
+
+STEP 13: Upload and verify the APK artifact.
+
+STEP 14: Provide the exact successful workflow link.
+
+STEP 15: Guide me through installing CollTalk on my Android phone.
+
+STEP 16: Complete Firebase Authentication configuration.
+
+STEP 17: Begin real two-device testing.
+
+STEP 18: Update the 20-milestone tracker.
+
+STEP 19: Prepare the signed Android App Bundle.
+
+STEP 20: Prepare Google Play internal testing.
+
+My desired outcome is a real working CollTalk application installed on my Android smartphone.
+
+The development process must remain entirely cloud-based through Google AI Studio and GitHub Actions.
+
+Treat this as an actual startup application preparing for public distribution.
+
+Complete the remaining engineering work instead of repeating previously implemented tasks.

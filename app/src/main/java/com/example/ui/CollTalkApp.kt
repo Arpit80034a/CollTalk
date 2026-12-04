@@ -37,10 +37,13 @@ import com.example.data.model.*
 import com.example.data.repository.AiAssistantRepository
 import com.example.data.repository.CollTalkRepository
 import com.example.ui.components.CollTalkLogoMark
+import com.example.ui.components.CollTalkWordmark
 import com.example.ui.components.ThinHairlineDivider
 import com.example.ui.screens.*
 import com.example.ui.theme.CollTalkTheme
 import com.example.ui.theme.LocalCollTalkColors
+import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.ThemePreferences
 import com.example.ui.viewmodel.AiAssistantViewModel
 import com.example.ui.viewmodel.CollTalkUiState
 import com.example.ui.viewmodel.CollTalkViewModel
@@ -67,16 +70,22 @@ sealed interface ActiveOverlay {
     data object AiAssistant : ActiveOverlay
     data object UniversalSearch : ActiveOverlay
     data object Notifications : ActiveOverlay
+    data object AppearanceSettings : ActiveOverlay
 }
 
 @Composable
 fun CollTalkRoot() {
+    val rootContext = LocalContext.current
+    val persistedThemeMode by remember(rootContext) {
+        ThemePreferences.observeThemeMode(rootContext)
+    }.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+
     val currentUser by remember { Firebase.auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
     val user = currentUser
     if (user == null) {
-        CollTalkTheme(themeMode = "system") {
+        CollTalkTheme(themeMode = persistedThemeMode) {
             AuthScreen(onAuthSuccess = {})
         }
         return
@@ -84,6 +93,7 @@ fun CollTalkRoot() {
 
     key(user.uid) {
         val context = LocalContext.current
+        val rootScope = rememberCoroutineScope()
         // Sync FCM device token for authenticated user
         LaunchedEffect(user.uid) {
             FcmTokenManager.syncCurrentToken(context)
@@ -135,7 +145,7 @@ fun CollTalkRoot() {
 
         val uiState by collTalkViewModel.uiState.collectAsStateWithLifecycle()
 
-        CollTalkTheme(themeMode = uiState.profile.themeMode) {
+        CollTalkTheme(themeMode = persistedThemeMode) {
             when {
                 uiState.isLoading -> {
                     Box(
@@ -146,14 +156,20 @@ fun CollTalkRoot() {
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CollTalkLogoMark(size = 64.dp)
-                            CircularProgressIndicator(strokeWidth = 2.5.dp)
+                            CollTalkLogoMark(size = 84.dp)
+                            CollTalkWordmark(fontSize = 28.sp)
                             Text(
-                                text = "Syncing CollTalk...",
+                                text = "Connect. Collaborate. Grow.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = LocalCollTalkColors.current.textSecondary
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.5.dp,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -180,6 +196,13 @@ fun CollTalkRoot() {
                 else -> {
                     CollTalkMainShell(
                         uiState = uiState,
+                        currentThemeMode = persistedThemeMode,
+                        onSelectThemeMode = { mode ->
+                            rootScope.launch {
+                                ThemePreferences.setThemeMode(rootContext, mode)
+                            }
+                            collTalkViewModel.setThemeMode(mode.storageKey)
+                        },
                         collTalkViewModel = collTalkViewModel,
                         aiViewModel = aiViewModel
                     )
@@ -192,6 +215,8 @@ fun CollTalkRoot() {
 @Composable
 private fun CollTalkMainShell(
     uiState: CollTalkUiState,
+    currentThemeMode: ThemeMode,
+    onSelectThemeMode: (ThemeMode) -> Unit,
     collTalkViewModel: CollTalkViewModel,
     aiViewModel: AiAssistantViewModel
 ) {
@@ -462,6 +487,14 @@ private fun CollTalkMainShell(
                             )
                         }
 
+                        ActiveOverlay.AppearanceSettings -> {
+                            AppearanceSettingsScreen(
+                                selectedMode = currentThemeMode,
+                                onSelectMode = onSelectThemeMode,
+                                onBack = { activeOverlay = ActiveOverlay.None }
+                            )
+                        }
+
                         ActiveOverlay.None -> {
                             when (currentTab) {
                                 MainTab.CHATS -> {
@@ -667,8 +700,10 @@ private fun CollTalkMainShell(
                                 MainTab.PROFILE -> {
                                     ProfileScreen(
                                         uiState = uiState,
+                                        currentThemeMode = currentThemeMode,
                                         openSettingsInitially = openProfileSettings,
                                         onSettingsConsumed = { openProfileSettings = false },
+                                        onOpenAppearance = { activeOverlay = ActiveOverlay.AppearanceSettings },
                                         onUpdateProfile = { fullName, username, institution, programme, bio, github, skills ->
                                             collTalkViewModel.updateProfileDetails(
                                                 fullName = fullName,
@@ -683,7 +718,9 @@ private fun CollTalkMainShell(
                                         onUploadProfilePhoto = { uri ->
                                             collTalkViewModel.uploadProfilePhoto(context, uri)
                                         },
-                                        onChangeThemeMode = { collTalkViewModel.setThemeMode(it) },
+                                        onChangeThemeMode = { modeKey ->
+                                            onSelectThemeMode(ThemeMode.fromStorageKey(modeKey))
+                                        },
                                         onSubmitVerification = { email, enrollId ->
                                             collTalkViewModel.submitVerificationRequest(email, enrollId)
                                         },

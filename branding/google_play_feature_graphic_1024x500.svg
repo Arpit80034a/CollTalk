@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 500" width="1024" height="500" fill="none">
+  <defs>
+    <linearGradient id="fg_bg" x1="0" y1="0" x2="1024" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B0F19"/>
+      <stop offset="55%" stop-color="#131836"/>
+      <stop offset="100%" stop-color="#1D1B4B"/>
+    </linearGradient>
+    <radialGradient id="fg_glow_1" cx="220" cy="250" r="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#4F46E5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="fg_glow_2" cx="840" cy="120" r="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#14B8A6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fg_c" x1="16" y1="14" x2="68" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+    <linearGradient id="fg_t" x1="48" y1="47" x2="86" y2="89" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5F3FF"/>
+      <stop offset="100%" stop-color="#C4B5FD"/>
+    </linearGradient>
+    <linearGradient id="fg_wave" x1="0" y1="390" x2="1024" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#4F46E5" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#7C3AED" stop-opacity="0.28"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="500" fill="url(#fg_bg)"/>
+  <circle cx="220" cy="250" r="280" fill="url(#fg_glow_1)"/>
+  <circle cx="840" cy="120" r="260" fill="url(#fg_glow_2)"/>
+
+  <!-- Subtle bottom ambient wave -->
+  <path d="M 0,435 C 240,385 480,475 740,420 C 865,392 955,405 1024,425 L 1024,500 L 0,500 Z" fill="url(#fg_wave)"/>
+
+  <!-- Soft elevated emblem plate -->
+  <rect x="116" y="132" width="212" height="212" rx="48" fill="#151C34" stroke="#4F46E5" stroke-opacity="0.35" stroke-width="2"/>
+
+  <!-- Canonical CT Monogram centered in emblem plate -->
+  <g transform="translate(134, 150) scale(1.76)">
+    <path
+      d="M 69.0,27.5 A 31.5,31.5 0 1 0 58.6,73.7 C 60.2,72.9 61.6,71.8 62.7,70.5 L 61.2,62.0 L 53.6,65.7 C 54.6,65.9 55.3,66.2 55.9,66.5 A 23.5,23.5 0 1 1 62.5,32.2 Z"
+      fill="url(#fg_c)"/>
+    <path
+      d="M 49.0,47.5 L 88.0,47.5 L 86.2,54.8 L 74.2,54.8 L 74.2,88.5 L 66.5,88.5 L 66.5,54.8 L 47.2,54.8 Z"
+      fill="url(#fg_t)"/>
+  </g>
+
+  <!-- Wordmark + Tagline -->
+  <text x="380" y="254" font-family="Inter, DejaVu Sans, sans-serif" font-size="92" font-weight="700" letter-spacing="-2">
+    <tspan fill="#F9FAFB">Coll</tspan><tspan fill="#A5B4FC">Talk</tspan>
+  </text>
+  <text x="384" y="310" font-family="Inter, DejaVu Sans, sans-serif" font-size="30" font-weight="500" fill="#CBD5E1" letter-spacing="1.2">
+    Connect. Collaborate. Grow.
+  </text>
+
+  <!-- Minimal capability pills -->
+  <rect x="384" y="344" width="166" height="38" rx="19" fill="#1E293B" stroke="#334155" stroke-width="1.2"/>
+  <text x="467" y="369" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="600" fill="#E2E8F0">Campus Chats</text>
+
+  <rect x="564" y="344" width="152" height="38" rx="19" fill="#1E293B" stroke="#334155" stroke-width="1.2"/>
+  <text x="640" y="369" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="600" fill="#E2E8F0">Projects</text>
+
+  <rect x="730" y="344" width="174" height="38" rx="19" fill="#133B39" stroke="#14B8A6" stroke-opacity="0.45" stroke-width="1.2"/>
+  <text x="817" y="369" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="600" fill="#5EEAD4">Career Hub</text>
+</svg>

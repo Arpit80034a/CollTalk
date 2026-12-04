@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="ct_c_light" x1="16" y1="14" x2="68" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="48%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="ct_t_light" x1="48" y1="47" x2="86" y2="89" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#312E81"/>
+    </linearGradient>
+  </defs>
+  <!-- Smoothly curved C with subtle inward arrow-like lower tip -->
+  <path
+    d="M 69.0,27.5 A 31.5,31.5 0 1 0 58.6,73.7 C 60.2,72.9 61.6,71.8 62.7,70.5 L 61.2,62.0 L 53.6,65.7 C 54.6,65.9 55.3,66.2 55.9,66.5 A 23.5,23.5 0 1 1 62.5,32.2 Z"
+    fill="url(#ct_c_light)"/>
+  <!-- Clean geometric T extending toward bottom-right -->
+  <path
+    d="M 49.0,47.5 L 88.0,47.5 L 86.2,54.8 L 74.2,54.8 L 74.2,88.5 L 66.5,88.5 L 66.5,54.8 L 47.2,54.8 Z"
+    fill="url(#ct_t_light)"/>
+</svg>

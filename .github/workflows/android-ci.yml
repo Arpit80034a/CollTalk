@@ -8,19 +8,24 @@ on:
   workflow_dispatch:
     inputs:
       build_note:
-        description: "Optional note recorded in build-metadata.txt"
+        description: "Optional note recorded in build-info.txt"
         required: false
         default: "Manual cloud debug APK build"
 
 permissions:
   contents: read
 
+concurrency:
+  group: colltalk-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-debug-apk:
-    name: Build Installable Debug APK
+    name: Build Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
@@ -30,99 +35,214 @@ jobs:
           java-version: 21
           cache: gradle
 
+      - name: Verify JDK
+        run: |
+          java -version
+          javac -version
+
       - name: Set up Android SDK & Command-Line Tools
         uses: android-actions/setup-android@v3
 
-      - name: Accept Android SDK Licenses & Install API 36 Platform + Build Tools
+      - name: Verify Android SDK & Install Required SDK Packages
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36"
-          sdkmanager "platforms;android-36.1" || true
+          set -euo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          test -n "${ANDROID_HOME:-}" || (echo "ERROR: ANDROID_HOME is not set" && exit 1)
+          which sdkmanager || (echo "ERROR: sdkmanager not found on PATH" && exit 1)
 
-      - name: Verify Gradle Wrapper & Executable Permissions
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install \
+            "platform-tools" \
+            "build-tools;36.0.0" \
+            "platforms;android-36" \
+            "platforms;android-36.1"
+
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          echo "Generated local.properties -> sdk.dir=${ANDROID_HOME}"
+          ls -la "${ANDROID_HOME}/platforms" "${ANDROID_HOME}/build-tools"
+
+      - name: Verify Gradle Wrapper
         run: |
-          test -f gradlew || (echo "ERROR: gradlew missing" && exit 1)
-          test -f gradle/wrapper/gradle-wrapper.jar || (echo "ERROR: gradle-wrapper.jar missing" && exit 1)
+          set -euo pipefail
+          test -f gradlew || (echo "ERROR: gradlew missing from repository root" && exit 1)
+          test -f gradle/wrapper/gradle-wrapper.jar || (echo "ERROR: gradle/wrapper/gradle-wrapper.jar missing" && exit 1)
+          test -f gradle/wrapper/gradle-wrapper.properties || (echo "ERROR: gradle/wrapper/gradle-wrapper.properties missing" && exit 1)
+          sed -i 's/\r$//' gradlew
           chmod +x ./gradlew
           ./gradlew --version
 
-      - name: Configure Persistent Testing Signing Keystore (Debug)
+      - name: Validate Firebase Configuration
         env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            echo "Restoring app/google-services.json from GitHub Secret."
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+          fi
+          test -f app/google-services.json || (echo "ERROR: app/google-services.json missing" && exit 1)
+          test -f app/src/main/res/values/firebase_applet_config.xml || (echo "ERROR: firebase_applet_config.xml missing" && exit 1)
+          node -e '
+            const fs = require("fs");
+            const gs = JSON.parse(fs.readFileSync("app/google-services.json", "utf8"));
+            const pkg = gs.client?.[0]?.client_info?.android_client_info?.package_name;
+            if (!gs.project_info?.project_id || !pkg) {
+              console.error("ERROR: Invalid google-services.json structure");
+              process.exit(1);
+            }
+            console.log("Firebase config validated:", gs.project_info.project_id, "package:", pkg);
+          '
+
+      - name: Configure Persistent Testing Signing Certificate
+        id: signing
+        env:
+          TEST_KEYSTORE_BASE64: ${{ secrets.TEST_KEYSTORE_BASE64 }}
+          TEST_KEYSTORE_PASSWORD: ${{ secrets.TEST_KEYSTORE_PASSWORD }}
+          TEST_KEY_ALIAS: ${{ secrets.TEST_KEY_ALIAS }}
+          TEST_KEY_PASSWORD: ${{ secrets.TEST_KEY_PASSWORD }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Restoring persistent testing keystore from protected GitHub Secret."
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
-          elif [ -f debug.keystore.base64 ]; then
-            echo "Restoring workspace debug keystore matching google-services.json SHA-1."
-            base64 --decode debug.keystore.base64 > debug.keystore
-          else
-            echo "Generating fallback debug keystore (register its SHA-1 in Firebase Console for Google Sign-In)."
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android | grep -E "SHA1:|SHA256:" || true
+          set -euo pipefail
+          rm -f debug.keystore
 
-      - name: Assemble Debug APK
+          if [ -n "${TEST_KEYSTORE_BASE64:-}" ]; then
+            echo "Using persistent testing keystore from TEST_KEYSTORE_BASE64 secret."
+            echo "$TEST_KEYSTORE_BASE64" | base64 --decode > /tmp/colltalk-test.keystore
+            SRC_STORE_PASS="${TEST_KEYSTORE_PASSWORD:-android}"
+            SRC_ALIAS="${TEST_KEY_ALIAS:-androiddebugkey}"
+            SRC_KEY_PASS="${TEST_KEY_PASSWORD:-$SRC_STORE_PASS}"
+            keytool -importkeystore \
+              -srckeystore /tmp/colltalk-test.keystore \
+              -srcstorepass "$SRC_STORE_PASS" \
+              -srcalias "$SRC_ALIAS" \
+              -srckeypass "$SRC_KEY_PASS" \
+              -destkeystore debug.keystore \
+              -deststoretype PKCS12 \
+              -deststorepass android \
+              -destalias androiddebugkey \
+              -destkeypass android \
+              -noprompt
+            rm -f /tmp/colltalk-test.keystore
+            echo "signing_source=Persistent Testing Secret (TEST_KEYSTORE_BASE64)" >> "$GITHUB_OUTPUT"
+          elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            echo "Using persistent testing keystore from DEBUG_KEYSTORE_BASE64 secret."
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+            echo "signing_source=Persistent Testing Secret (DEBUG_KEYSTORE_BASE64)" >> "$GITHUB_OUTPUT"
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Restoring project debug keystore from debug.keystore.base64."
+            base64 --decode debug.keystore.base64 > debug.keystore
+            echo "signing_source=Repository debug.keystore.base64 (registered Firebase debug SHA-1)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No persistent keystore found. Generating ephemeral debug keystore — register SHA-1 in Firebase Console for Google Sign-In."
+            keytool -genkey -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=CollTalk Debug,O=CollTalk,C=US"
+            echo "signing_source=Ephemeral fallback debug keystore (reinstall required on future runs)" >> "$GITHUB_OUTPUT"
+          fi
+
+          CERT_INFO=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android)
+          CERT_SHA1=$(echo "$CERT_INFO" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//')
+          CERT_SHA256=$(echo "$CERT_INFO" | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//')
+          echo "Active signing certificate SHA-1:   $CERT_SHA1"
+          echo "Active signing certificate SHA-256: $CERT_SHA256"
+          echo "cert_sha1=${CERT_SHA1}" >> "$GITHUB_OUTPUT"
+          echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Android Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Generate Checksum & Build Metadata
+      - name: Verify APK & Generate Checksums and Build Info
         id: apk_meta
         run: |
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK_PATH" || (echo "ERROR: APK not found at $APK_PATH" && exit 1)
+          set -euo pipefail
+          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$RAW_APK" || (echo "ERROR: Expected APK not found at $RAW_APK" && exit 1)
 
-          APK_BYTES=$(stat -c%s "$APK_PATH")
+          OUT_DIR="build-artifacts/debug"
+          mkdir -p "$OUT_DIR"
+          cp "$RAW_APK" "${OUT_DIR}/CollTalk-debug.apk"
+
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort | tail -n1)
+          if [ -n "$APKSIGNER" ]; then
+            echo "Verifying APK signature with $APKSIGNER"
+            "$APKSIGNER" verify --verbose --print-certs "${OUT_DIR}/CollTalk-debug.apk" | tee "${OUT_DIR}/apk-signature.txt"
+          fi
+
+          APK_BYTES=$(stat -c%s "${OUT_DIR}/CollTalk-debug.apk")
           APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_BYTES/1048576}")
-          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          APK_SHA256=$(sha256sum "${OUT_DIR}/CollTalk-debug.apk" | awk '{print $1}')
           BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           COMMIT_SHA="${GITHUB_SHA}"
+          BRANCH_NAME="${GITHUB_REF_NAME}"
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          APP_ID=$(grep -E 'applicationId\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
 
-          sha256sum "$APK_PATH" > app/build/outputs/apk/debug/app-debug.apk.sha256
-          cat <<EOF > app/build/outputs/apk/debug/build-metadata.txt
+          (cd "$OUT_DIR" && sha256sum CollTalk-debug.apk > SHA256SUMS.txt)
+
+          cat <<EOF > "${OUT_DIR}/build-info.txt"
+          CollTalk Android Debug Build
+          ============================
           Artifact Name: CollTalk-Android-Debug
-          APK File: app/build/outputs/apk/debug/app-debug.apk
+          APK Filename: CollTalk-debug.apk
+          Application ID: ${APP_ID}
           Version: ${VERSION_NAME} (versionCode ${VERSION_CODE})
+          Branch: ${BRANCH_NAME}
           Commit SHA: ${COMMIT_SHA}
+          Workflow Run: #${GITHUB_RUN_NUMBER} (${GITHUB_RUN_ID})
           Build Date (UTC): ${BUILD_DATE}
-          Size: ${APK_BYTES} bytes (${APK_MB} MiB)
-          SHA-256: ${APK_SHA256}
-          Note: ${{ github.event.inputs.build_note || 'Automated build on push/PR' }}
+          File Size: ${APK_BYTES} bytes (${APK_MB} MiB)
+          APK SHA-256: ${APK_SHA256}
+          Signing Source: ${{ steps.signing.outputs.signing_source }}
+          Signing Cert SHA-1: ${{ steps.signing.outputs.cert_sha1 }}
+          Signing Cert SHA-256: ${{ steps.signing.outputs.cert_sha256 }}
+          Build Note: ${{ github.event.inputs.build_note || 'Automated build on push/PR' }}
           EOF
 
           {
-            echo "## CollTalk Debug APK Built Successfully"
+            echo "## CollTalk Build Summary"
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
-            echo "| **Artifact Name** | \`CollTalk-Android-Debug\` |"
-            echo "| **APK File** | \`app/build/outputs/apk/debug/app-debug.apk\` |"
+            echo "| **Application** | CollTalk (\`${APP_ID}\`) |"
             echo "| **Version** | \`${VERSION_NAME}\` (code \`${VERSION_CODE}\`) |"
-            echo "| **Commit** | \`${COMMIT_SHA}\` |"
-            echo "| **Build Date (UTC)** | \`${BUILD_DATE}\` |"
-            echo "| **File Size** | \`${APK_BYTES}\` bytes (\`${APK_MB} MiB\`) |"
-            echo "| **SHA-256** | \`${APK_SHA256}\` |"
+            echo "| **Branch** | \`${BRANCH_NAME}\` |"
+            echo "| **Commit SHA** | \`${COMMIT_SHA}\` |"
+            echo "| **Build Timestamp (UTC)** | \`${BUILD_DATE}\` |"
+            echo "| **APK File** | \`CollTalk-debug.apk\` |"
+            echo "| **APK Size** | \`${APK_BYTES}\` bytes (\`${APK_MB} MiB\`) |"
+            echo "| **APK SHA-256** | \`${APK_SHA256}\` |"
+            echo "| **Signing Certificate** | ${{ steps.signing.outputs.signing_source }} |"
+            echo "| **Cert SHA-1** | \`${{ steps.signing.outputs.cert_sha1 }}\` |"
+            echo "| **Artifact Name** | \`CollTalk-Android-Debug\` |"
             echo ""
-            echo "> **Important:** Check that the **Android Unit Tests & Lint** and **Firebase Security Tests** jobs also passed before treating this build as validated for testing."
+            echo "> **Notice:** Confirm that **Android Unit Tests**, **Android Lint**, **Firebase Security Tests**, and **Cloud Functions & Config Tests** also passed before treating this APK as validated."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Downloadable Debug APK Artifact
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: CollTalk-Android-Debug
           path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/debug/app-debug.apk.sha256
-            app/build/outputs/apk/debug/build-metadata.txt
+            build-artifacts/debug/CollTalk-debug.apk
+            build-artifacts/debug/SHA256SUMS.txt
+            build-artifacts/debug/build-info.txt
           retention-days: 30
           if-no-files-found: error
 
-  android-tests-and-lint:
-    name: Android Unit Tests & Lint
+  android-unit-tests:
+    name: Android Unit Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
@@ -135,44 +255,105 @@ jobs:
       - name: Set up Android SDK & Command-Line Tools
         uses: android-actions/setup-android@v3
 
-      - name: Accept Android SDK Licenses & Install API 36 Platform + Build Tools
+      - name: Install Required Android SDK Packages
         run: |
+          set -euo pipefail
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36"
-          sdkmanager "platforms;android-36.1" || true
+          sdkmanager --install \
+            "platform-tools" \
+            "build-tools;36.0.0" \
+            "platforms;android-36" \
+            "platforms;android-36.1"
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
 
       - name: Restore Debug Keystore & Prepare Wrapper
         run: |
+          set -euo pipefail
+          sed -i 's/\r$//' gradlew
           chmod +x ./gradlew
           if [ -f debug.keystore.base64 ]; then
             base64 --decode debug.keystore.base64 > debug.keystore
           else
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=CollTalk Debug,O=CollTalk,C=US"
           fi
 
       - name: Run Android JVM Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.CollTalkProductionModelsTest" --tests "com.example.ExampleUnitTest" --no-daemon
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.example.CollTalkProductionModelsTest" \
+            --tests "com.example.ExampleUnitTest" \
+            --tests "com.example.ThemeModeTest" \
+            --no-daemon --stacktrace
 
-      - name: Run Android Lint
-        run: ./gradlew :app:lintDebug --no-daemon
-
-      - name: Upload Unit Test & Lint Reports
+      - name: Upload Unit Test Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: CollTalk-Android-Reports
+          name: CollTalk-Unit-Test-Reports
           path: |
             app/build/test-results/testDebugUnitTest/
             app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14
+
+  android-lint:
+    name: Android Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Set up Android SDK & Command-Line Tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install Required Android SDK Packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install \
+            "platform-tools" \
+            "build-tools;36.0.0" \
+            "platforms;android-36" \
+            "platforms;android-36.1"
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+
+      - name: Restore Debug Keystore & Prepare Wrapper
+        run: |
+          set -euo pipefail
+          sed -i 's/\r$//' gradlew
+          chmod +x ./gradlew
+          if [ -f debug.keystore.base64 ]; then
+            base64 --decode debug.keystore.base64 > debug.keystore
+          else
+            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=CollTalk Debug,O=CollTalk,C=US"
+          fi
+
+      - name: Run Android Lint
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
+
+      - name: Upload Lint Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CollTalk-Android-Lint-Report
+          path: |
             app/build/reports/lint-results-debug.html
             app/build/reports/lint-results-debug.xml
           retention-days: 14
 
   firebase-security-tests:
-    name: Firebase Security Rules, Functions & Config Tests
+    name: Firebase Security Tests (Firestore & Storage Rules)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Set up Node.js 22
@@ -186,26 +367,61 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Cache Firebase Emulator Binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ runner.os }}-v1
+
       - name: Install Test Dependencies & Firebase CLI
         run: |
           npm install
-          npm install --prefix functions
           npm install -g firebase-tools
+          firebase --version
 
-      - name: Run Firestore, Storage, Cloud Functions & Config Security Suites
+      - name: Run Firestore & Storage Security Rule Suites
         run: |
           set -o pipefail
           firebase emulators:exec --only firestore,storage --project demo-no-project \
-            "node --test --test-reporter=spec firestore.test.js && \
-             node --test --test-reporter=spec storage.test.js && \
-             node --test --test-reporter=spec functions.test.js && \
-             node --test --test-reporter=spec config.test.js" \
-            | tee security-test-results.txt
+            "node --test --test-reporter=spec firestore.test.js && node --test --test-reporter=spec storage.test.js" \
+            | tee firebase-security-results.txt
 
-      - name: Upload Security Test Report
+      - name: Upload Firebase Security Report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: CollTalk-Security-Reports
-          path: security-test-results.txt
+          name: CollTalk-Firebase-Security-Report
+          path: firebase-security-results.txt
+          retention-days: 14
+
+  cloud-functions-tests:
+    name: Cloud Functions & Config Consistency Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Cloud Functions Dependencies
+        run: npm install --prefix functions
+
+      - name: Run Cloud Functions & Config Tests
+        run: |
+          set -o pipefail
+          (
+            node --test --test-reporter=spec functions.test.js
+            node --test --test-reporter=spec config.test.js
+          ) | tee cloud-functions-results.txt
+
+      - name: Upload Cloud Functions Test Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CollTalk-Cloud-Functions-Report
+          path: cloud-functions-results.txt
           retention-days: 14

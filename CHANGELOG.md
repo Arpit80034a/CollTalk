@@ -2,6 +2,22 @@
 
 All notable changes to **CollTalk** are documented in this file.
 
+## [1.0.0-rc.3] — 2026-12-04 (Custom CT Brand Identity, Adaptive System Themes & CI/CD Hardening)
+
+### Brand Identity & Visual Assets
+- **Custom CT Monogram Logo & Google Play Exports (`/branding/`):** Created geometric CT monogram SVGs (`primary`, `light`, `dark`, `monochrome`), 1024×1024 PNGs (`transparent`, `light`, `dark`, `monochrome`), 512×512 Google Play Store icon, and 1024×500 Google Play Feature Graphic with `CollTalk` wordmark and `Connect. Collaborate. Grow.` tagline.
+- **Android Adaptive, Monochrome, Notification & Splash Icons:** Replaced legacy launcher assets across all 5 density mipmaps, added Android 13+ monochrome themed icon (`ic_launcher_monochrome.xml`), monochrome status-bar notification icon (`ic_notification_colltalk.xml`), and Android 12+ Light/Dark splash screen themes (`values/themes.xml`, `values-night/themes.xml`, `values-v31/themes.xml`, `values-night-v31/themes.xml`).
+- **CollTalk Brand Components (`CollTalkComponents.kt`):** Added adaptive `CollTalkLogoMark`, two-tone `CollTalkWordmark` (`Coll` charcoal/soft-white + `Talk` indigo/lavender), and `CollTalkBrandLockup` integrated across Splash, Login, Chats header, and Appearance live preview.
+
+### Adaptive Theme System & Appearance Settings
+- **Material 3 Theme Architecture (`ui/theme/`):** Implemented centralized `ThemeMode` (`SYSTEM`, `LIGHT`, `DARK`), `ThemePreferences` (Android DataStore persistence defaulting to `System Default`), refined brand palette (`#4F46E5`, `#7C3AED`, `#14B8A6`, `#111827`, `#0B0F19`, `#F3F4F8`, `#FFFFFF`), dynamic system status/navigation bar contrast, and dark-mode audit across all screens including high-contrast incoming chat sender colors.
+- **Appearance Settings Screen (`Profile → Settings → Appearance`):** Added `AppearanceSettingsScreen.kt` with System Default (diagonal split), Light, and Dark interactive preview cards plus an embedded Live Theme Preview of CollTalk Chats.
+- **Theme Unit Tests (`ThemeModeTest.kt`):** Added 3 JVM unit tests verifying `System Default` fallback, case-insensitive parsing, and storage keys/labels (**7 / 7** Android JVM unit tests passing).
+
+### CI/CD Hardening & Release Documentation
+- **5-Job Diagnostic CI Workflow (`.github/workflows/android-ci.yml`):** Separated `build-debug-apk`, `android-unit-tests`, `android-lint`, `firebase-security-tests`, and `cloud-functions-tests`; enforced strict SDK `platforms;android-36.1` + `build-tools;36.0.0` installation, dynamic `local.properties`, CRLF-safe `gradlew`, Firebase config validation, persistent `TEST_KEYSTORE_BASE64` support, `apksigner verify`, and `CollTalk-debug.apk` / `SHA256SUMS.txt` / `build-info.txt` packaging inside `CollTalk-Android-Debug`.
+- **New Guides & Updated Readiness Tracker:** Added `CI_FAILURE_ANALYSIS.md`, `GITHUB_ACTIONS_GUIDE.md`, and `APK_DOWNLOAD_GUIDE.md`; updated `PRODUCTION_READINESS.md` with the 20-milestone tracker (`10/20 = 50%`) and separate Branding & Adaptive Theme checklist; reproduced fresh Debug APK (`33,792,654` bytes, SHA-256 `4ec92c6035f97f7067e542a5c001462206d2eba90ae618ac58ef9f7f477a3b84`), **7 / 7** JVM tests, **0** Lint errors, and **34 / 34** Firebase/Node tests.
+
 ## [1.0.0-rc.2] — 2026-12-04 (Security Hardening, Cloud Functions Reliability & Zero-Local-SDK Cloud APK CI)
 
 ### Security & Privacy Hardening

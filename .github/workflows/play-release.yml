@@ -50,9 +50,10 @@ jobs:
       - uses: android-actions/setup-android@v3
       - name: Install Android SDK 36 Platform & Build Tools
         run: |
+          set -euo pipefail
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36"
-          sdkmanager "platforms;android-36.1" || true
+          sdkmanager --install "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1"
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
 
       - name: Decode Protected Upload Keystore
         env:
@@ -72,8 +73,10 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          sed -i 's/\r$//' gradlew
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --tests "com.example.CollTalkProductionModelsTest" --tests "com.example.ExampleUnitTest" --no-daemon
+          ./gradlew :app:testDebugUnitTest --tests "com.example.CollTalkProductionModelsTest" --tests "com.example.ExampleUnitTest" --tests "com.example.ThemeModeTest" --no-daemon
           ./gradlew :app:lintDebug --no-daemon
           ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
 

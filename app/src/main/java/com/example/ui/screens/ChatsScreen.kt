@@ -90,10 +90,9 @@ fun ChatsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "CollTalk",
-                    style = MaterialTheme.typography.headlineLarge.copy(fontSize = 25.sp),
-                    color = MaterialTheme.colorScheme.primary
+                CollTalkBrandLockup(
+                    logoSize = 30.dp,
+                    fontSize = 23.sp
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {

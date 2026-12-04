@@ -1,7 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,106 +15,123 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.model.DataOrigin
 import com.example.data.model.VerificationTier
-import com.example.ui.theme.BrandPrimary
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.LocalCollTalkColors
 
 /**
- * Original CollTalk Logo Mark: Graduation mortarboard inside a clean rounded speech bubble.
+ * Adaptive CollTalk CT Monogram Logo Mark.
+ * Automatically switches between Light, Dark, and Monochrome variants while preserving identical CT geometry.
  */
 @Composable
 fun CollTalkLogoMark(
     size: Dp = 44.dp,
-    containerColor: Color = BrandPrimary,
-    symbolColor: Color = Color.White,
+    modifier: Modifier = Modifier,
+    forceDark: Boolean? = null,
+    monochromeTint: Color? = null,
+    showContainer: Boolean = false
+) {
+    val ext = LocalCollTalkColors.current
+    val useDark = forceDark ?: ext.isDark
+
+    val drawableRes = when {
+        monochromeTint != null -> R.drawable.ic_notification_colltalk
+        useDark -> R.drawable.ic_colltalk_logo_dark
+        else -> R.drawable.ic_colltalk_logo_light
+    }
+
+    if (showContainer) {
+        val bg = if (useDark) Color(0xFF151C34) else Color.White
+        val border = if (useDark) Color(0xFF2B3554) else Color(0xFFE5E7EB)
+        Surface(
+            modifier = modifier.size(size),
+            shape = RoundedCornerShape(size * 0.26f),
+            color = bg,
+            border = BorderStroke(0.9.dp, border),
+            tonalElevation = if (useDark) 2.dp else 0.dp
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(size * 0.14f),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = drawableRes),
+                    contentDescription = "CollTalk CT logo",
+                    colorFilter = monochromeTint?.let { ColorFilter.tint(it) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    } else {
+        Image(
+            painter = painterResource(id = drawableRes),
+            contentDescription = "CollTalk CT logo",
+            colorFilter = monochromeTint?.let { ColorFilter.tint(it) },
+            modifier = modifier.size(size)
+        )
+    }
+}
+
+/**
+ * Two-tone typographic CollTalk wordmark:
+ * Light mode: "Coll" deep charcoal + "Talk" primary indigo.
+ * Dark mode: "Coll" soft white + "Talk" light lavender.
+ */
+@Composable
+fun CollTalkWordmark(
+    fontSize: TextUnit = 24.sp,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * 0.26f))
-            .background(containerColor),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(size * 0.18f)) {
-            val w = this.size.width
-            val h = this.size.height
-            val strokeW = w * 0.095f
-
-            // Speech bubble outline with bottom-left tail
-            val bubblePath = Path().apply {
-                val left = w * 0.08f
-                val top = h * 0.12f
-                val right = w * 0.92f
-                val bottom = h * 0.76f
-                val r = w * 0.16f
-
-                moveTo(left + r, top)
-                lineTo(right - r, top)
-                quadraticTo(right, top, right, top + r)
-                lineTo(right, bottom - r)
-                quadraticTo(right, bottom, right - r, bottom)
-                lineTo(left + w * 0.34f, bottom)
-                lineTo(left + w * 0.16f, h * 0.92f)
-                lineTo(left + w * 0.18f, bottom)
-                lineTo(left + r, bottom)
-                quadraticTo(left, bottom, left, bottom - r)
-                lineTo(left, top + r)
-                quadraticTo(left, top, left + r, top)
-                close()
-            }
-            drawPath(
-                path = bubblePath,
-                color = symbolColor,
-                style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-
-            // Graduation cap diamond
-            val capTop = Path().apply {
-                moveTo(w * 0.50f, h * 0.27f)
-                lineTo(w * 0.76f, h * 0.40f)
-                lineTo(w * 0.50f, h * 0.52f)
-                lineTo(w * 0.24f, h * 0.40f)
-                close()
-            }
-            drawPath(path = capTop, color = symbolColor)
-
-            // Cap skull base
-            val capBase = Path().apply {
-                moveTo(w * 0.35f, h * 0.48f)
-                lineTo(w * 0.35f, h * 0.59f)
-                quadraticTo(w * 0.50f, h * 0.67f, w * 0.65f, h * 0.59f)
-                lineTo(w * 0.65f, h * 0.48f)
-                lineTo(w * 0.50f, h * 0.56f)
-                close()
-            }
-            drawPath(path = capBase, color = symbolColor)
-
-            // Tassel
-            drawLine(
-                color = symbolColor,
-                start = Offset(w * 0.72f, h * 0.42f),
-                end = Offset(w * 0.72f, h * 0.60f),
-                strokeWidth = w * 0.045f,
-                cap = StrokeCap.Round
-            )
+    val ext = LocalCollTalkColors.current
+    val wordmark = buildAnnotatedString {
+        withStyle(SpanStyle(color = ext.wordmarkColl, fontWeight = FontWeight.Bold)) {
+            append("Coll")
         }
+        withStyle(SpanStyle(color = ext.wordmarkTalk, fontWeight = FontWeight.Bold)) {
+            append("Talk")
+        }
+    }
+    Text(
+        text = wordmark,
+        fontFamily = DisplayFontFamily,
+        fontSize = fontSize,
+        letterSpacing = (-0.45).sp,
+        maxLines = 1,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun CollTalkBrandLockup(
+    logoSize: Dp = 30.dp,
+    fontSize: TextUnit = 23.sp,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        CollTalkLogoMark(size = logoSize)
+        CollTalkWordmark(fontSize = fontSize)
     }
 }
 
@@ -195,9 +212,9 @@ fun ChatAvatarBadge(
     }
     val iconColor = when (avatarTag) {
         "briefcase", "layers", "hub", "school" -> MaterialTheme.colorScheme.primary
-        "group", "code" -> Color(0xFF0F766E)
-        "person" -> Color(0xFF9D174D)
-        "robot" -> Color(0xFFC2410C)
+        "group", "code" -> if (ext.isDark) Color(0xFF5EEAD4) else Color(0xFF0F766E)
+        "person" -> if (ext.isDark) Color(0xFFF472B6) else Color(0xFF9D174D)
+        "robot" -> if (ext.isDark) Color(0xFFFB923C) else Color(0xFFC2410C)
         "vision" -> ext.tealAccent
         else -> MaterialTheme.colorScheme.primary
     }
@@ -226,7 +243,7 @@ fun ChatAvatarBadge(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (ext.isDark) iconColor.copy(alpha = 0.95f) else iconColor,
+                tint = iconColor,
                 modifier = Modifier.size(size * 0.46f)
             )
         }
@@ -294,7 +311,7 @@ fun CollTalkFilterChip(
 ) {
     val ext = LocalCollTalkColors.current
     val bg = if (selected) MaterialTheme.colorScheme.primary else ext.chipUnselected
-    val fg = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+    val fg = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
 
     Surface(
         modifier = modifier

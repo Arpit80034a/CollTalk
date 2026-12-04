@@ -2,9 +2,7 @@ package com.example.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -14,7 +12,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
 @Immutable
@@ -34,10 +31,13 @@ data class CollTalkExtendedColors(
     val success: Color,
     val warning: Color,
     val error: Color,
-    val chipUnselected: Color
+    val chipUnselected: Color,
+    val wordmarkColl: Color,
+    val wordmarkTalk: Color,
+    val elevatedSurface: Color
 )
 
-private val LightExtendedColors = CollTalkExtendedColors(
+val LightExtendedColors = CollTalkExtendedColors(
     isDark = false,
     primarySoft = BrandPrimaryLight,
     secondaryBackground = LightSecondaryBackground,
@@ -53,12 +53,15 @@ private val LightExtendedColors = CollTalkExtendedColors(
     success = SemanticSuccess,
     warning = SemanticWarning,
     error = SemanticError,
-    chipUnselected = LightSurfaceVariant
+    chipUnselected = LightSurfaceVariant,
+    wordmarkColl = BrandCharcoal,
+    wordmarkTalk = BrandPrimary,
+    elevatedSurface = LightBackground
 )
 
-private val DarkExtendedColors = CollTalkExtendedColors(
+val DarkExtendedColors = CollTalkExtendedColors(
     isDark = true,
-    primarySoft = Color(0xFF232158),
+    primarySoft = Color(0xFF232255),
     secondaryBackground = DarkSurface,
     divider = DarkBorder,
     textSecondary = DarkTextSecondary,
@@ -72,12 +75,15 @@ private val DarkExtendedColors = CollTalkExtendedColors(
     success = Color(0xFF22C55E),
     warning = SemanticWarning,
     error = Color(0xFFF87171),
-    chipUnselected = DarkSurfaceElevated
+    chipUnselected = DarkSurfaceVariant,
+    wordmarkColl = Color(0xFFF9FAFB),
+    wordmarkTalk = BrandLavender,
+    elevatedSurface = DarkSurfaceElevated
 )
 
 val LocalCollTalkColors = staticCompositionLocalOf { LightExtendedColors }
 
-private val CollTalkLightColorScheme = lightColorScheme(
+val CollTalkLightColorScheme = lightColorScheme(
     primary = BrandPrimary,
     onPrimary = Color.White,
     primaryContainer = BrandPrimaryLight,
@@ -86,69 +92,77 @@ private val CollTalkLightColorScheme = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = BrandSecondaryTealSoft,
     onSecondaryContainer = Color(0xFF0F766E),
+    tertiary = BrandViolet,
+    onTertiary = Color.White,
     background = LightBackground,
     onBackground = LightTextPrimary,
     surface = LightBackground,
     onSurface = LightTextPrimary,
     surfaceVariant = LightSecondaryBackground,
     onSurfaceVariant = LightTextSecondary,
+    surfaceContainerLow = LightSecondaryBackground,
+    surfaceContainer = LightSecondaryBackground,
+    surfaceContainerHigh = LightSurfaceVariant,
     outline = LightBorder,
-    outlineVariant = Color(0xFFF0F1F5),
+    outlineVariant = Color(0xFFECEEF4),
     error = SemanticError,
     onError = Color.White
 )
 
-private val CollTalkDarkColorScheme = darkColorScheme(
-    primary = Color(0xFF7B74FF),
+val CollTalkDarkColorScheme = darkColorScheme(
+    primary = BrandLavenderBright,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF272462),
-    onPrimaryContainer = Color(0xFFE0DEFF),
+    primaryContainer = Color(0xFF25235A),
+    onPrimaryContainer = Color(0xFFE0E7FF),
     secondary = BrandSecondaryTeal,
     onSecondary = DarkBackground,
     secondaryContainer = Color(0xFF133B39),
     onSecondaryContainer = Color(0xFF5EEAD4),
+    tertiary = Color(0xFFA78BFA),
+    onTertiary = DarkBackground,
     background = DarkBackground,
     onBackground = DarkTextPrimary,
     surface = DarkSurface,
     onSurface = DarkTextPrimary,
     surfaceVariant = DarkSurfaceElevated,
     onSurfaceVariant = DarkTextSecondary,
+    surfaceContainerLow = DarkSurface,
+    surfaceContainer = DarkSurfaceElevated,
+    surfaceContainerHigh = DarkSurfaceVariant,
     outline = DarkBorder,
-    outlineVariant = Color(0xFF1F2738),
+    outlineVariant = Color(0xFF1E273B),
     error = Color(0xFFF87171),
     onError = DarkBackground
 )
 
-private val CollTalkShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp)
-)
+@Composable
+fun resolveDarkTheme(themeMode: ThemeMode): Boolean {
+    val systemDark = isSystemInDarkTheme()
+    return when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+}
 
 @Composable
 fun CollTalkTheme(
-    themeMode: String = "system",
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    updateSystemBars: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val systemDark = isSystemInDarkTheme()
-    val useDark = when (themeMode) {
-        "dark" -> true
-        "light" -> false
-        else -> systemDark
-    }
-
+    val useDark = resolveDarkTheme(themeMode)
     val colorScheme = if (useDark) CollTalkDarkColorScheme else CollTalkLightColorScheme
     val extendedColors = if (useDark) DarkExtendedColors else LightExtendedColors
 
     val view = LocalView.current
-    if (!view.isInEditMode) {
+    if (updateSystemBars && !view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !useDark
-                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !useDark
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !useDark
+                controller.isAppearanceLightNavigationBars = !useDark
             }
         }
     }
@@ -161,4 +175,16 @@ fun CollTalkTheme(
             content = content
         )
     }
+}
+
+@Composable
+fun CollTalkTheme(
+    themeMode: String,
+    content: @Composable () -> Unit
+) {
+    CollTalkTheme(
+        themeMode = ThemeMode.fromStorageKey(themeMode),
+        updateSystemBars = true,
+        content = content
+    )
 }
