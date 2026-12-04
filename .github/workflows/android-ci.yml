@@ -51,8 +51,8 @@ jobs:
           test -n "${ANDROID_HOME:-}" || (echo "ERROR: ANDROID_HOME is not set" && exit 1)
           which sdkmanager || (echo "ERROR: sdkmanager not found on PATH" && exit 1)
 
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install \
+          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses > /dev/null 2>&1 || true
+          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --install \
             "platform-tools" \
             "build-tools;36.0.0" \
             "platforms;android-36" \
@@ -258,8 +258,8 @@ jobs:
       - name: Install Required Android SDK Packages
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install \
+          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses > /dev/null 2>&1 || true
+          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --install \
             "platform-tools" \
             "build-tools;36.0.0" \
             "platforms;android-36" \
@@ -316,8 +316,8 @@ jobs:
       - name: Install Required Android SDK Packages
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install \
+          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses > /dev/null 2>&1 || true
+          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --install \
             "platform-tools" \
             "build-tools;36.0.0" \
             "platforms;android-36" \

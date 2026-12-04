@@ -54,8 +54,8 @@ jobs:
       - name: Install Android SDK 36 Platform & Build Tools
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1"
+          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses > /dev/null 2>&1 || true
+          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --install "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1"
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
 
       - name: Restore Testing Keystore & Build APK
