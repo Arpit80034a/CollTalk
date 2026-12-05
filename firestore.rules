@@ -826,14 +826,19 @@ service cloud.firestore {
           'status', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'conversationId', 'type', 'title', 'createdBy', 'memberIds',
+          'conversationId', 'type', 'title', 'description', 'avatarUrl', 'createdBy', 'memberIds',
           'institutionId', 'communityId', 'lastMessageAt', 'lastMessagePreview',
-          'lastMessageSenderId', 'pinnedMessageText', 'status', 'createdAt', 'updatedAt'
+          'lastMessageSenderId', 'pinnedMessageText', 'pinnedMessageId',
+          'allowMemberInvites', 'discussionEnabled', 'status', 'createdAt', 'updatedAt'
         ]) &&
         incoming().conversationId == conversationId &&
         incoming().createdBy == uid() &&
         incoming().type in ['direct', 'group', 'channel', 'community'] &&
         incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 120 &&
+        (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 300)) &&
+        (!('avatarUrl' in incoming()) || (incoming().avatarUrl is string && incoming().avatarUrl.size() <= 500)) &&
+        (!('allowMemberInvites' in incoming()) || incoming().allowMemberInvites is bool) &&
+        (!('discussionEnabled' in incoming()) || incoming().discussionEnabled is bool) &&
         isValidMemberIdsList(incoming().memberIds) &&
         uid() in incoming().memberIds &&
         // Direct conversation invariants: exact deterministic ID, 2 distinct sorted members, unblocked, messagingAvailability allowed
@@ -876,14 +881,17 @@ service cloud.firestore {
             incoming().lastMessagePreview is string && incoming().lastMessagePreview.size() <= 160 &&
             (!('lastMessageAt' in incoming()) || (incoming().lastMessageAt is timestamp && incoming().lastMessageAt <= request.time))
           ) ||
-          // Active conversation admin can update title, pinnedMessageText, status, or non-direct memberIds
+          // Active conversation admin can update title, description, avatarUrl, pinnedMessage, permissions, status, or non-direct memberIds
           (
             isActiveConversationAdmin(conversationId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'memberIds', 'pinnedMessageText', 'status',
+              'title', 'description', 'avatarUrl', 'memberIds', 'pinnedMessageText', 'pinnedMessageId',
+              'allowMemberInvites', 'discussionEnabled', 'status',
               'lastMessageAt', 'lastMessagePreview', 'lastMessageSenderId', 'updatedAt'
             ]) &&
             incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 120 &&
+            (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 300)) &&
+            (!('avatarUrl' in incoming()) || (incoming().avatarUrl is string && incoming().avatarUrl.size() <= 500)) &&
             incoming().status in ['active', 'archived'] &&
             (
               incoming().memberIds == existing().memberIds ||
@@ -906,7 +914,7 @@ service cloud.firestore {
             'uid', 'role', 'joinedAt', 'lastReadAt', 'notificationPreference', 'membershipStatus'
           ]) &&
           incoming().uid == memberUid &&
-          incoming().role in ['owner', 'administrator', 'moderator', 'member'] &&
+          incoming().role in ['owner', 'administrator', 'moderator', 'member', 'subscriber'] &&
           incoming().membershipStatus == 'active' &&
           (!('notificationPreference' in incoming()) || incoming().notificationPreference in ['all', 'mentions', 'muted']) &&
           incoming().joinedAt is timestamp && incoming().joinedAt <= request.time &&
@@ -914,12 +922,12 @@ service cloud.firestore {
           (
             (
               getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.createdBy == uid() &&
-              (memberUid == uid() ? incoming().role == 'owner' : incoming().role in ['member', 'moderator', 'administrator'])
+              (memberUid == uid() ? incoming().role == 'owner' : incoming().role in ['member', 'subscriber', 'moderator', 'administrator'])
             ) ||
             (
               isActiveConversationAdmin(conversationId) &&
               get(/databases/$(database)/documents/conversations/$(conversationId)).data.type != 'direct' &&
-              incoming().role in ['member', 'moderator', 'administrator']
+              incoming().role in ['member', 'subscriber', 'moderator', 'administrator']
             )
           );
 
@@ -941,7 +949,7 @@ service cloud.firestore {
             isActiveConversationAdmin(conversationId) &&
             incoming().uid == existing().uid &&
             incoming().joinedAt == existing().joinedAt &&
-            incoming().role in ['owner', 'administrator', 'moderator', 'member'] &&
+            incoming().role in ['owner', 'administrator', 'moderator', 'member', 'subscriber'] &&
             incoming().membershipStatus in ['active', 'removed'] &&
             incoming().diff(existing()).affectedKeys().hasOnly(['role', 'membershipStatus']) &&
             (
@@ -981,11 +989,11 @@ service cloud.firestore {
           incoming().keys().hasOnly([
             'conversationId', 'senderId', 'text', 'messageType', 'createdAt', 'editedAt',
             'replyToMessageId', 'replyToPreview', 'attachmentUrl', 'attachmentStoragePath',
-            'attachmentTitle', 'attachmentSubtitle', 'attachmentRefId', 'mediaIds',
-            'clientMessageId', 'schemaVersion', 'deleted', 'reactions'
+            'attachmentTitle', 'attachmentSubtitle', 'attachmentRefId', 'attachmentMimeType',
+            'attachmentDurationMs', 'mediaIds', 'clientMessageId', 'schemaVersion', 'deleted', 'reactions'
           ]) &&
           incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 4000 &&
-          incoming().messageType in ['text', 'image', 'pdf', 'project', 'opportunity', 'event', 'voice', 'system'] &&
+          incoming().messageType in ['text', 'image', 'video', 'pdf', 'document', 'audio', 'project', 'opportunity', 'event', 'voice', 'system'] &&
           // Only conversation admins or platform admins can create system messages
           (incoming().messageType != 'system' || isActiveConversationAdmin(conversationId) || isAdmin()) &&
           (!('replyToMessageId' in incoming()) || (incoming().replyToMessageId is string && incoming().replyToMessageId.size() <= 128)) &&
@@ -995,6 +1003,8 @@ service cloud.firestore {
           (!('attachmentTitle' in incoming()) || (incoming().attachmentTitle is string && incoming().attachmentTitle.size() <= 160)) &&
           (!('attachmentSubtitle' in incoming()) || (incoming().attachmentSubtitle is string && incoming().attachmentSubtitle.size() <= 200)) &&
           (!('attachmentRefId' in incoming()) || (incoming().attachmentRefId is string && incoming().attachmentRefId.size() <= 64)) &&
+          (!('attachmentMimeType' in incoming()) || (incoming().attachmentMimeType is string && incoming().attachmentMimeType.size() <= 128)) &&
+          (!('attachmentDurationMs' in incoming()) || (incoming().attachmentDurationMs is int && incoming().attachmentDurationMs >= 0 && incoming().attachmentDurationMs <= 3600000)) &&
           (!('mediaIds' in incoming()) || isValidStringList10(incoming().mediaIds, 10)) &&
           (!('clientMessageId' in incoming()) || (incoming().clientMessageId is string && incoming().clientMessageId.size() <= 128)) &&
           (!('schemaVersion' in incoming()) || (incoming().schemaVersion is int && incoming().schemaVersion >= 1 && incoming().schemaVersion <= 10)) &&
@@ -1063,20 +1073,92 @@ service cloud.firestore {
         }
       }
 
-      // Typing & Read Receipts
+      // Cursor-based Delivery, Read & Typing Receipts (strictly recipient-owned, monotonic)
       match /receipts/{receiptUid} {
         allow get, list: if isActiveConversationMember(conversationId);
-        allow create, update: if isOwner(receiptUid) &&
+        allow create: if isOwner(receiptUid) &&
           isActiveConversationMember(conversationId) &&
           incoming().keys().hasAll(['uid', 'typing', 'updatedAt']) &&
-          incoming().keys().hasOnly(['uid', 'lastReadMessageId', 'lastReadAt', 'typing', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'uid', 'lastDeliveredMessageId', 'lastDeliveredAt',
+            'lastReadMessageId', 'lastReadAt', 'typing', 'typingUpdatedAt', 'updatedAt'
+          ]) &&
           incoming().uid == uid() &&
           incoming().typing is bool &&
+          (!('lastDeliveredMessageId' in incoming()) || (incoming().lastDeliveredMessageId is string && incoming().lastDeliveredMessageId.size() <= 128)) &&
+          (!('lastDeliveredAt' in incoming()) || (incoming().lastDeliveredAt is timestamp && incoming().lastDeliveredAt <= request.time)) &&
           (!('lastReadMessageId' in incoming()) || (incoming().lastReadMessageId is string && incoming().lastReadMessageId.size() <= 128)) &&
           (!('lastReadAt' in incoming()) || (incoming().lastReadAt is timestamp && incoming().lastReadAt <= request.time)) &&
+          (!('typingUpdatedAt' in incoming()) || (incoming().typingUpdatedAt is timestamp && incoming().typingUpdatedAt <= request.time)) &&
           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow update: if isOwner(receiptUid) &&
+          isActiveConversationMember(conversationId) &&
+          incoming().keys().hasAll(['uid', 'typing', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'uid', 'lastDeliveredMessageId', 'lastDeliveredAt',
+            'lastReadMessageId', 'lastReadAt', 'typing', 'typingUpdatedAt', 'updatedAt'
+          ]) &&
+          incoming().uid == uid() &&
+          incoming().typing is bool &&
+          (!('lastDeliveredMessageId' in incoming()) || (incoming().lastDeliveredMessageId is string && incoming().lastDeliveredMessageId.size() <= 128)) &&
+          (!('lastDeliveredAt' in incoming()) || (
+            incoming().lastDeliveredAt is timestamp &&
+            incoming().lastDeliveredAt <= request.time &&
+            (!('lastDeliveredAt' in existing()) || incoming().lastDeliveredAt >= existing().lastDeliveredAt)
+          )) &&
+          (!('lastReadMessageId' in incoming()) || (incoming().lastReadMessageId is string && incoming().lastReadMessageId.size() <= 128)) &&
+          (!('lastReadAt' in incoming()) || (
+            incoming().lastReadAt is timestamp &&
+            incoming().lastReadAt <= request.time &&
+            (!('lastReadAt' in existing()) || incoming().lastReadAt >= existing().lastReadAt)
+          )) &&
+          (!('typingUpdatedAt' in incoming()) || (incoming().typingUpdatedAt is timestamp && incoming().typingUpdatedAt <= request.time)) &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
         allow delete: if isOwner(receiptUid);
       }
+
+      // Group Join Requests (requester creates pending request; conversation admins approve/decline)
+      match /joinRequests/{requesterUid} {
+        allow get: if isOwner(requesterUid) || isActiveConversationAdmin(conversationId);
+        allow list: if isActiveConversationAdmin(conversationId);
+        allow create: if isOwner(requesterUid) &&
+          incoming().keys().hasAll(['uid', 'status', 'createdAt']) &&
+          incoming().keys().hasOnly(['uid', 'displayName', 'note', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().uid == uid() &&
+          incoming().status == 'pending' &&
+          (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 100)) &&
+          (!('note' in incoming()) || (incoming().note is string && incoming().note.size() <= 240)) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        allow update: if isActiveConversationAdmin(conversationId) &&
+          incoming().uid == existing().uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          incoming().status in ['approved', 'declined'] &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+        allow delete: if isOwner(requesterUid) || isActiveConversationAdmin(conversationId);
+      }
+    }
+
+    // Privacy-Aware Online Presence (owner writes own connectivity state; non-blocked peers may get single doc; list strictly denied)
+    match /presence/{userId} {
+      allow get: if isSignedIn() && (
+        isOwner(userId) ||
+        (
+          isMutuallyUnblocked(userId) &&
+          (resource == null || existing().get('visible', true) == true)
+        )
+      );
+      allow list: if false;
+      allow create, update: if isOwner(userId) &&
+        incoming().keys().hasAll(['uid', 'online', 'visible', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'online', 'visible', 'lastSeenAt', 'updatedAt']) &&
+        incoming().uid == uid() &&
+        incoming().online is bool &&
+        incoming().visible is bool &&
+        (!('lastSeenAt' in incoming()) || (incoming().lastSeenAt is timestamp && incoming().lastSeenAt <= request.time)) &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isOwner(userId);
     }
 
     // =========================================================================

@@ -23,7 +23,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -70,13 +73,20 @@ sealed interface ActiveOverlay {
 
     data object AiAssistant : ActiveOverlay
     data object UniversalSearch : ActiveOverlay
+    data object ContactsAndDiscovery : ActiveOverlay
+    data object AccountSecurity : ActiveOverlay
     data object Notifications : ActiveOverlay
     data object AppearanceSettings : ActiveOverlay
     data object DevDiagnostics : ActiveOverlay
 }
 
 @Composable
-fun CollTalkRoot() {
+fun CollTalkRoot(
+    pendingProfileDeepLinkHandle: String? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+    pendingChatDeepLinkId: String? = null,
+    onChatDeepLinkConsumed: () -> Unit = {}
+) {
     val rootContext = LocalContext.current
     val persistedThemeMode by remember(rootContext) {
         ThemePreferences.observeThemeMode(rootContext)
@@ -130,11 +140,28 @@ fun CollTalkRoot() {
                         repository = CollTalkRepository(db),
                         currentUserId = user.uid,
                         userDisplayName = user.displayName,
-                        userEmail = user.email
+                        userEmail = user.email,
+                        appContext = app.applicationContext
                     )
                 }
             }
         )
+
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner, collTalkViewModel) {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> collTalkViewModel.setAppForegroundPresence(true)
+                    Lifecycle.Event.ON_STOP -> collTalkViewModel.setAppForegroundPresence(false)
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                collTalkViewModel.setAppForegroundPresence(false)
+            }
+        }
 
         val aiViewModel: AiAssistantViewModel = viewModel(
             key = "ai_${user.uid}",
@@ -180,16 +207,26 @@ fun CollTalkRoot() {
                 !uiState.profile.onboardingCompleted -> {
                     OnboardingSetupScreen(
                         initialProfile = uiState.profile,
-                        onComplete = { fullName, username, role, institution, faculty, programme, gradYear, interests ->
+                        usernameAvailability = uiState.usernameAvailability,
+                        onCheckUsername = { collTalkViewModel.checkUsernameAvailability(it) },
+                        onComplete = { submission ->
                             collTalkViewModel.saveOnboarding(
-                                fullName = fullName,
-                                username = username,
-                                role = role,
-                                institution = institution,
-                                faculty = faculty,
-                                programme = programme,
-                                graduationYear = gradYear,
-                                interests = interests
+                                fullName = submission.fullName,
+                                username = submission.username,
+                                role = submission.role,
+                                institution = submission.institution,
+                                faculty = submission.faculty,
+                                department = submission.department,
+                                programme = submission.programme,
+                                graduationYear = submission.graduationYear,
+                                skills = submission.skills,
+                                interests = submission.interests,
+                                ageConfirmed18Plus = submission.ageConfirmed18Plus,
+                                discoverableByUsername = submission.discoverableByUsername,
+                                phoneDiscoveryEnabled = submission.phoneDiscoveryEnabled,
+                                directMessagePolicy = submission.directMessagePolicy,
+                                photoContext = context,
+                                photoUri = submission.photoUri
                             )
                         }
                     )
@@ -199,6 +236,10 @@ fun CollTalkRoot() {
                     CollTalkMainShell(
                         uiState = uiState,
                         currentThemeMode = persistedThemeMode,
+                        pendingProfileDeepLinkHandle = pendingProfileDeepLinkHandle,
+                        onDeepLinkConsumed = onDeepLinkConsumed,
+                        pendingChatDeepLinkId = pendingChatDeepLinkId,
+                        onChatDeepLinkConsumed = onChatDeepLinkConsumed,
                         onSelectThemeMode = { mode ->
                             rootScope.launch {
                                 ThemePreferences.setThemeMode(rootContext, mode)
@@ -218,6 +259,10 @@ fun CollTalkRoot() {
 private fun CollTalkMainShell(
     uiState: CollTalkUiState,
     currentThemeMode: ThemeMode,
+    pendingProfileDeepLinkHandle: String? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+    pendingChatDeepLinkId: String? = null,
+    onChatDeepLinkConsumed: () -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
     collTalkViewModel: CollTalkViewModel,
     aiViewModel: AiAssistantViewModel
@@ -313,6 +358,27 @@ private fun CollTalkMainShell(
             collTalkViewModel.selectActiveConversation(targetId)
         }
 
+        LaunchedEffect(pendingProfileDeepLinkHandle) {
+            val handle = pendingProfileDeepLinkHandle
+            if (!handle.isNullOrBlank()) {
+                onDeepLinkConsumed()
+                collTalkViewModel.resolveProfileLinkOrHandle(handle) { peer ->
+                    collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                        openConversation(convId, isExpanded)
+                    }
+                }
+            }
+        }
+
+        // Open target conversation directly when user taps an FCM push notification
+        LaunchedEffect(pendingChatDeepLinkId) {
+            val chatId = pendingChatDeepLinkId
+            if (!chatId.isNullOrBlank()) {
+                onChatDeepLinkConsumed()
+                openConversation(chatId, isExpanded)
+            }
+        }
+
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
@@ -353,9 +419,16 @@ private fun CollTalkMainShell(
                             if (conv != null) {
                                 ConversationScreen(
                                     conversation = conv,
+                                    currentUserId = uiState.currentUserId,
                                     messages = collTalkViewModel.messagesForConversation(conv.id),
+                                    allConversations = uiState.conversations,
+                                    members = uiState.activeMembers,
+                                    joinRequests = uiState.activeJoinRequests,
+                                    discoverableUsers = uiState.discoverableUsers,
                                     showBackButton = true,
                                     uploadProgress = uiState.uploadProgress,
+                                    isLoadingOlder = uiState.isLoadingOlderMessages,
+                                    hasMoreOlder = uiState.hasMoreOlderMessages[conv.id] ?: true,
                                     onBack = { activeOverlay = ActiveOverlay.None },
                                     onSendMessage = { text, type, title, subtitle, refId, reply ->
                                         collTalkViewModel.sendChatMessage(
@@ -368,10 +441,36 @@ private fun CollTalkMainShell(
                                             replyToText = reply
                                         )
                                     },
-                                    onUploadMedia = { uri ->
-                                        collTalkViewModel.uploadAndSendChatMedia(context, conv.id, uri)
-                                    },
+                                    onTypingChanged = { text -> collTalkViewModel.onComposerTextChanged(conv.id, text) },
+                                    onUploadMedia = { uri -> collTalkViewModel.uploadAndSendChatMedia(context, conv.id, uri) },
+                                    onUploadMultipleMedia = { uris -> collTalkViewModel.uploadAndSendMultipleMedia(context, conv.id, uris) },
+                                    onSendCapturedPhoto = { file, caption -> collTalkViewModel.uploadAndSendCapturedPhoto(conv.id, file, caption) },
+                                    onSendVoiceNote = { note -> collTalkViewModel.uploadAndSendVoiceNote(conv.id, note) },
+                                    onCancelUpload = { collTalkViewModel.cancelActiveUpload() },
+                                    onRetryFailedMessage = { id -> collTalkViewModel.retryFailedMessage(context, id) },
+                                    onCancelOutgoingMessage = { id -> collTalkViewModel.cancelOutgoingMessage(id) },
+                                    onLoadOlderMessages = { collTalkViewModel.loadOlderMessages(conv.id) },
                                     onReactToMessage = { msg, emoji -> collTalkViewModel.reactToMessage(msg, emoji) },
+                                    onEditMessage = { msg, newText -> collTalkViewModel.editMessage(conv.id, msg.id, newText) },
+                                    onDeleteForSelf = { msg -> collTalkViewModel.deleteMessageForSelf(conv.id, msg.id) },
+                                    onDeleteForEveryone = { msg -> collTalkViewModel.deleteMessageForEveryone(conv.id, msg.id) },
+                                    onPinMessage = { msg -> collTalkViewModel.pinMessage(conv.id, msg) },
+                                    onForwardMessages = { targetId, msgs -> collTalkViewModel.forwardMessages(targetId, msgs) },
+                                    onSaveMessage = { msg -> collTalkViewModel.saveMessageBookmark(msg) },
+                                    onReportMessage = { msg, reason -> collTalkViewModel.submitReport(msg.text.take(60), reason, "message") },
+                                    onResolveAttachmentFile = { path, fileName ->
+                                        collTalkViewModel.resolveAuthenticatedAttachmentFile(context, path, fileName)
+                                    },
+                                    onToggleMute = { collTalkViewModel.updateChatMeta(conv, "mute") },
+                                    onAddMemberByUsername = { handle -> collTalkViewModel.addMemberByUsername(conv.id, handle, conv.isOfficialChannel) },
+                                    onRemoveMember = { uid -> collTalkViewModel.removeMemberFromConversation(conv.id, uid) },
+                                    onUpdateMemberRole = { uid, role -> collTalkViewModel.updateMemberRole(conv.id, uid, role) },
+                                    onUpdateDetails = { title, desc, invites, disc ->
+                                        collTalkViewModel.updateConversationInfo(conv.id, title, desc, invites, disc)
+                                    },
+                                    onResolveJoinRequest = { reqUid, approve ->
+                                        collTalkViewModel.resolveJoinRequest(conv.id, reqUid, approve, conv.isOfficialChannel)
+                                    },
                                     onOpenProject = { openProjectById(it) },
                                     onOpenOpportunity = { openOpportunityById(it) }
                                 )
@@ -456,9 +555,64 @@ private fun CollTalkMainShell(
                                         openConversation(convId, isExpanded)
                                     }
                                 },
+                                onOpenContactsDiscovery = { activeOverlay = ActiveOverlay.ContactsAndDiscovery },
                                 onOpenProject = { openProjectById(it) },
                                 onOpenOpportunity = { openOpportunityById(it) },
                                 onOpenNotice = { openNoticeById(it) }
+                            )
+                        }
+
+                        ActiveOverlay.ContactsAndDiscovery -> {
+                            ContactsAndDiscoveryScreen(
+                                uiState = uiState,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onStartDirectChat = { peer ->
+                                    collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                                        openConversation(convId, isExpanded)
+                                    }
+                                },
+                                onLookupUsername = { handle ->
+                                    collTalkViewModel.lookupAndMessageByUsername(handle) { convId ->
+                                        openConversation(convId, isExpanded)
+                                    }
+                                },
+                                onSearchPeople = { query, inst, skill, interest ->
+                                    collTalkViewModel.searchPeople(query, inst, skill, interest)
+                                },
+                                onMatchContacts = { numbers ->
+                                    collTalkViewModel.matchDeviceContacts(numbers)
+                                },
+                                onResolveProfileLink = { raw ->
+                                    collTalkViewModel.resolveProfileLinkOrHandle(raw) { peer ->
+                                        collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                                            openConversation(convId, isExpanded)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        ActiveOverlay.AccountSecurity -> {
+                            AccountSecurityScreen(
+                                uiState = uiState,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onCheckUsername = { collTalkViewModel.checkUsernameAvailability(it) },
+                                onChangeUsername = { handle, cb -> collTalkViewModel.changeUsername(handle, cb) },
+                                onSavePrivacy = { discoverable, phoneDisc, dmPolicy ->
+                                    collTalkViewModel.updatePrivacyPreferences(discoverable, phoneDisc, dmPolicy)
+                                },
+                                onSignOut = {
+                                    scope.launch {
+                                        collTalkViewModel.clearLocalSessionCacheOnLogout()
+                                        FcmTokenManager.removeCurrentTokenOnLogout(context)
+                                        signOutUser(credentialManager = credentialManager, scope = scope)
+                                    }
+                                },
+                                onDeleteAccount = {
+                                    collTalkViewModel.deleteAccount(context) {
+                                        signOutUser(credentialManager = credentialManager, scope = scope)
+                                    }
+                                }
                             )
                         }
 
@@ -527,6 +681,7 @@ private fun CollTalkMainShell(
                                                         }
                                                     },
                                                     onBlockUser = { uid, name -> collTalkViewModel.blockUser(uid, name) },
+                                                    onOpenContactsDiscovery = { activeOverlay = ActiveOverlay.ContactsAndDiscovery },
                                                     onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
                                                     onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
                                                     onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
@@ -537,9 +692,17 @@ private fun CollTalkMainShell(
                                                     onChatAction = { conv, action ->
                                                         collTalkViewModel.updateChatMeta(conv, action)
                                                     },
+                                                    onAssignToFolder = { conv, folder ->
+                                                        collTalkViewModel.assignConversationToFolder(conv, folder)
+                                                    },
                                                     onAddCustomFolder = { collTalkViewModel.addCustomFolder(it) },
-                                                    onCreateConversation = { name, kind ->
-                                                        collTalkViewModel.createSharedConversation(name, kind) { convId ->
+                                                    onCreateConversation = { name, kind, memberUids, desc ->
+                                                        collTalkViewModel.createSharedConversation(
+                                                            title = name,
+                                                            kind = kind,
+                                                            memberUids = memberUids,
+                                                            description = desc
+                                                        ) { convId ->
                                                             openConversation(convId, isExpanded = true)
                                                         }
                                                     }
@@ -552,9 +715,16 @@ private fun CollTalkMainShell(
                                                 if (activeConv != null) {
                                                     ConversationScreen(
                                                         conversation = activeConv,
+                                                        currentUserId = uiState.currentUserId,
                                                         messages = collTalkViewModel.messagesForConversation(activeConv.id),
+                                                        allConversations = uiState.conversations,
+                                                        members = uiState.activeMembers,
+                                                        joinRequests = uiState.activeJoinRequests,
+                                                        discoverableUsers = uiState.discoverableUsers,
                                                         showBackButton = false,
                                                         uploadProgress = uiState.uploadProgress,
+                                                        isLoadingOlder = uiState.isLoadingOlderMessages,
+                                                        hasMoreOlder = uiState.hasMoreOlderMessages[activeConv.id] ?: true,
                                                         onBack = {},
                                                         onSendMessage = { text, type, title, subtitle, refId, reply ->
                                                             collTalkViewModel.sendChatMessage(
@@ -567,11 +737,35 @@ private fun CollTalkMainShell(
                                                                 replyToText = reply
                                                             )
                                                         },
-                                                        onUploadMedia = { uri ->
-                                                            collTalkViewModel.uploadAndSendChatMedia(context, activeConv.id, uri)
+                                                        onTypingChanged = { text -> collTalkViewModel.onComposerTextChanged(activeConv.id, text) },
+                                                        onUploadMedia = { uri -> collTalkViewModel.uploadAndSendChatMedia(context, activeConv.id, uri) },
+                                                        onUploadMultipleMedia = { uris -> collTalkViewModel.uploadAndSendMultipleMedia(context, activeConv.id, uris) },
+                                                        onSendCapturedPhoto = { file, caption -> collTalkViewModel.uploadAndSendCapturedPhoto(activeConv.id, file, caption) },
+                                                        onSendVoiceNote = { note -> collTalkViewModel.uploadAndSendVoiceNote(activeConv.id, note) },
+                                                        onCancelUpload = { collTalkViewModel.cancelActiveUpload() },
+                                                        onRetryFailedMessage = { id -> collTalkViewModel.retryFailedMessage(context, id) },
+                                                        onCancelOutgoingMessage = { id -> collTalkViewModel.cancelOutgoingMessage(id) },
+                                                        onLoadOlderMessages = { collTalkViewModel.loadOlderMessages(activeConv.id) },
+                                                        onReactToMessage = { msg, emoji -> collTalkViewModel.reactToMessage(msg, emoji) },
+                                                        onEditMessage = { msg, newText -> collTalkViewModel.editMessage(activeConv.id, msg.id, newText) },
+                                                        onDeleteForSelf = { msg -> collTalkViewModel.deleteMessageForSelf(activeConv.id, msg.id) },
+                                                        onDeleteForEveryone = { msg -> collTalkViewModel.deleteMessageForEveryone(activeConv.id, msg.id) },
+                                                        onPinMessage = { msg -> collTalkViewModel.pinMessage(activeConv.id, msg) },
+                                                        onForwardMessages = { targetId, msgs -> collTalkViewModel.forwardMessages(targetId, msgs) },
+                                                        onSaveMessage = { msg -> collTalkViewModel.saveMessageBookmark(msg) },
+                                                        onReportMessage = { msg, reason -> collTalkViewModel.submitReport(msg.text.take(60), reason, "message") },
+                                                        onResolveAttachmentFile = { path, fileName ->
+                                                            collTalkViewModel.resolveAuthenticatedAttachmentFile(context, path, fileName)
                                                         },
-                                                        onReactToMessage = { msg, emoji ->
-                                                            collTalkViewModel.reactToMessage(msg, emoji)
+                                                        onToggleMute = { collTalkViewModel.updateChatMeta(activeConv, "mute") },
+                                                        onAddMemberByUsername = { handle -> collTalkViewModel.addMemberByUsername(activeConv.id, handle, activeConv.isOfficialChannel) },
+                                                        onRemoveMember = { uid -> collTalkViewModel.removeMemberFromConversation(activeConv.id, uid) },
+                                                        onUpdateMemberRole = { uid, role -> collTalkViewModel.updateMemberRole(activeConv.id, uid, role) },
+                                                        onUpdateDetails = { title, desc, invites, disc ->
+                                                            collTalkViewModel.updateConversationInfo(activeConv.id, title, desc, invites, disc)
+                                                        },
+                                                        onResolveJoinRequest = { reqUid, approve ->
+                                                            collTalkViewModel.resolveJoinRequest(activeConv.id, reqUid, approve, activeConv.isOfficialChannel)
                                                         },
                                                         onOpenProject = { openProjectById(it) },
                                                         onOpenOpportunity = { openOpportunityById(it) }
@@ -597,6 +791,7 @@ private fun CollTalkMainShell(
                                                 }
                                             },
                                             onBlockUser = { uid, name -> collTalkViewModel.blockUser(uid, name) },
+                                            onOpenContactsDiscovery = { activeOverlay = ActiveOverlay.ContactsAndDiscovery },
                                             onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
                                             onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
                                             onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
@@ -607,9 +802,17 @@ private fun CollTalkMainShell(
                                             onChatAction = { conv, action ->
                                                 collTalkViewModel.updateChatMeta(conv, action)
                                             },
+                                            onAssignToFolder = { conv, folder ->
+                                                collTalkViewModel.assignConversationToFolder(conv, folder)
+                                            },
                                             onAddCustomFolder = { collTalkViewModel.addCustomFolder(it) },
-                                            onCreateConversation = { name, kind ->
-                                                collTalkViewModel.createSharedConversation(name, kind) { convId ->
+                                            onCreateConversation = { name, kind, memberUids, desc ->
+                                                collTalkViewModel.createSharedConversation(
+                                                    title = name,
+                                                    kind = kind,
+                                                    memberUids = memberUids,
+                                                    description = desc
+                                                ) { convId ->
                                                     openConversation(convId, isExpanded = false)
                                                 }
                                             }
@@ -713,6 +916,8 @@ private fun CollTalkMainShell(
                                         openSettingsInitially = openProfileSettings,
                                         onSettingsConsumed = { openProfileSettings = false },
                                         onOpenAppearance = { activeOverlay = ActiveOverlay.AppearanceSettings },
+                                        onOpenAccountSecurity = { activeOverlay = ActiveOverlay.AccountSecurity },
+                                        onOpenContactsDiscovery = { activeOverlay = ActiveOverlay.ContactsAndDiscovery },
                                         onOpenDiagnostics = if (FeatureFlags.diagnosticsEnabled) {
                                             { activeOverlay = ActiveOverlay.DevDiagnostics }
                                         } else null,
@@ -745,6 +950,7 @@ private fun CollTalkMainShell(
                                         onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
                                         onSignOut = {
                                             scope.launch {
+                                                collTalkViewModel.clearLocalSessionCacheOnLogout()
                                                 FcmTokenManager.removeCurrentTokenOnLogout(context)
                                                 signOutUser(credentialManager = credentialManager, scope = scope)
                                             }

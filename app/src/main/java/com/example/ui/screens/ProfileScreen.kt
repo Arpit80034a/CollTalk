@@ -47,6 +47,8 @@ fun ProfileScreen(
     openSettingsInitially: Boolean = false,
     onSettingsConsumed: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
+    onOpenAccountSecurity: () -> Unit = {},
+    onOpenContactsDiscovery: () -> Unit = {},
     onOpenDiagnostics: (() -> Unit)? = null,
     onUpdateProfile: (
         fullName: String,
@@ -65,6 +67,7 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit = {}
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val ext = LocalCollTalkColors.current
     val profile = uiState.profile
 
@@ -677,6 +680,24 @@ fun ProfileScreen(
                 Text("Settings & Privacy", style = MaterialTheme.typography.titleLarge)
 
                 SettingsRow(
+                    icon = Icons.Outlined.Security,
+                    title = "Account & Security",
+                    subtitle = "Linked Phone/Google/Email, @username, Privacy & Devices",
+                    testTag = "settings_account_security_row"
+                ) {
+                    showSettingsSheet = false
+                    onOpenAccountSecurity()
+                }
+                SettingsRow(
+                    icon = Icons.Outlined.PersonSearch,
+                    title = "Contacts & People Discovery",
+                    subtitle = "Find contacts, search people, QR code & invite friends",
+                    testTag = "settings_contacts_discovery_row"
+                ) {
+                    showSettingsSheet = false
+                    onOpenContactsDiscovery()
+                }
+                SettingsRow(
                     icon = Icons.Outlined.Palette,
                     title = "Appearance",
                     subtitle = "App Theme: ${currentThemeMode.label}",
@@ -850,9 +871,16 @@ fun ProfileScreen(
     if (showShareDialog) {
         AlertDialog(
             onDismissRequest = { showShareDialog = false },
-            title = { Text("Share Academic Portfolio") },
+            title = { Text("Share CollTalk Profile & QR") },
             text = {
-                Text("colltalk.app/@${profile.username}\n${profile.fullName} · ${profile.programme} · ${profile.institution}")
+                ProfileQrCard(
+                    displayName = profile.fullName,
+                    username = profile.username,
+                    institution = profile.institution,
+                    onShareProfile = {
+                        CollTalkShareHelper.shareProfile(context, profile.fullName, profile.username)
+                    }
+                )
             },
             confirmButton = {
                 Button(onClick = { showShareDialog = false }) { Text("Done") }

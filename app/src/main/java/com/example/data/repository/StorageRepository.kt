@@ -9,9 +9,11 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
+import com.google.firebase.storage.UploadTask
 import com.google.firebase.storage.storage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+import java.io.File
 import java.util.UUID
 
 data class MediaUploadResult(
@@ -68,27 +70,83 @@ class StorageRepository(
     )
 
     /**
-     * Canonical Phase 1 path: conversations/{conversationId}/{mediaId}
+     * Canonical Phase 1/3 path: conversations/{conversationId}/{mediaId}
      * NEVER generates a permanent public download token URL; authorized members read through
-     * [downloadAuthenticatedBytes] so active conversation membership is enforced on every read.
+     * [downloadAuthenticatedBytes] or [downloadAuthenticatedToCacheFile] so active conversation
+     * membership is enforced on every read.
      */
     suspend fun uploadChatAttachment(
         context: Context,
         conversationId: String,
         uri: Uri,
-        onProgress: (Float) -> Unit = {}
+        onProgress: (Float) -> Unit = {},
+        onTaskCreated: (UploadTask) -> Unit = {}
     ): Result<MediaUploadResult> = uploadFile(
         context = context,
         uri = uri,
         folderPath = "conversations/$conversationId",
-        maxBytes = FeatureFlags.MAX_UPLOAD_DOCUMENT_BYTES,
-        allowedMimePrefixes = listOf(
-            "image/jpeg", "image/png", "image/webp",
-            "application/pdf", "video/mp4", "audio/mpeg", "audio/mp4"
-        ),
+        maxBytes = 20L * 1024L * 1024L,
+        allowedMimePrefixes = CHAT_ALLOWED_MIME_TYPES,
         exposeDownloadUrl = false,
-        onProgress = onProgress
+        onProgress = onProgress,
+        onTaskCreated = onTaskCreated
     )
+
+    /**
+     * Uploads a local captured file (e.g., CameraX JPEG or AAC .m4a voice note) directly into
+     * canonical private conversation storage with real upload progress and task cancellation support.
+     */
+    suspend fun uploadChatLocalFile(
+        conversationId: String,
+        file: File,
+        mimeType: String,
+        onProgress: (Float) -> Unit = {},
+        onTaskCreated: (UploadTask) -> Unit = {}
+    ): Result<MediaUploadResult> {
+        return try {
+            val uid = requireUid()
+            require(file.exists() && file.length() > 0L) { "Local media file is empty or missing." }
+            val maxBytes = 20L * 1024L * 1024L
+            require(file.length() <= maxBytes) { "File exceeds maximum allowed size (20 MB)." }
+            val normalizedMime = mimeType.lowercase().trim()
+            require(CHAT_ALLOWED_MIME_TYPES.any { normalizedMime.equals(it, ignoreCase = true) }) {
+                "Unsupported file type: $mimeType"
+            }
+
+            val ext = extensionForMime(normalizedMime)
+            val mediaId = "med_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(10)}.$ext"
+            val storagePath = "conversations/$conversationId/$mediaId"
+            val ref = storage.reference.child(storagePath)
+            val metadata = StorageMetadata.Builder()
+                .setContentType(normalizedMime)
+                .setCustomMetadata("ownerUid", uid)
+                .setCustomMetadata("mediaId", mediaId)
+                .build()
+
+            val uploadTask = ref.putFile(Uri.fromFile(file), metadata)
+            onTaskCreated(uploadTask)
+            uploadTask.addOnProgressListener { snap ->
+                if (snap.totalByteCount > 0L) {
+                    onProgress((snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()).coerceIn(0f, 1f))
+                }
+            }
+            val snap = uploadTask.await()
+            Result.success(
+                MediaUploadResult(
+                    storagePath = storagePath,
+                    downloadUrl = null, // Private conversation media strictly avoids permanent public token URLs
+                    fileName = file.name,
+                    mimeType = normalizedMime,
+                    sizeBytes = snap.totalByteCount.takeIf { it > 0L } ?: file.length(),
+                    mediaId = mediaId
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     /**
      * Canonical Phase 1 path: stories/{storyId}/{mediaId}
@@ -167,6 +225,47 @@ class StorageRepository(
     }
 
     /**
+     * Downloads an authorized private Storage object into the app's private cache directory
+     * (`cacheDir/downloads/<uid>/...`) so images, documents, and voice notes can be rendered or
+     * played without ever exposing permanent public download URLs.
+     */
+    suspend fun downloadAuthenticatedToCacheFile(
+        context: Context,
+        storagePath: String,
+        preferredFileName: String? = null
+    ): Result<File> {
+        return try {
+            val uid = requireUid()
+            require(storagePath.isNotBlank() && !storagePath.contains("..")) { "Invalid storage path" }
+            val downloadsDir = File(File(context.cacheDir, "downloads"), uid).apply { mkdirs() }
+            val safeKey = storagePath.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").takeLast(96)
+            val fallbackName = preferredFileName
+                ?.replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
+                ?.takeIf { it.isNotBlank() }
+                ?: safeKey
+            val targetFile = File(downloadsDir, "${safeKey.hashCode().toUInt()}_$fallbackName")
+            if (targetFile.exists() && targetFile.length() > 0L) {
+                return Result.success(targetFile)
+            }
+            storage.reference.child(storagePath).getFile(targetFile).await()
+            Result.success(targetFile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** Clears all cached authenticated downloads from app cache (called on logout / account switch). */
+    fun clearCachedDownloads(context: Context) {
+        runCatching {
+            File(context.cacheDir, "downloads").deleteRecursively()
+            File(context.cacheDir, "camera").deleteRecursively()
+            File(context.cacheDir, "voice").deleteRecursively()
+        }
+    }
+
+    /**
      * Canonical Phase 1 path: verification/{uid}/{requestId}/{mediaId}
      * Never exposes a public download URL (downloadUrl is strictly null).
      */
@@ -195,12 +294,13 @@ class StorageRepository(
         maxBytes: Long,
         allowedMimePrefixes: List<String>,
         exposeDownloadUrl: Boolean,
-        onProgress: (Float) -> Unit
+        onProgress: (Float) -> Unit,
+        onTaskCreated: (UploadTask) -> Unit = {}
     ): Result<MediaUploadResult> {
         return try {
             val uid = requireUid()
             val resolver = context.contentResolver
-            val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+            val mimeType = resolver.getType(uri) ?: inferMimeFromUri(uri)
             require(allowedMimePrefixes.any { mimeType.equals(it, ignoreCase = true) }) {
                 "Unsupported file type: $mimeType"
             }
@@ -223,16 +323,7 @@ class StorageRepository(
                 throw IllegalArgumentException("File exceeds maximum allowed size (${maxBytes / (1024 * 1024)} MB).")
             }
 
-            val ext = when (mimeType.lowercase()) {
-                "image/jpeg" -> "jpg"
-                "image/png" -> "png"
-                "image/webp" -> "webp"
-                "application/pdf" -> "pdf"
-                "video/mp4" -> "mp4"
-                "audio/mpeg" -> "mp3"
-                "audio/mp4" -> "m4a"
-                else -> "bin"
-            }
+            val ext = extensionForMime(mimeType)
             val mediaId = "med_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(10)}.$ext"
             val storagePath = "$folderPath/$mediaId"
             val ref = storage.reference.child(storagePath)
@@ -243,6 +334,7 @@ class StorageRepository(
                 .build()
 
             val uploadTask = ref.putFile(uri, metadata)
+            onTaskCreated(uploadTask)
             uploadTask.addOnProgressListener { snap ->
                 if (snap.totalByteCount > 0L) {
                     onProgress((snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()).coerceIn(0f, 1f))
@@ -267,5 +359,65 @@ class StorageRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun inferMimeFromUri(uri: Uri): String {
+        val lower = uri.toString().lowercase()
+        return when {
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".mp4") -> "video/mp4"
+            lower.endsWith(".mov") -> "video/quicktime"
+            lower.endsWith(".webm") -> "video/webm"
+            lower.endsWith(".pdf") -> "application/pdf"
+            lower.endsWith(".txt") -> "text/plain"
+            lower.endsWith(".doc") -> "application/msword"
+            lower.endsWith(".docx") -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            lower.endsWith(".pptx") -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            lower.endsWith(".xlsx") -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            lower.endsWith(".m4a") -> "audio/mp4"
+            lower.endsWith(".aac") -> "audio/aac"
+            lower.endsWith(".mp3") -> "audio/mpeg"
+            lower.endsWith(".ogg") -> "audio/ogg"
+            lower.endsWith(".wav") -> "audio/wav"
+            lower.endsWith(".3gp") -> "audio/3gpp"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun extensionForMime(mimeType: String): String = when (mimeType.lowercase()) {
+        "image/jpeg" -> "jpg"
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "application/pdf" -> "pdf"
+        "text/plain" -> "txt"
+        "application/msword" -> "doc"
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx"
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+        "video/mp4" -> "mp4"
+        "video/quicktime" -> "mov"
+        "video/webm" -> "webm"
+        "audio/mpeg" -> "mp3"
+        "audio/mp4", "audio/x-m4a" -> "m4a"
+        "audio/aac" -> "aac"
+        "audio/ogg" -> "ogg"
+        "audio/wav" -> "wav"
+        "audio/3gpp" -> "3gp"
+        else -> "bin"
+    }
+
+    companion object {
+        val CHAT_ALLOWED_MIME_TYPES = listOf(
+            "image/jpeg", "image/png", "image/webp",
+            "video/mp4", "video/quicktime", "video/webm",
+            "application/pdf", "text/plain",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/ogg", "audio/aac", "audio/wav", "audio/3gpp"
+        )
     }
 }

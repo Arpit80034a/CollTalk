@@ -9,8 +9,31 @@ enum class DataOrigin {
 
 /** Static production navigation taxonomy (non-demo UI labels). */
 object CollTalkTaxonomy {
-    val defaultFolders = listOf("All", "Unread", "Personal", "Campus", "Communities", "Channels")
+    val defaultFolders = listOf("All", "Unread", "Personal", "Groups", "Campus", "Communities", "Channels")
     val exploreCategories = listOf("For You", "My Campus", "Projects", "Research", "Clubs", "Events", "Achievements")
+    // Strictly mirrors firestore.rules isValidRequestedRole (excludes School Student for v1.0 18+ launch)
+    val roles = listOf(
+        "College Student",
+        "Alumni",
+        "Faculty or Researcher",
+        "Club Representative",
+        "Placement Cell",
+        "Institution Representative",
+        "Recruiter",
+        "Sponsor"
+    )
+    val interestTags = listOf(
+        "AI & ML",
+        "Software Engineering",
+        "Robotics",
+        "Research",
+        "Product Design",
+        "Entrepreneurship",
+        "Data Science",
+        "Cybersecurity",
+        "Campus Clubs",
+        "Placements & Careers"
+    )
 }
 
 enum class MainTab(val label: String) {
@@ -69,7 +92,20 @@ data class ConversationItem(
     val typingIndicator: String? = null,
     val pinnedMessage: String? = null,
     val folderTags: List<String> = emptyList(),
-    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD
+    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD,
+    val avatarUrl: String = "",
+    val peerUid: String = "",
+    val online: Boolean = false,
+    val lastSeenLabel: String = "",
+    val isOfficialChannel: Boolean = false,
+    val canCurrentUserPublish: Boolean = true,
+    val currentUserRole: String = "member",
+    val memberIds: List<String> = emptyList(),
+    val description: String = "",
+    val pinnedMessageId: String = "",
+    val lastMessageAtMs: Long = 0L,
+    val allowMemberInvites: Boolean = false,
+    val discussionEnabled: Boolean = false
 )
 
 data class UiChatMessage(
@@ -80,15 +116,36 @@ data class UiChatMessage(
     val text: String,
     val timeLabel: String,
     val fromSelf: Boolean,
-    val delivered: Boolean = true,
-    val read: Boolean = true,
+    val delivered: Boolean = false,
+    val read: Boolean = false,
     val attachmentType: String = "none",
     val attachmentTitle: String = "",
     val attachmentSubtitle: String = "",
     val attachmentRefId: String = "",
     val replyToText: String = "",
     val reaction: String = "",
-    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD
+    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD,
+    val clientMessageId: String = id,
+    val senderId: String = "",
+    val deliveryState: MessageDeliveryState = if (read) {
+        MessageDeliveryState.READ
+    } else if (delivered) {
+        MessageDeliveryState.DELIVERED
+    } else {
+        MessageDeliveryState.SENT
+    },
+    val edited: Boolean = false,
+    val deleted: Boolean = false,
+    val attachmentStoragePath: String = "",
+    val attachmentUrl: String = "",
+    val attachmentMimeType: String = "",
+    val attachmentDurationMs: Long = 0L,
+    val reactionsMap: Map<String, String> = emptyMap(),
+    val createdAtMs: Long = 0L,
+    val localMediaUri: String = "",
+    val isUploading: Boolean = false,
+    val uploadProgress: Float = 0f,
+    val failureReason: String = ""
 )
 
 data class ExploreItem(

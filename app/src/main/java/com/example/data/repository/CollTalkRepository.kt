@@ -15,6 +15,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.functions.functions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -24,9 +26,22 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
+data class ContactMatchOutcome(
+    val matches: List<PublicProfileDoc>,
+    val checkedCount: Int,
+    val backendUnavailable: Boolean = false,
+    val statusMessage: String = ""
+)
+
+data class PeopleSearchOutcome(
+    val profiles: List<PublicProfileDoc>,
+    val usedExactFallback: Boolean = false
+)
+
 class CollTalkRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val functions: FirebaseFunctions = Firebase.functions("us-central1")
 ) {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -86,6 +101,301 @@ class CollTalkRepository(
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    /**
+     * Live username availability check against authoritative `usernames/{handle}` docs.
+     */
+    suspend fun checkUsernameAvailability(rawUsername: String): Result<UsernameAvailability> {
+        val uid = requireUserId()
+        val handle = ConversationIdFactory.normalizeUsername(rawUsername)
+        if (handle.length < 3 || handle.length > 40) {
+            return Result.success(UsernameAvailability.INVALID)
+        }
+        return try {
+            val snap = db.collection("usernames").document(handle).get().await()
+            val status = when {
+                !snap.exists() -> UsernameAvailability.AVAILABLE
+                snap.getString("uid") == uid -> UsernameAvailability.OWNED_BY_ME
+                else -> UsernameAvailability.TAKEN
+            }
+            Result.success(status)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically changes the user's username with strict uniqueness check (rejects taken handles
+     * rather than silently mutating them) and updates usernames, usernameOwners, users, and publicProfiles.
+     */
+    suspend fun changeUsernameAtomic(rawUsername: String): Result<String> {
+        val uid = requireUserId()
+        val desired = ConversationIdFactory.normalizeUsername(rawUsername)
+        if (desired.length < 3 || desired.length > 40) {
+            return Result.failure(IllegalArgumentException("Username must be 3–40 lowercase letters, numbers, dots, or underscores."))
+        }
+        return try {
+            val ownerRef = db.collection("usernameOwners").document(uid)
+            val chosen = db.runTransaction { tx ->
+                val ownerSnap = tx.get(ownerRef)
+                val previousHandle = ownerSnap.getString("usernameLower").orEmpty()
+                if (previousHandle == desired) {
+                    return@runTransaction desired
+                }
+                val newRef = db.collection("usernames").document(desired)
+                val newSnap = tx.get(newRef)
+                if (newSnap.exists() && newSnap.getString("uid") != uid) {
+                    throw IllegalStateException("@$desired is already taken. Choose a different username.")
+                }
+                val now = FieldValue.serverTimestamp()
+                if (previousHandle.isNotBlank() && previousHandle != desired) {
+                    tx.delete(db.collection("usernames").document(previousHandle))
+                }
+                tx.set(
+                    newRef,
+                    mapOf("uid" to uid, "username" to desired, "createdAt" to now)
+                )
+                tx.set(
+                    ownerRef,
+                    mapOf("uid" to uid, "usernameLower" to desired, "updatedAt" to now)
+                )
+                desired
+            }.await()
+
+            val now = FieldValue.serverTimestamp()
+            userDocRef(uid).update(mapOf("username" to chosen, "updatedAt" to now)).await()
+            runCatching {
+                publicProfileRef(uid).update(
+                    mapOf("username" to chosen, "usernameLower" to chosen, "updatedAt" to now)
+                ).await()
+            }
+            Result.success(chosen)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observePrivacySettings(userId: String): Flow<UserPrivacySettingsDoc> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        emitAll(
+            userDocRef(uid).collection("settings").document("privacy")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(UserPrivacySettingsDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: UserPrivacySettingsDoc()
+                    } else UserPrivacySettingsDoc()
+                }
+                .catch { emit(UserPrivacySettingsDoc()) }
+        )
+    }
+
+    fun observeRegisteredDevices(userId: String): Flow<List<RegisteredDeviceDoc>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        emitAll(
+            userDocRef(uid).collection("devices")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(RegisteredDeviceDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.tokenUpdatedAt?.seconds ?: 0L }
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
+    /**
+     * Updates canonical privacy preferences in Firestore and syncs server-side phone HMAC index
+     * via `registerPhoneDiscovery` Cloud Function when phone discovery is toggled.
+     */
+    suspend fun updatePrivacyPreferences(
+        discoverableByUsername: Boolean,
+        phoneDiscoveryEnabled: Boolean,
+        directMessagePolicy: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val safePolicy = if (directMessagePolicy in listOf("everyone", "institution", "none")) {
+            directMessagePolicy
+        } else "everyone"
+        return try {
+            val now = FieldValue.serverTimestamp()
+            userDocRef(uid).collection("settings").document("privacy")
+                .set(
+                    mapOf(
+                        "discoverableByUsername" to discoverableByUsername,
+                        "phoneDiscoveryEnabled" to phoneDiscoveryEnabled,
+                        "directMessagePolicy" to safePolicy,
+                        "updatedAt" to now
+                    ),
+                    com.google.firebase.firestore.SetOptions.merge()
+                ).await()
+
+            userDocRef(uid).update(
+                mapOf(
+                    "discoverable" to discoverableByUsername,
+                    "messagingAvailability" to safePolicy,
+                    "updatedAt" to now
+                )
+            ).await()
+
+            runCatching {
+                publicProfileRef(uid).update(
+                    mapOf(
+                        "discoverable" to discoverableByUsername,
+                        "messagingAvailability" to safePolicy,
+                        "updatedAt" to now
+                    )
+                ).await()
+            }
+
+            // Sync locked server-side HMAC phone lookup index (non-fatal if Blaze Functions not deployed yet)
+            runCatching {
+                functions.getHttpsCallable("registerPhoneDiscovery")
+                    .call(mapOf("phoneDiscoveryEnabled" to phoneDiscoveryEnabled))
+                    .await()
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Trusted backend user discovery supporting exact @username, display name, institution,
+     * skills, and interests via `searchDiscoverableProfiles` Cloud Function, with graceful
+     * exact-username fallback (`usernames/{handle}`) if Cloud Functions are not yet deployed.
+     */
+    suspend fun searchPeopleViaBackend(
+        query: String = "",
+        institution: String = "",
+        skill: String = "",
+        interest: String = "",
+        limit: Int = 30
+    ): Result<PeopleSearchOutcome> {
+        requireUserId()
+        return try {
+            val payload = hashMapOf<String, Any>(
+                "query" to query.trim().take(64),
+                "institution" to institution.trim().take(80),
+                "skill" to skill.trim().take(48),
+                "interest" to interest.trim().take(48),
+                "limit" to limit.coerceIn(1, 50)
+            )
+            val callableResult = functions.getHttpsCallable("searchDiscoverableProfiles")
+                .call(payload)
+                .await()
+            val parsed = parsePublicProfilesFromCallable(callableResult.getData(), "profiles")
+            Result.success(PeopleSearchOutcome(profiles = parsed, usedExactFallback = false))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Graceful fallback for Spark-plan environments: resolve exact @username directly via Firestore rules
+            val candidateHandle = ConversationIdFactory.normalizeUsername(query)
+            if (candidateHandle.length >= 3) {
+                val exact = findUserByUsername(candidateHandle).getOrNull()
+                val list = listOfNotNull(exact)
+                Result.success(PeopleSearchOutcome(profiles = list, usedExactFallback = true))
+            } else {
+                Result.failure(e)
+            }
+        }
+    }
+
+    /**
+     * Privacy-preserving contact matching against the trusted `matchContacts` Cloud Function.
+     * Sends normalized E.164 numbers in batches <= 100; server computes HMAC-SHA256 in memory
+     * and returns ONLY matched opted-in discoverable public profiles without retaining the list.
+     */
+    suspend fun matchContactsViaBackend(e164Numbers: List<String>): Result<ContactMatchOutcome> {
+        requireUserId()
+        if (e164Numbers.isEmpty()) {
+            return Result.success(ContactMatchOutcome(emptyList(), 0, false, "No valid mobile numbers found in contacts."))
+        }
+        return try {
+            val batches = e164Numbers.distinct().chunked(100)
+            val allMatches = linkedMapOf<String, PublicProfileDoc>()
+            var totalChecked = 0
+            for (batch in batches) {
+                val callableResult = functions.getHttpsCallable("matchContacts")
+                    .call(hashMapOf("phoneNumbers" to batch))
+                    .await()
+                val dataMap = callableResult.getData() as? Map<*, *>
+                totalChecked += (dataMap?.get("checkedCount") as? Number)?.toInt() ?: batch.size
+                parsePublicProfilesFromCallable(dataMap, "matches").forEach { prof ->
+                    if (prof.uid.isNotBlank()) allMatches[prof.uid] = prof
+                }
+            }
+            Result.success(
+                ContactMatchOutcome(
+                    matches = allMatches.values.toList(),
+                    checkedCount = totalChecked,
+                    backendUnavailable = false,
+                    statusMessage = if (allMatches.isEmpty()) {
+                        "Checked $totalChecked contact numbers. No opted-in CollTalk accounts matched yet."
+                    } else {
+                        "Found ${allMatches.size} contact(s) on CollTalk."
+                    }
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            val isNotDeployed = msg.contains("NOT_FOUND", ignoreCase = true) ||
+                msg.contains("UNIMPLEMENTED", ignoreCase = true) ||
+                msg.contains("UNAVAILABLE", ignoreCase = true)
+            if (isNotDeployed) {
+                Result.success(
+                    ContactMatchOutcome(
+                        matches = emptyList(),
+                        checkedCount = 0,
+                        backendUnavailable = true,
+                        statusMessage = "Private contact matching requires deploying CollTalk Cloud Functions (`matchContacts`). Use @username search or QR discovery right now."
+                    )
+                )
+            } else {
+                Result.failure(e)
+            }
+        }
+    }
+
+    private fun parsePublicProfilesFromCallable(rawData: Any?, arrayKey: String): List<PublicProfileDoc> {
+        val root = rawData as? Map<*, *> ?: return emptyList()
+        val items = root[arrayKey] as? List<*> ?: return emptyList()
+        return items.mapNotNull { entry ->
+            val m = entry as? Map<*, *> ?: return@mapNotNull null
+            val uid = m["uid"]?.toString().orEmpty()
+            if (uid.isBlank()) return@mapNotNull null
+            PublicProfileDoc(
+                id = uid,
+                uid = uid,
+                displayName = m["displayName"]?.toString().orEmpty(),
+                username = m["username"]?.toString().orEmpty(),
+                usernameLower = m["usernameLower"]?.toString().orEmpty(),
+                profileImageUrl = m["profileImageUrl"]?.toString().orEmpty(),
+                institution = m["institution"]?.toString().orEmpty(),
+                verifiedInstitutionId = m["verifiedInstitutionId"]?.toString().orEmpty(),
+                faculty = m["faculty"]?.toString().orEmpty(),
+                department = m["department"]?.toString().orEmpty(),
+                programme = m["programme"]?.toString().orEmpty(),
+                bio = m["bio"]?.toString().orEmpty(),
+                skills = (m["skills"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty(),
+                interests = (m["interests"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty(),
+                approvedVerificationStatus = m["approvedVerificationStatus"]?.toString().orEmpty().ifBlank { "Unverified" },
+                messagingAvailability = m["messagingAvailability"]?.toString().orEmpty().ifBlank { "everyone" },
+                discoverable = true,
+                accountStatus = "active"
+            )
         }
     }
 
@@ -181,7 +491,10 @@ class CollTalkRepository(
         )
     }
 
-    fun observeConversationMessages(conversationId: String): Flow<List<SharedMessageDoc>> = flow {
+    fun observeConversationMessages(
+        conversationId: String,
+        pageSize: Long = 50L
+    ): Flow<List<SharedMessageDoc>> = flow {
         val uid = requireUserId()
         val path = "conversations/$conversationId/messages"
         emitAll(
@@ -189,7 +502,7 @@ class CollTalkRepository(
                 .document(conversationId)
                 .collection("messages")
                 .orderBy("createdAt", Query.Direction.ASCENDING)
-                .limitToLast(150)
+                .limitToLast(pageSize)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(SharedMessageDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -197,6 +510,52 @@ class CollTalkRepository(
                 .catch { error ->
                     handleFlowError(error, OperationType.LIST, path, uid)
                     throw error
+                }
+        )
+    }
+
+    /** Loads a page of older historical messages strictly prior to [beforeTimestamp]. */
+    suspend fun loadOlderConversationMessages(
+        conversationId: String,
+        beforeTimestamp: com.google.firebase.Timestamp,
+        pageSize: Long = 40L
+    ): Result<List<SharedMessageDoc>> {
+        val path = "conversations/$conversationId/messages"
+        return try {
+            requireUserId()
+            val snap = db.collection("conversations")
+                .document(conversationId)
+                .collection("messages")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .whereLessThan("createdAt", beforeTimestamp)
+                .limit(pageSize)
+                .get()
+                .await()
+            val docs = snap.toObjects(SharedMessageDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .reversed()
+            Result.success(docs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeConversationMembers(conversationId: String): Flow<List<ConversationMemberDoc>> = flow {
+        val uid = requireUserId()
+        val path = "conversations/$conversationId/members"
+        emitAll(
+            db.collection("conversations")
+                .document(conversationId)
+                .collection("members")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ConversationMemberDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    emit(emptyList())
                 }
         )
     }
@@ -219,11 +578,88 @@ class CollTalkRepository(
         )
     }
 
+    fun observeJoinRequests(conversationId: String): Flow<List<JoinRequestDoc>> = flow {
+        val uid = requireUserId()
+        val path = "conversations/$conversationId/joinRequests"
+        emitAll(
+            db.collection("conversations")
+                .document(conversationId)
+                .collection("joinRequests")
+                .whereEqualTo("status", "pending")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(JoinRequestDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observePresence(peerUid: String): Flow<PresenceDoc?> = flow {
+        requireUserId()
+        if (peerUid.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        emitAll(
+            db.collection("presence")
+                .document(peerUid)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(PresenceDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .catch {
+                    // Hidden or blocked peer presence intentionally returns permission-denied; treat as hidden
+                    emit(null)
+                }
+        )
+    }
+
+    suspend fun updatePresence(online: Boolean, visible: Boolean): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val now = FieldValue.serverTimestamp()
+            db.collection("presence")
+                .document(uid)
+                .set(
+                    mapOf(
+                        "uid" to uid,
+                        "online" to (online && visible),
+                        "visible" to visible,
+                        "lastSeenAt" to now,
+                        "updatedAt" to now
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun startOrGetDirectConversation(peer: PublicProfileDoc): Result<String> {
         val uid = requireUserId()
+        if (peer.uid.isBlank() || peer.uid == uid) {
+            return Result.failure(IllegalArgumentException("Choose another CollTalk member to message."))
+        }
+        if (peer.messagingAvailability.equals("nobody", ignoreCase = true)) {
+            return Result.failure(IllegalStateException("This member has disabled new direct messages."))
+        }
         val convId = ConversationIdFactory.directId(uid, peer.uid)
         val path = "conversations/$convId"
         return try {
+            // Respect local caller block list before opening or creating a DM
+            val callerBlocked = userDocRef(uid).collection("blocks").document(peer.uid).get().await()
+            if (callerBlocked.exists()) {
+                return Result.failure(IllegalStateException("Unblock this user before sending messages."))
+            }
+
             val convRef = db.collection("conversations").document(convId)
             val existing = convRef.get().await()
             if (!existing.exists()) {
@@ -279,7 +715,11 @@ class CollTalkRepository(
         title: String,
         type: String,
         memberUids: List<String> = emptyList(),
-        institutionId: String = ""
+        institutionId: String = "",
+        description: String = "",
+        avatarUrl: String = "",
+        allowMemberInvites: Boolean = false,
+        discussionEnabled: Boolean = false
     ): Result<String> {
         val uid = requireUserId()
         val cleanType = if (type in listOf("group", "channel", "community")) type else "group"
@@ -295,10 +735,16 @@ class CollTalkRepository(
                 mapOf<String, Any?>(
                     "conversationId" to convId,
                     "type" to cleanType,
-                    "title" to title.trim().take(120).ifEmpty { "New Study Group" },
+                    "title" to title.trim().take(120).ifEmpty {
+                        if (cleanType == "channel") "Official Channel" else "New Study Group"
+                    },
+                    "description" to description.trim().take(500).takeIf { it.isNotBlank() },
+                    "avatarUrl" to avatarUrl.trim().take(500).takeIf { it.isNotBlank() },
                     "createdBy" to uid,
                     "memberIds" to allMembers,
                     "institutionId" to institutionId.takeIf { it.isNotBlank() },
+                    "allowMemberInvites" to allowMemberInvites,
+                    "discussionEnabled" to discussionEnabled,
                     "lastMessagePreview" to "Created $cleanType",
                     "lastMessageSenderId" to uid,
                     "status" to "active",
@@ -307,11 +753,16 @@ class CollTalkRepository(
                 ).filterValues { it != null } as Map<String, Any>
             )
             allMembers.forEach { memberUid ->
+                val defaultMemberRole = when {
+                    memberUid == uid -> "owner"
+                    cleanType == "channel" -> "subscriber"
+                    else -> "member"
+                }
                 batch.set(
                     convRef.collection("members").document(memberUid),
                     mapOf(
                         "uid" to memberUid,
-                        "role" to if (memberUid == uid) "owner" else "member",
+                        "role" to defaultMemberRole,
                         "joinedAt" to now,
                         "notificationPreference" to "all",
                         "membershipStatus" to "active"
@@ -324,6 +775,177 @@ class CollTalkRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /** Atomically adds a member to both conversations/{id}.memberIds and conversations/{id}/members/{uid}. */
+    suspend fun addConversationMember(
+        conversationId: String,
+        memberUid: String,
+        role: String = "member"
+    ): Result<Unit> {
+        val convRef = db.collection("conversations").document(conversationId)
+        val memRef = convRef.collection("members").document(memberUid)
+        return try {
+            requireUserId()
+            val safeRole = if (role in listOf("administrator", "moderator", "member", "subscriber")) role else "member"
+            val now = FieldValue.serverTimestamp()
+            val batch = db.batch()
+            batch.update(
+                convRef,
+                mapOf(
+                    "memberIds" to FieldValue.arrayUnion(memberUid),
+                    "updatedAt" to now
+                )
+            )
+            batch.set(
+                memRef,
+                mapOf(
+                    "uid" to memberUid,
+                    "role" to safeRole,
+                    "joinedAt" to now,
+                    "notificationPreference" to "all",
+                    "membershipStatus" to "active"
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, memRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateConversationMemberRole(
+        conversationId: String,
+        memberUid: String,
+        newRole: String
+    ): Result<Unit> {
+        val memRef = db.collection("conversations").document(conversationId)
+            .collection("members").document(memberUid)
+        return try {
+            requireUserId()
+            val safeRole = if (newRole in listOf("administrator", "moderator", "member", "subscriber")) newRole else "member"
+            memRef.update("role", safeRole).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, memRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateConversationDetails(
+        conversationId: String,
+        title: String? = null,
+        description: String? = null,
+        avatarUrl: String? = null,
+        pinnedMessageText: String? = null,
+        pinnedMessageId: String? = null,
+        allowMemberInvites: Boolean? = null,
+        discussionEnabled: Boolean? = null
+    ): Result<Unit> {
+        val convRef = db.collection("conversations").document(conversationId)
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+            title?.trim()?.take(120)?.takeIf { it.isNotEmpty() }?.let { updates["title"] = it }
+            description?.trim()?.take(500)?.let { updates["description"] = it }
+            avatarUrl?.trim()?.take(500)?.let { updates["avatarUrl"] = it }
+            pinnedMessageText?.trim()?.take(400)?.let { updates["pinnedMessageText"] = it }
+            pinnedMessageId?.trim()?.take(128)?.let { updates["pinnedMessageId"] = it }
+            allowMemberInvites?.let { updates["allowMemberInvites"] = it }
+            discussionEnabled?.let { updates["discussionEnabled"] = it }
+            convRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, convRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitJoinRequest(
+        conversationId: String,
+        displayName: String,
+        username: String,
+        note: String = ""
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val reqRef = db.collection("conversations").document(conversationId)
+            .collection("joinRequests").document(uid)
+        return try {
+            val now = FieldValue.serverTimestamp()
+            reqRef.set(
+                mapOf(
+                    "uid" to uid,
+                    "displayName" to displayName.trim().take(100),
+                    "username" to username.trim().take(50),
+                    "note" to note.trim().take(240),
+                    "status" to "pending",
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, reqRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolveJoinRequest(
+        conversationId: String,
+        requesterUid: String,
+        approve: Boolean,
+        isChannel: Boolean = false
+    ): Result<Unit> {
+        val adminUid = requireUserId()
+        val convRef = db.collection("conversations").document(conversationId)
+        val reqRef = convRef.collection("joinRequests").document(requesterUid)
+        return try {
+            val now = FieldValue.serverTimestamp()
+            val batch = db.batch()
+            batch.update(
+                reqRef,
+                mapOf(
+                    "status" to if (approve) "approved" else "declined",
+                    "reviewedBy" to adminUid,
+                    "updatedAt" to now
+                )
+            )
+            if (approve) {
+                batch.update(
+                    convRef,
+                    mapOf(
+                        "memberIds" to FieldValue.arrayUnion(requesterUid),
+                        "updatedAt" to now
+                    )
+                )
+                batch.set(
+                    convRef.collection("members").document(requesterUid),
+                    mapOf(
+                        "uid" to requesterUid,
+                        "role" to if (isChannel) "subscriber" else "member",
+                        "joinedAt" to now,
+                        "notificationPreference" to "all",
+                        "membershipStatus" to "active"
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
             Result.failure(e)
         }
     }
@@ -360,6 +982,10 @@ class CollTalkRepository(
         }
     }
 
+    /**
+     * Sends a message idempotently using [clientMessageId] as the Firestore document ID so
+     * offline retries, reconnects, and process recreations never duplicate messages.
+     */
     suspend fun sendSharedMessage(
         conversationId: String,
         text: String,
@@ -369,19 +995,30 @@ class CollTalkRepository(
         attachmentTitle: String? = null,
         attachmentSubtitle: String? = null,
         attachmentRefId: String? = null,
+        attachmentMimeType: String? = null,
+        attachmentDurationMs: Long? = null,
         replyToMessageId: String? = null,
-        replyToPreview: String? = null
+        replyToPreview: String? = null,
+        clientMessageId: String? = null
     ): Result<String> {
         val uid = requireUserId()
-        val msgRef = db.collection("conversations")
+        val messagesCol = db.collection("conversations")
             .document(conversationId)
             .collection("messages")
-            .document()
+        val cleanClientId = clientMessageId
+            ?.replace(Regex("[^a-zA-Z0-9._\\-]"), "")
+            ?.take(96)
+            ?.takeIf { it.length >= 6 }
+        val msgRef = if (cleanClientId != null) messagesCol.document(cleanClientId) else messagesCol.document()
         val path = msgRef.path
         return try {
             val trimmed = text.trim().take(4000)
             require(trimmed.isNotEmpty()) { "Message cannot be empty" }
-            val safeType = if (messageType in listOf("text", "image", "pdf", "project", "opportunity", "event", "voice")) {
+            val safeType = if (messageType in listOf(
+                    "text", "image", "video", "pdf", "document", "audio",
+                    "project", "opportunity", "event", "voice"
+                )
+            ) {
                 messageType
             } else "text"
 
@@ -389,6 +1026,7 @@ class CollTalkRepository(
             val payload = mapOf<String, Any?>(
                 "conversationId" to conversationId,
                 "senderId" to uid,
+                "clientMessageId" to (cleanClientId ?: msgRef.id),
                 "text" to trimmed,
                 "messageType" to safeType,
                 "replyToMessageId" to replyToMessageId?.take(128)?.takeIf { it.isNotBlank() },
@@ -398,21 +1036,27 @@ class CollTalkRepository(
                 "attachmentTitle" to attachmentTitle?.take(160)?.takeIf { it.isNotBlank() },
                 "attachmentSubtitle" to attachmentSubtitle?.take(200)?.takeIf { it.isNotBlank() },
                 "attachmentRefId" to attachmentRefId?.take(64)?.takeIf { it.isNotBlank() },
+                "attachmentMimeType" to attachmentMimeType?.take(120)?.takeIf { it.isNotBlank() },
+                "attachmentDurationMs" to attachmentDurationMs?.takeIf { it > 0L },
                 "deleted" to false,
+                "schemaVersion" to 2,
                 "createdAt" to now
             ).filterValues { it != null } as Map<String, Any>
 
             val batch = db.batch()
             batch.set(msgRef, payload)
-            val previewText = when {
-                safeType == "image" -> "📷 Photo"
-                safeType != "text" && !attachmentTitle.isNullOrBlank() -> "Shared $attachmentTitle"
-                else -> trimmed.take(120)
+            val previewText = when (safeType) {
+                "image" -> if (trimmed != "Photo" && trimmed != "Shared a photo") "📷 $trimmed" else "📷 Photo"
+                "video" -> "🎬 ${attachmentTitle?.takeIf { it.isNotBlank() } ?: "Video"}"
+                "voice", "audio" -> "🎙 Voice note"
+                "pdf", "document" -> "📄 ${attachmentTitle?.takeIf { it.isNotBlank() } ?: "Document"}"
+                "text" -> trimmed.take(120)
+                else -> if (!attachmentTitle.isNullOrBlank()) "Shared $attachmentTitle" else trimmed.take(120)
             }
             batch.update(
                 db.collection("conversations").document(conversationId),
                 mapOf(
-                    "lastMessagePreview" to previewText,
+                    "lastMessagePreview" to previewText.take(120),
                     "lastMessageSenderId" to uid,
                     "lastMessageAt" to now,
                     "updatedAt" to now
@@ -431,7 +1075,8 @@ class CollTalkRepository(
     suspend fun reactToSharedMessage(
         conversationId: String,
         messageId: String,
-        emoji: String
+        emoji: String,
+        currentEmojiForUser: String? = null
     ): Result<Unit> {
         val uid = requireUserId()
         val docRef = db.collection("conversations")
@@ -439,7 +1084,12 @@ class CollTalkRepository(
             .collection("messages")
             .document(messageId)
         return try {
-            docRef.update("reactions.$uid", emoji.take(16)).await()
+            val value: Any = if (currentEmojiForUser == emoji) {
+                FieldValue.delete()
+            } else {
+                emoji.take(16)
+            }
+            docRef.update("reactions.$uid", value).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -496,10 +1146,127 @@ class CollTalkRepository(
         }
     }
 
-    suspend fun updateTypingAndReadReceipt(
+    /**
+     * Records a genuine recipient-side delivery cursor for the signed-in user.
+     * Strictly monotonic — never overwrites a newer delivery cursor with an older timestamp.
+     */
+    suspend fun acknowledgeDeliveredCursor(
         conversationId: String,
-        typing: Boolean,
-        lastReadMessageId: String? = null
+        messageId: String,
+        messageTimestamp: com.google.firebase.Timestamp?
+    ): Result<Unit> {
+        val uid = requireUserId()
+        if (messageId.isBlank()) return Result.success(Unit)
+        val receiptRef = db.collection("conversations")
+            .document(conversationId)
+            .collection("receipts")
+            .document(uid)
+        return try {
+            val existing = receiptRef.get().await()
+                .takeIf { it.exists() }
+                ?.toObject(ConversationReceiptDoc::class.java)
+            val existingMs = existing?.lastDeliveredAt?.toDate()?.time ?: 0L
+            val candidateTs = messageTimestamp ?: com.google.firebase.Timestamp.now()
+            val candidateMs = candidateTs.toDate().time
+            if (!MessageDeliveryStateMachine.shouldAdvanceCursor(
+                    existingCursorAtMs = existingMs,
+                    existingMessageId = existing?.lastDeliveredMessageId.orEmpty(),
+                    candidateAtMs = candidateMs,
+                    candidateMessageId = messageId
+                )
+            ) {
+                return Result.success(Unit)
+            }
+            val now = FieldValue.serverTimestamp()
+            receiptRef.set(
+                mapOf(
+                    "uid" to uid,
+                    "lastDeliveredMessageId" to messageId.take(128),
+                    "lastDeliveredAt" to candidateTs,
+                    "typing" to (existing?.typing ?: false),
+                    "updatedAt" to now
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Records a genuine recipient-side read cursor when the conversation is actively open.
+     * Always advances delivery cursor as well, and skips advancing the read cursor if the user
+     * has disabled [readReceiptsEnabled] in privacy settings.
+     */
+    suspend fun acknowledgeReadCursor(
+        conversationId: String,
+        messageId: String,
+        messageTimestamp: com.google.firebase.Timestamp?,
+        readReceiptsEnabled: Boolean
+    ): Result<Unit> {
+        val uid = requireUserId()
+        if (messageId.isBlank()) return Result.success(Unit)
+        val receiptRef = db.collection("conversations")
+            .document(conversationId)
+            .collection("receipts")
+            .document(uid)
+        return try {
+            val existing = receiptRef.get().await()
+                .takeIf { it.exists() }
+                ?.toObject(ConversationReceiptDoc::class.java)
+            val candidateTs = messageTimestamp ?: com.google.firebase.Timestamp.now()
+            val candidateMs = candidateTs.toDate().time
+            val payload = mutableMapOf<String, Any>(
+                "uid" to uid,
+                "typing" to (existing?.typing ?: false),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val existingDelMs = existing?.lastDeliveredAt?.toDate()?.time ?: 0L
+            val advanceDel = MessageDeliveryStateMachine.shouldAdvanceCursor(
+                existingCursorAtMs = existingDelMs,
+                existingMessageId = existing?.lastDeliveredMessageId.orEmpty(),
+                candidateAtMs = candidateMs,
+                candidateMessageId = messageId
+            )
+            if (advanceDel) {
+                payload["lastDeliveredMessageId"] = messageId.take(128)
+                payload["lastDeliveredAt"] = candidateTs
+            }
+            var advanceRead = false
+            if (readReceiptsEnabled) {
+                val existingReadMs = existing?.lastReadAt?.toDate()?.time ?: 0L
+                advanceRead = MessageDeliveryStateMachine.shouldAdvanceCursor(
+                    existingCursorAtMs = existingReadMs,
+                    existingMessageId = existing?.lastReadMessageId.orEmpty(),
+                    candidateAtMs = candidateMs,
+                    candidateMessageId = messageId
+                )
+                if (advanceRead) {
+                    payload["lastReadMessageId"] = messageId.take(128)
+                    payload["lastReadAt"] = candidateTs
+                }
+            }
+            if (!advanceDel && !advanceRead) {
+                return Result.success(Unit)
+            }
+            receiptRef.set(payload, com.google.firebase.firestore.SetOptions.merge()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Updates the signed-in participant's typing state while preserving monotonic delivery/read cursors.
+     */
+    suspend fun setTypingState(
+        conversationId: String,
+        typing: Boolean
     ): Result<Unit> {
         val uid = requireUserId()
         val receiptRef = db.collection("conversations")
@@ -508,20 +1275,39 @@ class CollTalkRepository(
             .document(uid)
         return try {
             val now = FieldValue.serverTimestamp()
-            val payload = mapOf<String, Any?>(
-                "uid" to uid,
-                "typing" to typing,
-                "lastReadMessageId" to lastReadMessageId?.take(128),
-                "lastReadAt" to if (lastReadMessageId != null) now else null,
-                "updatedAt" to now
-            ).filterValues { it != null } as Map<String, Any>
-            receiptRef.set(payload).await()
+            receiptRef.set(
+                mapOf(
+                    "uid" to uid,
+                    "typing" to typing,
+                    "typingUpdatedAt" to now,
+                    "updatedAt" to now
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /** Backward-compatible convenience helper delegating to honest cursor/typing methods. */
+    suspend fun updateTypingAndReadReceipt(
+        conversationId: String,
+        typing: Boolean,
+        lastReadMessageId: String? = null
+    ): Result<Unit> {
+        val typingRes = setTypingState(conversationId, typing)
+        if (!lastReadMessageId.isNullOrBlank()) {
+            return acknowledgeReadCursor(
+                conversationId = conversationId,
+                messageId = lastReadMessageId,
+                messageTimestamp = com.google.firebase.Timestamp.now(),
+                readReceiptsEnabled = true
+            )
+        }
+        return typingRes
     }
 
     // =========================================================================
@@ -1212,8 +1998,29 @@ class CollTalkRepository(
         return try {
             FcmTokenManager.removeCurrentTokenOnLogout(context)
 
-            // Clean up user-owned subcollections before removing profile & Auth account
-            val subcollections = listOf("deviceTokens", "blocks", "conversationIndex", "savedPosts", "records", "settings")
+            // Prefer authoritative server-side deletion (`purgeUserData`) which cleans Storage,
+            // _phoneLookupIndex, conversations, usernames, Firestore docs, and Firebase Auth.
+            val serverPurgeSucceeded = runCatching {
+                functions.getHttpsCallable("purgeUserData").call().await()
+                true
+            }.getOrDefault(false)
+
+            if (serverPurgeSucceeded) {
+                return Result.success(Unit)
+            }
+
+            // Fallback client-side owner-scoped purge when Blaze Cloud Functions are not yet deployed
+            val subcollections = listOf(
+                "devices",
+                "deviceTokens",
+                "blocks",
+                "conversationIndex",
+                "savedContent",
+                "savedPosts",
+                "notifications",
+                "records",
+                "settings"
+            )
             for (sub in subcollections) {
                 val snap = userDocRef(uid).collection(sub).limit(250).get().await()
                 if (!snap.isEmpty) {

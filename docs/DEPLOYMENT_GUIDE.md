@@ -50,24 +50,35 @@ You do **not** need Android Studio, Gradle, or any local SDK on your computer. C
 4. Click the database selector dropdown at the top of the Firestore panel and confirm **`(default)`** also exists (if not yet created, click **Create database** → Production mode → same region). The `(default)` database holds **only** minimal non-PII authorization mirrors required by Cloud Storage Rules v2.
 5. Verify **Rules** tab shows the latest deployed `firestore.rules` (deployed directly via AI Studio / GitHub Actions).
 
-### Step B — Verify Authentication & Android Signing Fingerprints
-1. Navigate to **Build → Authentication → Sign-in method**.
-2. Confirm **Google** is **Enabled**.
-3. Navigate to **Project Settings (gear icon) → General → Your apps → `com.aistudio.colltalk.vqxkrm`**.
-4. Confirm active debug certificate fingerprints are registered:
-   - **SHA-1:** `2A:A5:2B:CC:36:A8:D3:B6:64:DC:9F:E2:12:BE:85:06:3D:C2:28:E8`
-   - **SHA-256:** `75:CB:98:F9:5B:86:9E:1F:52:6F:D2:14:F5:C9:77:F6:50:97:2D:1B:B2:EF:BE:30:84:9F:30:9C:F3:66:50:F6`
+### Step B — Verify Authentication Providers & Android Signing Fingerprints (Phase 2)
+1. Navigate to **Build → Authentication → Sign-in method** in Firebase Console (`gen-lang-client-0021037217`):
+   - **Google:** Confirm **Enabled**.
+     - Audited `app/google-services.json` Android OAuth client (`client_type: 1`): `143742368347-6l3uc1uevd3nlcvi4l51pmk677i6k6gj.apps.googleusercontent.com`
+     - Audited `app/google-services.json` Web OAuth client (`client_type: 3`, used by Jetpack Credential Manager `default_web_client_id`): `143742368347-u4lgvcbt6eimdoqbfhqvgbr1lc2i359o.apps.googleusercontent.com`
+   - **Phone:** Click **Add new provider → Phone → Enable**.
+     - Review **SMS Region Policy** (**Authentication → Settings → SMS region policy**) to allow target countries (e.g., India `+91`, US `+1`) and block unwanted high-fraud regions.
+     - Review Firebase Authentication SMS daily quotas (Blaze plan provides a free daily SMS tier in supported regions and scales with Google Cloud Identity Platform billing — set billing budget alerts first).
+     - **Development-Only Test Phone Numbers:** In **Authentication → Sign-in method → Phone → Phone numbers for testing**, you may configure synthetic test numbers + 6-digit codes strictly inside Firebase Console for staging QA. **Never** hardcode test OTPs or local bypasses in Android client code.
+   - **Email/Password:** Click **Add new provider → Email/Password → Enable** (leave Email link optional).
+2. Navigate to **Project Settings (gear icon) → General → Your apps → `com.aistudio.colltalk.vqxkrm`** and verify signing certificates:
+   - **Active Debug Keystore (verified against `app/google-services.json` `certificate_hash`):**
+     - **SHA-1:** `2A:A5:2B:CC:36:A8:D3:B6:64:DC:9F:E2:12:BE:85:06:3D:C2:28:E8`
+     - **SHA-256:** `75:CB:98:F9:5B:86:9E:1F:52:6F:D2:14:F5:C9:77:F6:50:97:2D:1B:B2:EF:BE:30:84:9F:30:9C:F3:66:50:F6`
+   - **Production Release & Google Play App Signing (Required Before Play Launch):**
+     - Register BOTH your **Upload Key** SHA-1/SHA-256 and **Google Play App Signing** SHA-1/SHA-256 (found in Google Play Console → **Setup → App signing**) in Firebase Project Settings so Google Sign-In and Play Integrity Phone Auth verification succeed on Play-distributed APKs/AABs, then download the refreshed `google-services.json`.
 
-### Step C — Enable Cloud Storage & Upgrade to Blaze (When Ready for Live Media & Functions)
+### Step C — Enable Cloud Storage, Functions Pepper Secret & Blaze Plan (When Ready for Live Media & Functions)
 1. In the bottom-left sidebar of Firebase Console, review your current plan (**Spark** vs **Blaze**).
 2. Set your Google Cloud billing budget alert first (Section 2).
 3. Upgrade the project to **Blaze** when ready to deploy `storage.rules` and `functions/`.
 4. Navigate to **Build → Storage** and click **Get Started** to initialize bucket `gen-lang-client-0021037217.firebasestorage.app`.
+5. **Configure Server-Side Contact Matching Pepper Secret (`SERVER_PHONE_PEPPER_SECRET`):**
+   - In Google Cloud Console → **Security → Secret Manager** (or via Firebase CLI `firebase functions:secrets:set SERVER_PHONE_PEPPER_SECRET`), configure a cryptographically random 32+ byte secret string for `registerPhoneDiscovery` and `matchContacts`. This ensures `_phoneLookupIndex/{hmac}` digests use a server-managed HMAC-SHA256 pepper that never ships in the APK.
 
 ### Step D — Configure App Check (Browser Only)
 1. Navigate to **Build → App Check → Apps**.
 2. Register `com.aistudio.colltalk.vqxkrm` with:
-   - **Play Integrity** (for release / Play-signed builds).
+   - **Play Integrity** (for release / Play-signed builds — also required for seamless Phone OTP verification without reCAPTCHA fallback).
    - **Debug token** (for staging debug smartphones — copy the debug token printed by your device's Android logs or add via **Manage debug tokens**).
 3. Keep enforcement in **Unenforced (Metrics)** during initial staging device verification, then switch to **Enforced** before public launch.
 

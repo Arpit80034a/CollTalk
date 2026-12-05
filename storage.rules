@@ -69,9 +69,14 @@ service firebase.storage {
         request.resource.size <= maxMb * 1024 * 1024 &&
         (
           request.resource.contentType.matches('image/(jpeg|png|webp)') ||
-          request.resource.contentType.matches('video/(mp4|quicktime)') ||
+          request.resource.contentType.matches('video/(mp4|quicktime|webm)') ||
           request.resource.contentType == 'application/pdf' ||
-          request.resource.contentType.matches('audio/(mpeg|mp4|ogg|aac)')
+          request.resource.contentType == 'text/plain' ||
+          request.resource.contentType == 'application/msword' ||
+          request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+          request.resource.contentType == 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+          request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+          request.resource.contentType.matches('audio/(mpeg|mp4|ogg|aac|wav|3gpp|x-m4a)')
         );
     }
 

@@ -36,6 +36,7 @@ fun UniversalSearchScreen(
     onBack: () -> Unit,
     onOpenChat: (String) -> Unit,
     onStartDirectChat: (PublicProfileDoc) -> Unit = {},
+    onOpenContactsDiscovery: () -> Unit = {},
     onOpenProject: (String) -> Unit,
     onOpenOpportunity: (String) -> Unit,
     onOpenNotice: (String) -> Unit
@@ -95,6 +96,35 @@ fun UniversalSearchScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (query.isBlank()) {
+                item {
+                    OutlinedCard(
+                        onClick = onOpenContactsDiscovery,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("search_open_contacts_discovery")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PersonSearch,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Contacts, QR & People Discovery", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Find opted-in contacts, filter by institution or skills, scan QR, or invite friends.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ext.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
                 item {
                     CollTalkEmptyState(
                         icon = Icons.Outlined.Search,

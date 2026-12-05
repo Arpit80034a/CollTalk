@@ -13,6 +13,12 @@
  * 7. Application-level per-user rate limiting & privacy-safe structured telemetry (never logs message text or verification IDs).
  */
 
+const crypto = require("crypto");
+
+const MAX_CONTACT_MATCH_BATCH = 100;
+const CONTACT_MATCH_WINDOW_MS = 15 * 60 * 1000;
+const CONTACT_MATCH_MAX_REQUESTS = 5;
+
 const APPROVED_ROLES = Object.freeze([
   "College Student",
   "Alumni",
@@ -952,6 +958,14 @@ async function executeCompleteAccountDeletion({
     }
     await db.collection("usernameOwners").doc(targetUid).delete();
 
+    // 5b. Remove any locked phone discovery lookup index entries owned by targetUid
+    currentStep = "phone_index_cleanup";
+    await deleteQueryPaginated(
+      db,
+      db.collection("_phoneLookupIndex").where("uid", "==", targetUid),
+      100
+    );
+
     // 6. Delete public & private profile documents (+ mirror cleanup)
     currentStep = "profile_deletion";
     await db.collection("publicProfiles").doc(targetUid).delete();
@@ -1404,6 +1418,318 @@ async function checkRateLimit({ db, FieldValue, bucketKey, maxRequests = 30, win
   });
 }
 
+/**
+ * Strict E.164 phone number validator/normalizer (e.g. +919876543210).
+ * Returns null if the input cannot be normalized to a valid E.164 number.
+ */
+function normalizePhoneE164(raw) {
+  const cleaned = String(raw || "").replace(/[\s\-().]/g, "").trim();
+  if (!/^\+[1-9]\d{7,14}$/.test(cleaned)) return null;
+  return cleaned;
+}
+
+/**
+ * Computes a server-side HMAC-SHA256 digest of a normalized E.164 phone number
+ * using a server-managed pepper secret so raw phone numbers are never stored in
+ * the discovery lookup index and cannot be reversed by rainbow tables.
+ */
+function computePhoneHmac(e164Phone, pepper) {
+  const normalized = normalizePhoneE164(e164Phone);
+  if (!normalized) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "Phone number must be valid E.164.");
+  }
+  const secret = String(pepper || process.env.SERVER_PHONE_PEPPER_SECRET || "colltalk-dev-local-pepper-override-in-prod");
+  return crypto.createHmac("sha256", secret).update(normalized).digest("hex");
+}
+
+/**
+ * Registers or removes the authenticated user's verified phone number from the
+ * locked `_phoneLookupIndex/{hmac}` collection based on `phoneDiscoveryEnabled`.
+ * Clients cannot read or write `_phoneLookupIndex` directly (locked in firestore.rules).
+ */
+async function syncPhoneDiscoveryHandler({
+  db,
+  FieldValue,
+  callerUid,
+  authPhoneNumber,
+  phoneDiscoveryEnabled,
+  pepper,
+}) {
+  if (!callerUid) {
+    throw buildAppError("unauthenticated", APP_ERROR_CODES.AUTH_REQUIRED, "Sign in required.");
+  }
+  const enabled = phoneDiscoveryEnabled === true;
+
+  // Always update canonical privacy preference doc
+  await db
+    .collection("users")
+    .doc(callerUid)
+    .collection("settings")
+    .doc("privacy")
+    .set(
+      {
+        phoneDiscoveryEnabled: enabled,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+  // Remove any stale index mappings owned by this UID first
+  const existing = await db.collection("_phoneLookupIndex").where("uid", "==", callerUid).get();
+  for (const doc of existing.docs || []) {
+    await doc.ref.delete();
+  }
+
+  if (!enabled) {
+    return { ok: true, phoneDiscoveryEnabled: false, indexed: false };
+  }
+
+  const normalized = normalizePhoneE164(authPhoneNumber);
+  if (!normalized) {
+    throw buildAppError(
+      "failed-precondition",
+      APP_ERROR_CODES.VALIDATION_FAILED,
+      "Link and verify a mobile phone number on your account before enabling phone discovery."
+    );
+  }
+
+  const hmacKey = computePhoneHmac(normalized, pepper);
+  await db.collection("_phoneLookupIndex").doc(hmacKey).set({
+    uid: callerUid,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  return { ok: true, phoneDiscoveryEnabled: true, indexed: true };
+}
+
+/**
+ * Privacy-preserving contact matching:
+ * - Accepts up to 100 E.164 phone numbers locally read from the user's device after explicit consent.
+ * - Enforces per-user rate limiting (5 calls per 15 minutes) to prevent address-book enumeration.
+ * - NEVER persists, stores, or logs the uploaded contact list.
+ * - Computes server-side HMAC-SHA256 digests and matches against `_phoneLookupIndex`.
+ * - Filters strictly by: accountStatus == 'active', discoverable == true,
+ *   users/{uid}/settings/privacy.phoneDiscoveryEnabled == true, and mutual non-blocking.
+ * - Returns ONLY minimal public profile cards for matched accounts (never unmatched numbers or private data).
+ */
+async function matchContactsHandler({
+  db,
+  FieldValue,
+  callerUid,
+  phoneNumbers,
+  pepper,
+  nowMs = Date.now(),
+}) {
+  if (!callerUid) {
+    throw buildAppError("unauthenticated", APP_ERROR_CODES.AUTH_REQUIRED, "Sign in required.");
+  }
+  if (!Array.isArray(phoneNumbers)) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "phoneNumbers must be an array.");
+  }
+  if (phoneNumbers.length > MAX_CONTACT_MATCH_BATCH) {
+    throw buildAppError(
+      "invalid-argument",
+      APP_ERROR_CODES.VALIDATION_FAILED,
+      `Contact match batch size cannot exceed ${MAX_CONTACT_MATCH_BATCH} numbers.`
+    );
+  }
+
+  const rl = await checkRateLimit({
+    db,
+    FieldValue,
+    bucketKey: `contact_match:${callerUid}`,
+    maxRequests: CONTACT_MATCH_MAX_REQUESTS,
+    windowMs: CONTACT_MATCH_WINDOW_MS,
+    nowMs,
+  });
+  if (!rl.allowed) {
+    throw buildAppError(
+      "resource-exhausted",
+      APP_ERROR_CODES.RATE_LIMITED,
+      "Contact discovery rate limit reached. Please try again later."
+    );
+  }
+
+  // Normalize and deduplicate strictly in transient memory (never written to disk/Firestore)
+  const uniqueNormalized = [];
+  const seenPhones = new Set();
+  for (const raw of phoneNumbers) {
+    const e164 = normalizePhoneE164(raw);
+    if (e164 && !seenPhones.has(e164)) {
+      seenPhones.add(e164);
+      uniqueNormalized.push(e164);
+    }
+  }
+
+  if (uniqueNormalized.length === 0) {
+    return { matches: [], checkedCount: 0 };
+  }
+
+  const myBlocksSnap = await db.collection("users").doc(callerUid).collection("blocks").get();
+  const myBlockedSet = new Set((myBlocksSnap.docs || []).map((d) => d.id));
+
+  const matchedUids = new Set();
+  for (const e164 of uniqueNormalized) {
+    const hmacKey = computePhoneHmac(e164, pepper);
+    const idxSnap = await db.collection("_phoneLookupIndex").doc(hmacKey).get();
+    if (!idxSnap.exists) continue;
+    const candidateUid = String(idxSnap.data()?.uid || "");
+    if (!candidateUid || candidateUid === callerUid || myBlockedSet.has(candidateUid)) continue;
+    matchedUids.add(candidateUid);
+  }
+
+  const matches = [];
+  for (const targetUid of matchedUids) {
+    const [privacySnap, reverseBlockSnap, pubSnap, userSnap] = await Promise.all([
+      db.collection("users").doc(targetUid).collection("settings").doc("privacy").get(),
+      db.collection("users").doc(targetUid).collection("blocks").doc(callerUid).get(),
+      db.collection("publicProfiles").doc(targetUid).get(),
+      db.collection("users").doc(targetUid).get(),
+    ]);
+
+    if (reverseBlockSnap.exists) continue;
+    if (!privacySnap.exists || privacySnap.data()?.phoneDiscoveryEnabled !== true) continue;
+    if (userSnap.exists && userSnap.data()?.accountStatus && userSnap.data()?.accountStatus !== "active") continue;
+    if (!pubSnap.exists) continue;
+    const pub = pubSnap.data() || {};
+    if (pub.discoverable !== true || pub.accountStatus !== "active") continue;
+
+    matches.push({
+      uid: targetUid,
+      displayName: pub.displayName || "",
+      username: pub.username || "",
+      usernameLower: pub.usernameLower || "",
+      profileImageUrl: pub.profileImageUrl || "",
+      institution: pub.institution || "",
+      verifiedInstitutionId: pub.verifiedInstitutionId || "",
+      department: pub.department || "",
+      programme: pub.programme || "",
+      skills: Array.isArray(pub.skills) ? pub.skills.slice(0, 10) : [],
+      approvedVerificationStatus: pub.approvedVerificationStatus || "Unverified",
+      messagingAvailability: pub.messagingAvailability || "everyone",
+    });
+  }
+
+  return {
+    matches,
+    checkedCount: uniqueNormalized.length,
+  };
+}
+
+/**
+ * Trusted server-side user discovery supporting exact @username, username prefix,
+ * display name, institution, skills, and interests while enforcing discoverability,
+ * active status, and mutual blocking.
+ */
+async function searchDiscoverableProfilesHandler({
+  db,
+  callerUid,
+  query = "",
+  institution = "",
+  skill = "",
+  interest = "",
+  limitCount = 30,
+}) {
+  if (!callerUid) {
+    throw buildAppError("unauthenticated", APP_ERROR_CODES.AUTH_REQUIRED, "Sign in required to discover profiles.");
+  }
+  const rawQuery = String(query || "").trim().toLowerCase().slice(0, 64);
+  const cleanHandle = rawQuery.replace(/^@/, "");
+  const instFilter = String(institution || "").trim().toLowerCase().slice(0, 80);
+  const skillFilter = String(skill || "").trim().toLowerCase().slice(0, 48);
+  const interestFilter = String(interest || "").trim().toLowerCase().slice(0, 48);
+  const safeLimit = Math.min(Math.max(Number(limitCount || 30), 1), 50);
+
+  const [myBlocksSnap, candidatesSnap] = await Promise.all([
+    db.collection("users").doc(callerUid).collection("blocks").get(),
+    db
+      .collection("publicProfiles")
+      .where("discoverable", "==", true)
+      .where("accountStatus", "==", "active")
+      .limit(120)
+      .get(),
+  ]);
+
+  const myBlockedSet = new Set((myBlocksSnap.docs || []).map((d) => d.id));
+  const candidateMap = new Map();
+
+  // Exact @username O(1) resolution first (even if outside the 120-doc scan)
+  if (/^[a-z0-9._]{3,40}$/.test(cleanHandle)) {
+    const unameSnap = await db.collection("usernames").doc(cleanHandle).get();
+    if (unameSnap.exists) {
+      const exactUid = String(unameSnap.data()?.uid || "");
+      if (exactUid && exactUid !== callerUid && !myBlockedSet.has(exactUid)) {
+        const pubSnap = await db.collection("publicProfiles").doc(exactUid).get();
+        if (pubSnap.exists) {
+          const d = pubSnap.data() || {};
+          if (d.discoverable === true && d.accountStatus === "active") {
+            candidateMap.set(exactUid, { uid: exactUid, ...d });
+          }
+        }
+      }
+    }
+  }
+
+  for (const doc of candidatesSnap.docs || []) {
+    const data = doc.data() || {};
+    const targetUid = data.uid || doc.id;
+    if (targetUid === callerUid || myBlockedSet.has(targetUid)) continue;
+    if (!candidateMap.has(targetUid)) {
+      candidateMap.set(targetUid, { uid: targetUid, ...data });
+    }
+  }
+
+  const results = [];
+  for (const [targetUid, data] of candidateMap.entries()) {
+    if (results.length >= safeLimit) break;
+
+    const skillsArr = Array.isArray(data.skills) ? data.skills : [];
+    const interestsArr = Array.isArray(data.interests) ? data.interests : [];
+
+    if (cleanHandle.length > 0) {
+      const haystack = `${data.displayName || ""} ${data.usernameLower || ""} ${data.institution || ""} ${data.department || ""} ${skillsArr.join(" ")} ${interestsArr.join(" ")}`.toLowerCase();
+      if (!haystack.includes(cleanHandle)) continue;
+    }
+    if (instFilter.length > 0 && !String(data.institution || "").toLowerCase().includes(instFilter)) {
+      continue;
+    }
+    if (skillFilter.length > 0 && !skillsArr.some((s) => String(s).toLowerCase().includes(skillFilter))) {
+      continue;
+    }
+    if (interestFilter.length > 0 && !interestsArr.some((i) => String(i).toLowerCase().includes(interestFilter))) {
+      continue;
+    }
+
+    const reverseBlock = await db
+      .collection("users")
+      .doc(targetUid)
+      .collection("blocks")
+      .doc(callerUid)
+      .get();
+    if (reverseBlock.exists) continue;
+
+    results.push({
+      uid: targetUid,
+      displayName: data.displayName || "",
+      username: data.username || "",
+      usernameLower: data.usernameLower || "",
+      profileImageUrl: data.profileImageUrl || "",
+      institution: data.institution || "",
+      verifiedInstitutionId: data.verifiedInstitutionId || "",
+      faculty: data.faculty || "",
+      department: data.department || "",
+      programme: data.programme || "",
+      bio: data.bio || "",
+      skills: skillsArr.slice(0, 10),
+      interests: interestsArr.slice(0, 10),
+      approvedVerificationStatus: data.approvedVerificationStatus || "Unverified",
+      messagingAvailability: data.messagingAvailability || "everyone",
+    });
+  }
+
+  return { profiles: results };
+}
+
 module.exports = {
   APPROVED_ROLES,
   OFFICIAL_PUBLISHER_ROLES,
@@ -1413,10 +1739,15 @@ module.exports = {
   RECENT_AUTH_WINDOW_SECONDS,
   NOTIFICATION_LEASE_MS,
   IDEMPOTENCY_TTL_MS,
+  MAX_CONTACT_MATCH_BATCH,
+  CONTACT_MATCH_WINDOW_MS,
+  CONTACT_MATCH_MAX_REQUESTS,
   buildAppError,
   isAllowedApprovedRole,
   isOfficialPublisherRole,
   chunkArray,
+  normalizePhoneE164,
+  computePhoneHmac,
   reconcilePostCounter,
   applyIdempotentPostCounter,
   handleNewMessageNotification,
@@ -1431,4 +1762,7 @@ module.exports = {
   initializeMediaUploadHandler,
   finalizeMediaUploadHandler,
   runBackgroundCleanupJob,
+  syncPhoneDiscoveryHandler,
+  matchContactsHandler,
+  searchDiscoverableProfilesHandler,
 };

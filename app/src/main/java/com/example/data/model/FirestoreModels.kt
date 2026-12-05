@@ -91,6 +91,27 @@ data class BackendHealthSnapshot(
 
 @Keep
 @IgnoreExtraProperties
+data class RegisteredDeviceDoc(
+    @DocumentId val id: String = "",
+    val deviceId: String = "",
+    val platform: String = "android",
+    val appVersion: String = "",
+    val notificationsEnabled: Boolean = true,
+    @ServerTimestamp val lastSeenAt: Timestamp? = null,
+    @ServerTimestamp val tokenUpdatedAt: Timestamp? = null
+)
+
+enum class UsernameAvailability {
+    IDLE,
+    CHECKING,
+    AVAILABLE,
+    OWNED_BY_ME,
+    TAKEN,
+    INVALID
+}
+
+@Keep
+@IgnoreExtraProperties
 data class PublicProfileDoc(
     @DocumentId val id: String = "",
     val uid: String = "",
@@ -122,6 +143,8 @@ data class ConversationDoc(
     val conversationId: String = "",
     val type: String = "direct", // direct | group | channel | community
     val title: String = "",
+    val description: String = "",
+    val avatarUrl: String = "",
     val createdBy: String = "",
     val memberIds: List<String> = emptyList(),
     val institutionId: String = "",
@@ -129,6 +152,9 @@ data class ConversationDoc(
     val lastMessagePreview: String = "",
     val lastMessageSenderId: String = "",
     val pinnedMessageText: String = "",
+    val pinnedMessageId: String = "",
+    val allowMemberInvites: Boolean = false,
+    val discussionEnabled: Boolean = false,
     val status: String = "active",
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -141,8 +167,9 @@ data class SharedMessageDoc(
     @DocumentId val id: String = "",
     val conversationId: String = "",
     val senderId: String = "",
+    val clientMessageId: String = "",
     val text: String = "",
-    val messageType: String = "text", // text | image | pdf | project | opportunity | event | voice | system
+    val messageType: String = "text", // text | image | video | pdf | document | audio | voice | project | opportunity | event | system
     val replyToMessageId: String = "",
     val replyToPreview: String = "",
     val attachmentUrl: String = "",
@@ -150,8 +177,11 @@ data class SharedMessageDoc(
     val attachmentTitle: String = "",
     val attachmentSubtitle: String = "",
     val attachmentRefId: String = "",
+    val attachmentMimeType: String = "",
+    val attachmentDurationMs: Long = 0L,
     val deleted: Boolean = false,
     val reactions: Map<String, String> = emptyMap(),
+    val schemaVersion: Int = 2,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val editedAt: Timestamp? = null
 ) {
@@ -164,9 +194,61 @@ data class SharedMessageDoc(
 data class ConversationReceiptDoc(
     @DocumentId val id: String = "",
     val uid: String = "",
+    val lastDeliveredMessageId: String = "",
+    val lastDeliveredAt: Timestamp? = null,
     val lastReadMessageId: String = "",
+    val lastReadAt: Timestamp? = null,
     val typing: Boolean = false,
-    @ServerTimestamp val lastReadAt: Timestamp? = null,
+    val typingUpdatedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCursorSnapshot(): ReceiptCursorSnapshot = ReceiptCursorSnapshot(
+        uid = uid.ifBlank { id },
+        lastDeliveredMessageId = lastDeliveredMessageId,
+        lastDeliveredAtMs = lastDeliveredAt?.toDate()?.time ?: 0L,
+        lastReadMessageId = lastReadMessageId,
+        lastReadAtMs = lastReadAt?.toDate()?.time ?: 0L,
+        typing = typing,
+        typingUpdatedAtMs = (typingUpdatedAt ?: updatedAt)?.toDate()?.time ?: 0L
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ConversationMemberDoc(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val role: String = "member", // owner | administrator | moderator | member | subscriber
+    val membershipStatus: String = "active", // active | removed | left
+    val muted: Boolean = false,
+    val pinned: Boolean = false,
+    val archived: Boolean = false,
+    @ServerTimestamp val joinedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class JoinRequestDoc(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val displayName: String = "",
+    val username: String = "",
+    val note: String = "",
+    val status: String = "pending", // pending | approved | declined
+    val reviewedBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PresenceDoc(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val online: Boolean = false,
+    val visible: Boolean = true,
+    @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

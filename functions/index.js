@@ -34,6 +34,9 @@ const {
   initializeMediaUploadHandler,
   finalizeMediaUploadHandler,
   runBackgroundCleanupJob,
+  syncPhoneDiscoveryHandler,
+  matchContactsHandler,
+  searchDiscoverableProfilesHandler,
 } = require("./handlers");
 
 admin.initializeApp();
@@ -481,7 +484,9 @@ exports.searchDiscoverableProfiles = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     if (!request.auth) {
-      throw new HttpsError("unauthenticated", "Sign in required to discover profiles.");
+      throw new HttpsError("unauthenticated", "Sign in required to discover profiles.", {
+        appErrorCode: APP_ERROR_CODES.AUTH_REQUIRED,
+      });
     }
     const callerUid = request.auth.uid;
     const rl = await checkRateLimit({
@@ -491,62 +496,82 @@ exports.searchDiscoverableProfiles = onCall(
       maxRequests: 30,
       windowMs: 60 * 1000,
     });
-    if (!rl.allowed) throw new HttpsError("resource-exhausted", "Search rate limit exceeded.");
-
-    const rawQuery = String(request.data?.query || "").trim().toLowerCase().slice(0, 64);
-    const limitCount = Math.min(Math.max(Number(request.data?.limit || 30), 1), 50);
-
-    const [myBlocksSnap, candidatesSnap] = await Promise.all([
-      db.collection("users").doc(callerUid).collection("blocks").get(),
-      db
-        .collection("publicProfiles")
-        .where("discoverable", "==", true)
-        .where("accountStatus", "==", "active")
-        .limit(100)
-        .get(),
-    ]);
-
-    const myBlockedSet = new Set(myBlocksSnap.docs.map((d) => d.id));
-    const results = [];
-
-    for (const doc of candidatesSnap.docs) {
-      if (results.length >= limitCount) break;
-      const data = doc.data() || {};
-      const targetUid = data.uid || doc.id;
-      if (targetUid === callerUid || myBlockedSet.has(targetUid)) continue;
-
-      if (rawQuery.length > 0) {
-        const haystack = `${data.displayName || ""} ${data.usernameLower || ""} ${data.institution || ""} ${data.department || ""}`.toLowerCase();
-        if (!haystack.includes(rawQuery)) continue;
-      }
-
-      const reverseBlock = await db
-        .collection("users")
-        .doc(targetUid)
-        .collection("blocks")
-        .doc(callerUid)
-        .get();
-      if (reverseBlock.exists) continue;
-
-      results.push({
-        uid: targetUid,
-        displayName: data.displayName || "",
-        username: data.username || "",
-        usernameLower: data.usernameLower || "",
-        profileImageUrl: data.profileImageUrl || "",
-        institution: data.institution || "",
-        verifiedInstitutionId: data.verifiedInstitutionId || "",
-        faculty: data.faculty || "",
-        department: data.department || "",
-        programme: data.programme || "",
-        bio: data.bio || "",
-        skills: Array.isArray(data.skills) ? data.skills.slice(0, 10) : [],
-        approvedVerificationStatus: data.approvedVerificationStatus || "Unverified",
-        messagingAvailability: data.messagingAvailability || "everyone",
+    if (!rl.allowed) {
+      throw new HttpsError("resource-exhausted", "Search rate limit exceeded.", {
+        appErrorCode: APP_ERROR_CODES.RATE_LIMITED,
       });
     }
 
-    return { profiles: results };
+    try {
+      return await searchDiscoverableProfilesHandler({
+        db,
+        callerUid,
+        query: request.data?.query || "",
+        institution: request.data?.institution || "",
+        skill: request.data?.skill || "",
+        interest: request.data?.interest || "",
+        limitCount: request.data?.limit || 30,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.registerPhoneDiscovery = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.", {
+        appErrorCode: APP_ERROR_CODES.AUTH_REQUIRED,
+      });
+    }
+    const rl = await checkRateLimit({
+      db,
+      FieldValue,
+      bucketKey: `phone_disc:${request.auth.uid}`,
+      maxRequests: 10,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      throw new HttpsError("resource-exhausted", "Too many phone discovery preference changes.", {
+        appErrorCode: APP_ERROR_CODES.RATE_LIMITED,
+      });
+    }
+
+    try {
+      const authUser = await admin.auth().getUser(request.auth.uid);
+      return await syncPhoneDiscoveryHandler({
+        db,
+        FieldValue,
+        callerUid: request.auth.uid,
+        authPhoneNumber: authUser.phoneNumber || request.auth.token.phone_number || "",
+        phoneDiscoveryEnabled: request.data?.phoneDiscoveryEnabled === true,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.matchContacts = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.", {
+        appErrorCode: APP_ERROR_CODES.AUTH_REQUIRED,
+      });
+    }
+    try {
+      return await matchContactsHandler({
+        db,
+        FieldValue,
+        callerUid: request.auth.uid,
+        phoneNumbers: request.data?.phoneNumbers,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
   }
 );
 

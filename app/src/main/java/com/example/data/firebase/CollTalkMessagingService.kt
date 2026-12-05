@@ -78,20 +78,39 @@ object FcmTokenManager {
             val db = FirebaseFirestore.getInstance(
                 context.applicationContext.getString(R.string.firestore_database_id)
             )
-            db.collection("users")
-                .document(uid)
-                .collection("deviceTokens")
-                .document(tokenDocId(token))
+            val docId = tokenDocId(token)
+            val now = FieldValue.serverTimestamp()
+            val userRef = db.collection("users").document(uid)
+
+            // Canonical Phase 1/2 device registration document
+            userRef.collection("devices")
+                .document(docId)
+                .set(
+                    mapOf(
+                        "deviceId" to docId,
+                        "fcmToken" to token,
+                        "platform" to "android",
+                        "appVersion" to com.example.BuildConfig.VERSION_NAME,
+                        "notificationsEnabled" to true,
+                        "lastSeenAt" to now,
+                        "tokenUpdatedAt" to now
+                    )
+                )
+                .await()
+
+            // Backwards-compatible legacy token document
+            userRef.collection("deviceTokens")
+                .document(docId)
                 .set(
                     mapOf(
                         "token" to token,
                         "platform" to "android",
-                        "updatedAt" to FieldValue.serverTimestamp()
+                        "updatedAt" to now
                     )
                 )
                 .await()
         } catch (e: Exception) {
-            Log.w(FCM_TAG, "Failed to persist FCM token: ${e.message}")
+            Log.w(FCM_TAG, "Failed to persist FCM device registration: ${e.message}")
         }
     }
 
@@ -102,14 +121,12 @@ object FcmTokenManager {
             val db = FirebaseFirestore.getInstance(
                 context.applicationContext.getString(R.string.firestore_database_id)
             )
-            db.collection("users")
-                .document(uid)
-                .collection("deviceTokens")
-                .document(tokenDocId(token))
-                .delete()
-                .await()
+            val docId = tokenDocId(token)
+            val userRef = db.collection("users").document(uid)
+            runCatching { userRef.collection("devices").document(docId).delete().await() }
+            runCatching { userRef.collection("deviceTokens").document(docId).delete().await() }
         } catch (e: Exception) {
-            Log.w(FCM_TAG, "Failed to remove FCM token on logout: ${e.message}")
+            Log.w(FCM_TAG, "Failed to remove FCM device registration on logout: ${e.message}")
         }
     }
 }
