@@ -1,74 +1,116 @@
-# CollTalk — Backend & Cloud CI/CD Deployment Guide
+# CollTalk — Browser-Based Firebase Console & GitHub Actions Deployment Guide
 
-**Document Version:** `1.0.0`  
+**Document Version:** `2.0.0` (Phase 1 Authoritative Backend)  
 **Status:** Authoritative Deployment Runbook  
-**Zero Local Android Studio Required:** All APK/AAB builds run in GitHub Actions cloud runners.
+**Zero Local Android Studio or Android SDK Required:** Every APK build, security suite, and backend deployment executes strictly in GitHub Actions cloud runners or via your web browser in Firebase Console.
 
 ---
 
-## 1. Environment Configuration Overview
+## 1. Environment Separation Matrix
 
-| Resource | Current Staging Value | Production Target |
+| Resource | Staging (Active Development) | Production (Pre-Launch Isolation) |
 |---|---|---|
-| Firebase Project ID | `gen-lang-client-0021037217` (Project #`143742368347`) | Dedicated production Firebase project (isolated from Staging) |
-| Primary Firestore DB | `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6` | Dedicated production Firestore DB |
-| Storage Auth Mirror DB | `(default)` (required by Storage Rules v2) | `(default)` (required by Storage Rules v2) |
-| Android `applicationId` | `com.aistudio.colltalk.vqxkrm` | `com.colltalk.app` *(pending explicit owner approval before first Play upload)* |
-| Firebase Billing Plan | Upgrade to **Blaze** required for Cloud Functions & Storage mirror | **Blaze** with monthly budget cap alerts (`$10`, `$25`, `$50`) |
+| **Firebase Project ID** | `gen-lang-client-0021037217` (Project #`143742368347`) | Dedicated production Firebase project (created separately before Play launch) |
+| **Primary Firestore DB** | `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6` | Dedicated production Firestore DB |
+| **Storage Auth Mirror DB** | `(default)` (non-PII authorization mirror required by Storage Rules v2) | `(default)` (non-PII authorization mirror) |
+| **Cloud Storage Bucket** | `gen-lang-client-0021037217.firebasestorage.app` | Dedicated production bucket |
+| **Cloud Functions Region** | `us-central1` | `us-central1` (or chosen primary region) |
+| **Android `applicationId`** | `com.aistudio.colltalk.vqxkrm` | `com.colltalk.app` *(pending explicit developer approval prior to Play upload)* |
+| **GitHub Environment** | `staging` | `production` *(protected with Required Reviewers approval gate)* |
 
 ---
 
-## 2. Live Firebase Deployment Runbook (Staging / Production)
+## 2. Spark vs. Blaze Plan — Read Before Activating Paid Services
 
-Execute from Google Cloud Shell or any authenticated Firebase CLI terminal (`firebase login`):
+Firebase offers two billing tiers. **No paid service is activated automatically; you decide in Firebase Console:**
 
-1. **Select Firebase Project & Confirm Both Databases Exist:**
-   - Ensure primary database `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6` AND `(default)` database both exist in **Firebase Console → Firestore Database**.
-   - Ensure **Cloud Storage** bucket (`gen-lang-client-0021037217.firebasestorage.app`) is initialized.
-   - Ensure **Authentication** providers enabled: **Google** (enabled) and **Phone** (enable in Phase 2).
-2. **Store Backend Secrets in Google Cloud Secret Manager (Phase 2+):**
-   ```bash
-   firebase functions:secrets:set SERVER_PHONE_PEPPER_SECRET
-   ```
-   *(Never place secrets in `.env`, `google-services.json`, or client Kotlin code.)*
-3. **Verify All Automated Security Suites Pass Before Deploying:**
-   ```bash
-   npm install && npm install --prefix functions
-   firebase emulators:exec --only firestore,storage --project demo-no-project \
-     "node --test firestore.test.js && node --test storage.test.js && node --test functions.test.js && node --test config.test.js"
-   ```
-4. **Deploy Rules, Composite Indexes, and Cloud Functions:**
-   ```bash
-   firebase use gen-lang-client-0021037217
-   firebase deploy --only firestore:rules,firestore:indexes,storage,functions
-   ```
-5. **Configure Firebase App Check:**
-   - Register Android app under **Firebase Console → App Check** using **Play Integrity** (for release/Play-signed builds) and **Debug Provider** (for staging debug test devices).
-   - Enable enforcement on Cloud Firestore, Cloud Storage, Cloud Functions, and Firebase AI Logic once physical test devices are registered.
-6. **Host Legal & Account Deletion Pages Over HTTPS:**
-   - Deploy `public/legal/` (including `account-deletion.html`) via Firebase Hosting or GitHub Pages and update `DELETION_ENDPOINT_URL` to the deployed `submitWebDeletionRequest` Cloud Function HTTPS URL.
-7. **Register Signing Certificate Fingerprints:**
-   - Confirm active debug SHA-1 (`2A:A5:2B:CC:36:A8:D3:B6:64:DC:9F:E2:12:BE:85:06:3D:C2:28:E8`) and SHA-256 (`75:CB:98:F9:5B:86:9E:1F:52:6F:D2:14:F5:C9:77:F6:50:97:2D:1B:B2:EF:BE:30:84:9F:30:9C:F3:66:50:F6`) are registered in **Firebase Console → Project Settings → Android App** (required for Google Sign-In, Phone Auth, and App Check).
+| Feature | Spark Plan (Free, No Card Required) | Blaze Plan (Pay-As-You-Go + Free Quota) |
+|---|---|---|
+| **Cloud Firestore (`firestore.rules` + `firestore.indexes.json`)** | Included (free daily quota) | Included + scales beyond free tier |
+| **Firebase Authentication (Google Sign-In)** | Included | Included |
+| **Firebase App Check** | Included | Included |
+| **Cloud Storage for Firebase (`storage.rules`)** | Not available on new projects without Blaze | Required — includes generous monthly no-cost quota |
+| **Cloud Functions Gen 2 (`functions/`)** | **Not available on Spark** (Cloud Build + Artifact Registry require Blaze) | **Required** for `mirror*Auth`, `onNewMessageNotify`, `getAuthorizedFeed`, `initializeMediaUpload`, `purgeUserData`, `adminRunBackgroundCleanup` |
+
+> **Cost-Protection Checklist Before Upgrading to Blaze:**
+> 1. Open **Google Cloud Console → Billing → Budgets & alerts** in your browser.
+> 2. Create a monthly budget (for example, `$10` for Staging) with email alerts at **50%**, **80%**, and **100%**.
+> 3. CollTalk's Cloud Functions include built-in application-level rate limiting (`_rateLimits`) and bounded query limits to prevent runaway costs.
 
 ---
 
-## 3. GitHub Actions Cloud Build & Release Workflows
+## 3. Step-by-Step Browser-Only Firebase Console Setup
 
-1. **`.github/workflows/android-ci.yml`** (Push/PR to `main` + manual `workflow_dispatch`):
-   - 5 separate jobs: `build-debug-apk`, `android-unit-tests`, `android-lint`, `firebase-security-tests`, `cloud-functions-tests`.
-   - Produces artifact **`CollTalk-Android-Debug`** (`CollTalk-debug.apk`, `SHA256SUMS.txt`, `build-info.txt`).
-   - Supports optional repository secrets `TEST_KEYSTORE_BASE64`, `TEST_KEYSTORE_PASSWORD`, `TEST_KEY_ALIAS`, `TEST_KEY_PASSWORD` (falling back to repository `debug.keystore.base64`).
-2. **`.github/workflows/github-prerelease.yml`** (Manual `workflow_dispatch` only):
-   - Security-gated; publishes versioned `CollTalk-<tag>-debug.apk` to GitHub Releases for direct smartphone download.
-3. **`.github/workflows/play-release.yml`** (Manual `workflow_dispatch` only, `environment: production`):
-   - Security-gated; requires protected secrets `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`.
-   - Builds signed `.aab` & `.apk` and verifies signing certs via `apksigner`; **never auto-publishes to Google Play**.
+You do **not** need Android Studio, Gradle, or any local SDK on your computer. Complete these steps in your web browser at `https://console.firebase.google.com/`:
+
+### Step A — Verify Project & Both Firestore Databases
+1. Open project **`gen-lang-client-0021037217`** in Firebase Console.
+2. Navigate to **Build → Firestore Database**.
+3. Confirm the primary named database **`ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`** exists.
+4. Click the database selector dropdown at the top of the Firestore panel and confirm **`(default)`** also exists (if not yet created, click **Create database** → Production mode → same region). The `(default)` database holds **only** minimal non-PII authorization mirrors required by Cloud Storage Rules v2.
+5. Verify **Rules** tab shows the latest deployed `firestore.rules` (deployed directly via AI Studio / GitHub Actions).
+
+### Step B — Verify Authentication & Android Signing Fingerprints
+1. Navigate to **Build → Authentication → Sign-in method**.
+2. Confirm **Google** is **Enabled**.
+3. Navigate to **Project Settings (gear icon) → General → Your apps → `com.aistudio.colltalk.vqxkrm`**.
+4. Confirm active debug certificate fingerprints are registered:
+   - **SHA-1:** `2A:A5:2B:CC:36:A8:D3:B6:64:DC:9F:E2:12:BE:85:06:3D:C2:28:E8`
+   - **SHA-256:** `75:CB:98:F9:5B:86:9E:1F:52:6F:D2:14:F5:C9:77:F6:50:97:2D:1B:B2:EF:BE:30:84:9F:30:9C:F3:66:50:F6`
+
+### Step C — Enable Cloud Storage & Upgrade to Blaze (When Ready for Live Media & Functions)
+1. In the bottom-left sidebar of Firebase Console, review your current plan (**Spark** vs **Blaze**).
+2. Set your Google Cloud billing budget alert first (Section 2).
+3. Upgrade the project to **Blaze** when ready to deploy `storage.rules` and `functions/`.
+4. Navigate to **Build → Storage** and click **Get Started** to initialize bucket `gen-lang-client-0021037217.firebasestorage.app`.
+
+### Step D — Configure App Check (Browser Only)
+1. Navigate to **Build → App Check → Apps**.
+2. Register `com.aistudio.colltalk.vqxkrm` with:
+   - **Play Integrity** (for release / Play-signed builds).
+   - **Debug token** (for staging debug smartphones — copy the debug token printed by your device's Android logs or add via **Manage debug tokens**).
+3. Keep enforcement in **Unenforced (Metrics)** during initial staging device verification, then switch to **Enforced** before public launch.
 
 ---
 
-## 4. Monitoring, Cost Controls & Rollback Runbook (`NFR-OPS-001`)
+## 4. Protected GitHub Actions Backend Deployment (`firebase-deploy.yml`)
 
-- **Budgets:** Configure Google Cloud Billing budgets with email alerts at 50%, 80%, and 100% of monthly staging/production thresholds.
-- **Function Health:** Monitor Cloud Functions error rates, memory usage, and `_systemEvents` `retryable_failed` / `permanent_failed` counts.
-- **Rules Rollback:** Every previous version of `firestore.rules` and `storage.rules` is retained in Firebase Console Rules History for 1-click rollback, and in Git history on `main`.
-- **Operator CLI:** Use `scripts/colltalk-admin.js` (with local service account credentials outside Git) to bootstrap real institutions, review verification requests, publish verified notices, resolve reports, and process web deletion requests.
+Never commit service account keys to Git. Instead, deploy directly from GitHub Actions in your browser:
+
+1. **Create a Least-Privilege Service Account in Google Cloud Console (Browser Only):**
+   - Open `https://console.cloud.google.com/iam-admin/serviceaccounts?project=gen-lang-client-0021037217`.
+   - Create a service account (e.g., `colltalk-github-deployer`) with roles:
+     - `Firebase Rules Admin`
+     - `Cloud Datastore Index Admin`
+     - `Cloud Functions Admin`
+     - `Service Account User`
+     - `Storage Admin` (only if deploying `storage.rules`)
+   - Create a JSON key and download it temporarily (delete the local file after pasting into GitHub Secrets).
+2. **Add Protected GitHub Environments & Secrets (Browser Only):**
+   - Open your repository on GitHub → **Settings → Environments**.
+   - Create environment **`staging`** → add secret **`FIREBASE_SERVICE_ACCOUNT_STAGING`** (paste JSON key).
+   - Create environment **`production`** → enable **Required reviewers** (add your own GitHub username so every production deploy requires manual approval!) → add secrets **`FIREBASE_SERVICE_ACCOUNT_PRODUCTION`** and **`FIREBASE_PROJECT_PRODUCTION`**.
+3. **Run Deployment from GitHub Actions Tab:**
+   - Open **Actions → CollTalk Protected Firebase Backend Deployment (Manual) → Run workflow**.
+   - Choose **`staging`** and either **`rules_and_indexes`** (works on Spark/Blaze) or **`all_including_functions`** (requires Blaze).
+   - The workflow **automatically runs all security, functions, config, and 3-user Phase 1 integration tests** and aborts deployment if any test fails.
+
+---
+
+## 5. GitHub Actions Cloud APK Workflows
+
+1. **`.github/workflows/android-ci.yml`** (Automatic on push/PR to `main` + manual `workflow_dispatch`):
+   - Runs 5 parallel jobs: `build-debug-apk`, `android-unit-tests`, `android-lint`, `firebase-security-tests` (including `phase1.integration.test.js`), and `cloud-functions-tests`.
+   - Produces downloadable **`CollTalk-Android-Debug`** artifact (`CollTalk-debug.apk`, `SHA256SUMS.txt`, `build-info.txt`).
+2. **`.github/workflows/github-prerelease.yml`** (Manual only):
+   - Security-gated; publishes versioned debug APK to GitHub Releases for direct phone download.
+3. **`.github/workflows/play-release.yml`** (Manual only, protected `production` environment):
+   - Builds signed `.aab` & `.apk` for manual Google Play Console upload; **never auto-publishes**.
+
+---
+
+## 6. Monitoring & Rollback Runbook
+
+- **Rules Rollback:** Firebase Console retains full Rules History for 1-click rollback on both `firestore.rules` and `storage.rules`.
+- **Backend Health:** Monitor Cloud Functions execution logs, `_systemEvents` (`retryable_failed` / `permanent_failed`), `_deletionJobs`, `backgroundJobs`, and `schemaMigrations`.
+- **Operator Admin Script:** `scripts/colltalk-admin.js` (run with external credentials, never stored in Git) handles institution bootstrapping, verification review, official publishing, moderation resolution, and web deletion intake processing.

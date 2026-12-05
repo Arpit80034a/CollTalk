@@ -45,7 +45,7 @@ test("R14b. Storage Rules cross-service lookups target (default) AND Cloud Funct
     "storage.rules must NOT pass a named database ID directly into firestore.get()"
   );
 
-  // Cloud Functions must initialize mirrorDb for (default) and export all mirror triggers
+  // Cloud Functions must initialize mirrorDb for (default) and export all 12 mirror triggers
   assert.ok(functionsIndex.includes('getFirestore(admin.app(), "(default)")'));
   for (const trigger of [
     "exports.mirrorConversationAuth",
@@ -54,16 +54,23 @@ test("R14b. Storage Rules cross-service lookups target (default) AND Cloud Funct
     "exports.mirrorUserBlockAuth",
     "exports.mirrorUserVerificationAuth",
     "exports.mirrorPublicProfileAuth",
+    "exports.mirrorStoryAuth",
+    "exports.mirrorProjectAuth",
+    "exports.mirrorProjectMemberAuth",
+    "exports.mirrorCommunityMemberAuth",
+    "exports.mirrorEventAuth",
+    "exports.mirrorMediaAuth",
   ]) {
     assert.ok(functionsIndex.includes(trigger), `Missing Storage auth mirror trigger: ${trigger}`);
   }
 });
 
-test("R14c. Gradle wrapper files and GitHub Actions cloud APK workflows are present and properly configured", () => {
+test("R14c. Gradle wrapper files, .firebaserc, and GitHub Actions cloud build & deploy workflows are present and properly configured", () => {
   assert.equal(fs.existsSync("./gradlew"), true, "gradlew must exist for Linux CI");
   assert.equal(fs.existsSync("./gradlew.bat"), true, "gradlew.bat must exist for Windows");
   assert.equal(fs.existsSync("./gradle/wrapper/gradle-wrapper.jar"), true, "gradle-wrapper.jar must exist");
   assert.equal(fs.existsSync("./gradle/wrapper/gradle-wrapper.properties"), true);
+  assert.equal(fs.existsSync("./.firebaserc"), true, ".firebaserc must map staging/default Firebase project");
 
   const ci = fs.readFileSync("./.github/workflows/android-ci.yml", "utf8");
   assert.ok(ci.includes("workflow_dispatch:"), "android-ci.yml must support manual Run workflow button");
@@ -71,7 +78,9 @@ test("R14c. Gradle wrapper files and GitHub Actions cloud APK workflows are pres
   assert.ok(ci.includes("chmod +x ./gradlew"), "android-ci.yml must ensure gradlew is executable");
   assert.ok(ci.includes("android-actions/setup-android"), "android-ci.yml must configure Android SDK in cloud");
   assert.ok(ci.includes("config.test.js"), "android-ci.yml must run database/config consistency tests");
+  assert.ok(ci.includes("phase1.integration.test.js"), "android-ci.yml must run Phase 1 3-user integration tests");
 
+  assert.equal(fs.existsSync("./.github/workflows/firebase-deploy.yml"), true, "firebase-deploy.yml must exist");
   assert.equal(fs.existsSync("./.github/workflows/github-prerelease.yml"), true);
   assert.equal(fs.existsSync("./.github/workflows/play-release.yml"), true);
 });

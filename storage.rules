@@ -15,9 +15,10 @@ service firebase.storage {
     // the `(default)` Firestore database container.
     // Because CollTalk's primary Firestore database is a named database
     // (`ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`),
-    // Cloud Functions (`syncStorageAuthMirror` in functions/index.js) mirrors
-    // minimal non-PII authorization records into `(default)` on every change
-    // (membership, blocks, post visibility/moderation, verified institution).
+    // Cloud Functions (`syncStorageAuthMirror` triggers in functions/index.js)
+    // mirror minimal non-PII authorization records into `(default)` on every
+    // change (membership, blocks, posts, stories, projects, events, media,
+    // verified institution, and community membership).
     // =========================================================================
     function isSignedIn() {
       return request.auth != null;
@@ -49,6 +50,10 @@ service firebase.storage {
 
     function isValidFileName(name) {
       return name is string && name.size() >= 3 && name.size() <= 140 && name.matches('^[a-zA-Z0-9_\\.\\-]+$');
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\.\\-]+$');
     }
 
     function isValidImage(maxMb) {
@@ -128,6 +133,11 @@ service firebase.storage {
         firestore.get(/databases/(default)/documents/conversations/$(conversationId)/members/$(uid())).data.membershipStatus == 'active';
     }
 
+    function isActiveConversationAdmin(conversationId) {
+      return isActiveConversationMember(conversationId) &&
+        firestore.get(/databases/(default)/documents/conversations/$(conversationId)/members/$(uid())).data.role in ['owner', 'administrator'];
+    }
+
     function canPublishInConversation(conversationId) {
       let conv = firestore.get(/databases/(default)/documents/conversations/$(conversationId)).data;
       let mem = firestore.get(/databases/(default)/documents/conversations/$(conversationId)/members/$(uid())).data;
@@ -171,9 +181,29 @@ service firebase.storage {
         );
     }
 
-    // 1. User profile photos (respects discoverability & blocking)
-    match /profileImages/{ownerUid}/{fileName} {
-      allow read: if isSignedIn() && (
+    function canReadStoryMedia(storyId) {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/stories/$(storyId)) &&
+        (
+          isModerator() ||
+          firestore.get(/databases/(default)/documents/stories/$(storyId)).data.authorId == uid() ||
+          (
+            firestore.get(/databases/(default)/documents/stories/$(storyId)).data.moderationStatus == 'active' &&
+            firestore.get(/databases/(default)/documents/stories/$(storyId)).data.expiresAt > request.time &&
+            isMutuallyUnblocked(firestore.get(/databases/(default)/documents/stories/$(storyId)).data.authorId) &&
+            (
+              firestore.get(/databases/(default)/documents/stories/$(storyId)).data.visibility == 'public' ||
+              (
+                firestore.get(/databases/(default)/documents/stories/$(storyId)).data.visibility == 'institution' &&
+                isVerifiedMemberOf(firestore.get(/databases/(default)/documents/stories/$(storyId)).data.get('institutionId', ''))
+              )
+            )
+          )
+        );
+    }
+
+    function canReadProfileImage(ownerUid) {
+      return isSignedIn() && (
         isOwner(ownerUid) ||
         isVerificationReviewer() ||
         (
@@ -183,11 +213,119 @@ service firebase.storage {
           isMutuallyUnblocked(ownerUid)
         )
       );
+    }
+
+    // =========================================================================
+    // CANONICAL PHASE 1 STORAGE PATHS (SRS / DATABASE_SCHEMA.md)
+    // =========================================================================
+
+    // C1. Canonical User Profile Media: profiles/{uid}/{mediaId}
+    match /profiles/{ownerUid}/{mediaId} {
+      allow read: if canReadProfileImage(ownerUid);
+      allow create, update: if isOwner(ownerUid) && isValidFileName(mediaId) && isValidImage(5);
+      allow delete: if isOwner(ownerUid) || isAdmin();
+    }
+
+    // C2. Canonical Private Conversation Media: conversations/{conversationId}/{mediaId}
+    // STRICTLY active conversation members ONLY; blanket global admin read is DENIED!
+    // Never distribute permanent public download token URLs for conversation media.
+    match /conversations/{conversationId}/{mediaId} {
+      allow read: if isActiveConversationMember(conversationId);
+      allow create: if isValidFileName(mediaId) &&
+        canPublishInConversation(conversationId) &&
+        isValidMediaOrDoc(20) &&
+        (
+          request.resource.metadata == null ||
+          !('ownerUid' in request.resource.metadata) ||
+          request.resource.metadata.ownerUid == uid()
+        );
+      allow update: if false;
+      allow delete: if isActiveConversationMember(conversationId) && (
+        isActiveConversationAdmin(conversationId) ||
+        (resource.metadata != null && resource.metadata.get('ownerUid', '') == uid())
+      );
+    }
+
+    // C3. Canonical Post Media: posts/{postId}/{mediaId}
+    match /posts/{postId}/{mediaId} {
+      allow read: if canReadPostMedia(postId);
+      allow create: if isSignedIn() &&
+        isValidFileName(mediaId) &&
+        firestore.exists(/databases/(default)/documents/posts/$(postId)) &&
+        firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId == uid() &&
+        isValidMediaOrDoc(25);
+      allow update: if false;
+      allow delete: if isModerator() ||
+        (isSignedIn() && firestore.exists(/databases/(default)/documents/posts/$(postId)) &&
+         firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId == uid());
+    }
+
+    // C4. Canonical Story Media: stories/{storyId}/{mediaId}
+    // Never expose permanent public download tokens for restricted stories.
+    match /stories/{storyId}/{mediaId} {
+      allow read: if canReadStoryMedia(storyId);
+      allow create: if isSignedIn() &&
+        isValidFileName(mediaId) &&
+        firestore.exists(/databases/(default)/documents/stories/$(storyId)) &&
+        firestore.get(/databases/(default)/documents/stories/$(storyId)).data.authorId == uid() &&
+        isValidMediaOrDoc(20);
+      allow update: if false;
+      allow delete: if isModerator() ||
+        (isSignedIn() && firestore.exists(/databases/(default)/documents/stories/$(storyId)) &&
+         firestore.get(/databases/(default)/documents/stories/$(storyId)).data.authorId == uid());
+    }
+
+    // C5. Canonical Project Showcase Media: projects/{projectId}/{mediaId}
+    match /projects/{projectId}/{mediaId} {
+      allow read: if isSignedIn() && firestore.exists(/databases/(default)/documents/projects/$(projectId));
+      allow create: if isSignedIn() &&
+        isValidFileName(mediaId) &&
+        firestore.exists(/databases/(default)/documents/projects/$(projectId)) &&
+        (
+          firestore.get(/databases/(default)/documents/projects/$(projectId)).data.ownerId == uid() ||
+          firestore.exists(/databases/(default)/documents/projects/$(projectId)/members/$(uid()))
+        ) &&
+        isValidImage(15);
+      allow update: if false;
+      allow delete: if isAdmin() ||
+        (isSignedIn() && firestore.exists(/databases/(default)/documents/projects/$(projectId)) &&
+         firestore.get(/databases/(default)/documents/projects/$(projectId)).data.ownerId == uid());
+    }
+
+    // C6. Canonical Institutional Resources: institutions/{institutionId}/resources/{mediaId}
+    match /institutions/{institutionId}/resources/{mediaId} {
+      allow read: if isVerifiedMemberOf(institutionId) || isOfficialPublisherFor(institutionId);
+      allow create: if isValidFileName(mediaId) &&
+        isOfficialPublisherFor(institutionId) &&
+        isValidMediaOrDoc(25);
+      allow update: if false;
+      allow delete: if isOfficialPublisherFor(institutionId);
+    }
+
+    // C7. Canonical Private Verification Documents: verification/{uid}/{requestId}/{mediaId}
+    // Owner and explicitly scoped verificationReviewers ONLY — blanket global admin DENIED!
+    match /verification/{ownerUid}/{requestId}/{mediaId} {
+      allow read: if isOwner(ownerUid) || isVerificationReviewer();
+      allow create: if isOwner(ownerUid) &&
+        isValidId(requestId) &&
+        isValidFileName(mediaId) &&
+        isValidVerificationDoc(10);
+      allow update: if false;
+      allow delete: if isOwner(ownerUid) || isVerificationReviewer();
+    }
+
+    // =========================================================================
+    // LEGACY TRANSITION PATHS (COMPATIBILITY WITH PRE-PHASE-1 CLIENTS & TESTS)
+    // =========================================================================
+
+    // L1. Legacy user profile photos
+    match /profileImages/{ownerUid}/{fileName} {
+      allow read: if canReadProfileImage(ownerUid);
       allow create, update: if isOwner(ownerUid) && isValidFileName(fileName) && isValidImage(5);
       allow delete: if isOwner(ownerUid) || isAdmin();
     }
 
-    // 2. Social feed post media — enforces parent post audience, moderation status, & author ownership
+    // L2. Legacy social feed post media
     match /posts/{postId}/{ownerUid}/{fileName} {
       allow read: if canReadPostMedia(postId);
       allow create: if isOwner(ownerUid) &&
@@ -201,9 +339,7 @@ service firebase.storage {
          firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId == uid());
     }
 
-    // 3. Private conversation attachments — STRICTLY restricted to ACTIVE conversation members!
-    // Least-privilege: Blanket global admin read is REMOVED. Safety escalations must go through
-    // the audited backend moderation workflow (`requestModeratedMediaAccess`) tied to an open report.
+    // L3. Legacy private conversation attachments
     match /conversations/{conversationId}/attachments/{ownerUid}/{fileName} {
       allow read: if isActiveConversationMember(conversationId);
       allow create: if isOwner(ownerUid) &&
@@ -214,7 +350,7 @@ service firebase.storage {
       allow delete: if isOwner(ownerUid) && isActiveConversationMember(conversationId);
     }
 
-    // 4. Project showcase media — strictly limited to project owner or approved project member
+    // L4. Legacy project showcase media
     match /projects/{projectId}/{ownerUid}/{fileName} {
       allow read: if isSignedIn() && firestore.exists(/databases/(default)/documents/projects/$(projectId));
       allow create: if isOwner(ownerUid) &&
@@ -231,7 +367,7 @@ service firebase.storage {
          firestore.get(/databases/(default)/documents/projects/$(projectId)).data.ownerId == uid());
     }
 
-    // 5. Event banners — strictly limited to the event organizer or admin
+    // L5. Legacy event banners
     match /events/{eventId}/{ownerUid}/{fileName} {
       allow read: if isSignedIn() && firestore.exists(/databases/(default)/documents/events/$(eventId));
       allow create: if isOwner(ownerUid) &&
@@ -245,7 +381,7 @@ service firebase.storage {
          firestore.get(/databases/(default)/documents/events/$(eventId)).data.organizerUid == uid());
     }
 
-    // 6. Institutional resources & official circular PDFs — verified institution members read, authorized institution publishers write
+    // L6. Legacy institutional resources
     match /institutions/{institutionId}/resources/{ownerUid}/{fileName} {
       allow read: if isVerifiedMemberOf(institutionId) || isOfficialPublisherFor(institutionId);
       allow create: if isOwner(ownerUid) &&
@@ -256,8 +392,7 @@ service firebase.storage {
       allow delete: if isOfficialPublisherFor(institutionId);
     }
 
-    // 7. PRIVATE Verification Documents — owner and explicitly scoped verificationReviewers ONLY!
-    // Blanket global admin read without `verificationReviewer` claim is denied for least-privilege isolation.
+    // L7. Legacy private verification documents
     match /verificationDocuments/{ownerUid}/{fileName} {
       allow read: if isOwner(ownerUid) || isVerificationReviewer();
       allow create: if isOwner(ownerUid) && isValidFileName(fileName) && isValidVerificationDoc(10);

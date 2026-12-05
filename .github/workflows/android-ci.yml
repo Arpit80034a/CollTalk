@@ -283,6 +283,7 @@ jobs:
             --tests "com.example.CollTalkProductionModelsTest" \
             --tests "com.example.ExampleUnitTest" \
             --tests "com.example.ThemeModeTest" \
+            --tests "com.example.FreshAccountAndErrorTest" \
             --no-daemon --stacktrace
 
       - name: Upload Unit Test Reports
@@ -379,11 +380,11 @@ jobs:
           npm install -g firebase-tools
           firebase --version
 
-      - name: Run Firestore & Storage Security Rule Suites
+      - name: Run Firestore, Storage & Phase 1 Multi-User Security Suites
         run: |
           set -o pipefail
           firebase emulators:exec --only firestore,storage --project demo-no-project \
-            "node --test --test-reporter=spec firestore.test.js && node --test --test-reporter=spec storage.test.js" \
+            "node --test --test-reporter=spec firestore.test.js && node --test --test-reporter=spec storage.test.js && node --test --test-reporter=spec phase1.integration.test.js" \
             | tee firebase-security-results.txt
 
       - name: Upload Firebase Security Report

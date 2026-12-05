@@ -20,6 +20,7 @@ const admin = require("firebase-admin");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const crypto = require("crypto");
 const {
+  APP_ERROR_CODES,
   reconcilePostCounter,
   handleNewMessageNotification,
   executeVerificationDecision,
@@ -29,6 +30,10 @@ const {
   executeCompleteAccountDeletion,
   checkRateLimit,
   isOfficialPublisherRole,
+  withIdempotency,
+  initializeMediaUploadHandler,
+  finalizeMediaUploadHandler,
+  runBackgroundCleanupJob,
 } = require("./handlers");
 
 admin.initializeApp();
@@ -46,13 +51,14 @@ const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK !== "false";
 
 function mapToHttpsError(err) {
   const msg = String(err?.message || err);
-  if (msg.startsWith("invalid-argument:")) return new HttpsError("invalid-argument", msg);
-  if (msg.startsWith("not-found:")) return new HttpsError("not-found", msg);
-  if (msg.startsWith("unauthenticated:")) return new HttpsError("unauthenticated", msg);
-  if (msg.startsWith("failed-precondition:")) return new HttpsError("failed-precondition", msg);
-  if (msg.startsWith("permission-denied:")) return new HttpsError("permission-denied", msg);
-  if (msg.startsWith("resource-exhausted:")) return new HttpsError("resource-exhausted", msg);
-  return new HttpsError("internal", "Internal server error.");
+  const appCode = err?.appCode || APP_ERROR_CODES.INTERNAL_ERROR;
+  if (msg.startsWith("invalid-argument:")) return new HttpsError("invalid-argument", msg, { appErrorCode: appCode });
+  if (msg.startsWith("not-found:")) return new HttpsError("not-found", msg, { appErrorCode: appCode });
+  if (msg.startsWith("unauthenticated:")) return new HttpsError("unauthenticated", msg, { appErrorCode: appCode });
+  if (msg.startsWith("failed-precondition:")) return new HttpsError("failed-precondition", msg, { appErrorCode: appCode });
+  if (msg.startsWith("permission-denied:")) return new HttpsError("permission-denied", msg, { appErrorCode: appCode });
+  if (msg.startsWith("resource-exhausted:")) return new HttpsError("resource-exhausted", msg, { appErrorCode: appCode });
+  return new HttpsError("internal", "Internal server error.", { appErrorCode: APP_ERROR_CODES.INTERNAL_ERROR });
 }
 
 // =============================================================================
@@ -234,13 +240,133 @@ exports.mirrorPublicProfileAuth = onDocumentWritten(
   }
 );
 
+exports.mirrorStoryAuth = onDocumentWritten(
+  { document: "stories/{storyId}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `stories/${event.params.storyId}`,
+      data: data
+        ? {
+            authorId: data.authorId || "",
+            visibility: data.visibility || "private",
+            moderationStatus: data.moderationStatus || "hidden",
+            institutionId: data.institutionId || "",
+            expiresAt: data.expiresAt || null,
+          }
+        : null,
+    });
+  }
+);
+
+exports.mirrorProjectAuth = onDocumentWritten(
+  { document: "projects/{projectId}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `projects/${event.params.projectId}`,
+      data: data
+        ? {
+            ownerId: data.ownerId || "",
+            status: data.status || "active",
+          }
+        : null,
+    });
+  }
+);
+
+exports.mirrorProjectMemberAuth = onDocumentWritten(
+  { document: "projects/{projectId}/members/{memberUid}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `projects/${event.params.projectId}/members/${event.params.memberUid}`,
+      data: data
+        ? {
+            uid: data.uid || event.params.memberUid,
+            role: data.role || "member",
+          }
+        : null,
+    });
+  }
+);
+
+exports.mirrorCommunityMemberAuth = onDocumentWritten(
+  { document: "communities/{communityId}/members/{memberUid}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `communities/${event.params.communityId}/members/${event.params.memberUid}`,
+      data: data
+        ? {
+            uid: data.uid || event.params.memberUid,
+            membershipStatus: data.membershipStatus || "removed",
+          }
+        : null,
+    });
+  }
+);
+
+exports.mirrorEventAuth = onDocumentWritten(
+  { document: "events/{eventId}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `events/${event.params.eventId}`,
+      data: data
+        ? {
+            organizerUid: data.organizerUid || "",
+            status: data.status || "active",
+          }
+        : null,
+    });
+  }
+);
+
+exports.mirrorMediaAuth = onDocumentWritten(
+  { document: "media/{mediaId}", database: DATABASE_ID },
+  async (event) => {
+    if (!mirrorDb) return;
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `media/${event.params.mediaId}`,
+      data: data
+        ? {
+            ownerUid: data.ownerUid || "",
+            parentId: data.parentId || "",
+            accessScope: data.accessScope || "profile",
+            uploadStatus: data.uploadStatus || "pending",
+          }
+        : null,
+    });
+  }
+);
+
 // =============================================================================
-// 4. TRUSTED FEED, STORIES & DISCOVERABLE PROFILE SEARCH (SERVER-SIDE FILTERING)
+// SECTION A: USER-ACCESSIBLE CALLABLE APIs
+// (Strict Auth + App Check + Rate Limiting + Input Validation)
 // =============================================================================
 exports.getAuthorizedFeed = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.", { appErrorCode: APP_ERROR_CODES.AUTH_REQUIRED });
     const rl = await checkRateLimit({
       db,
       FieldValue,
@@ -248,11 +374,12 @@ exports.getAuthorizedFeed = onCall(
       maxRequests: 60,
       windowMs: 60 * 1000,
     });
-    if (!rl.allowed) throw new HttpsError("resource-exhausted", "Feed rate limit exceeded.");
+    if (!rl.allowed) throw new HttpsError("resource-exhausted", "Feed rate limit exceeded.", { appErrorCode: APP_ERROR_CODES.RATE_LIMITED });
     return getAuthorizedFeedItems({
       db,
       callerUid: request.auth.uid,
       limitCount: request.data?.limit,
+      cursor: request.data?.cursor || null,
     });
   }
 );
@@ -260,7 +387,7 @@ exports.getAuthorizedFeed = onCall(
 exports.getAuthorizedStories = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.", { appErrorCode: APP_ERROR_CODES.AUTH_REQUIRED });
     const rl = await checkRateLimit({
       db,
       FieldValue,
@@ -268,12 +395,85 @@ exports.getAuthorizedStories = onCall(
       maxRequests: 60,
       windowMs: 60 * 1000,
     });
-    if (!rl.allowed) throw new HttpsError("resource-exhausted", "Stories rate limit exceeded.");
+    if (!rl.allowed) throw new HttpsError("resource-exhausted", "Stories rate limit exceeded.", { appErrorCode: APP_ERROR_CODES.RATE_LIMITED });
     return getAuthorizedStoryItems({
       db,
       callerUid: request.auth.uid,
       limitCount: request.data?.limit,
+      cursor: request.data?.cursor || null,
     });
+  }
+);
+
+exports.initializeMediaUpload = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.", { appErrorCode: APP_ERROR_CODES.AUTH_REQUIRED });
+    }
+    const rl = await checkRateLimit({
+      db,
+      FieldValue,
+      bucketKey: `media_init:${request.auth.uid}`,
+      maxRequests: 30,
+      windowMs: 60 * 1000,
+    });
+    if (!rl.allowed) {
+      throw new HttpsError("resource-exhausted", "Upload rate limit exceeded.", { appErrorCode: APP_ERROR_CODES.RATE_LIMITED });
+    }
+    const { accessScope, parentId, requestId, mimeType, sizeBytes, mediaId, idempotencyKey } = request.data || {};
+    const exec = () =>
+      initializeMediaUploadHandler({
+        db,
+        mirrorDb,
+        FieldValue,
+        callerUid: request.auth.uid,
+        isAdmin: request.auth.token.admin === true,
+        accessScope,
+        parentId,
+        requestId,
+        mimeType,
+        sizeBytes,
+        mediaId,
+      });
+
+    try {
+      if (idempotencyKey) {
+        return await withIdempotency({
+          db,
+          FieldValue,
+          idempotencyKey,
+          actorUid: request.auth.uid,
+          operation: "initializeMediaUpload",
+          run: exec,
+        });
+      }
+      return await exec();
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.finalizeMediaUpload = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.", { appErrorCode: APP_ERROR_CODES.AUTH_REQUIRED });
+    }
+    const { mediaId, checksumSha256 } = request.data || {};
+    try {
+      return await finalizeMediaUploadHandler({
+        db,
+        mirrorDb,
+        FieldValue,
+        callerUid: request.auth.uid,
+        mediaId,
+        checksumSha256,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
   }
 );
 
@@ -458,7 +658,14 @@ exports.purgeUserData = onCall(
  * Public HTTPS intake endpoint for /public/legal/account-deletion.html so web-initiated
  * account deletion requests are genuinely recorded, validated, rate-limited, and tracked.
  */
-exports.submitWebDeletionRequest = onRequest({ cors: true }, async (req, res) => {
+exports.submitWebDeletionRequest = onRequest(
+  {
+    cors: [
+      "https://gen-lang-client-0021037217.web.app",
+      "https://gen-lang-client-0021037217.firebaseapp.com",
+    ],
+  },
+  async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).json({ ok: false, error: "Method not allowed" });
     return;
@@ -667,5 +874,34 @@ exports.moderatorResolveReport = onCall(
 
     await batch.commit();
     return { ok: true, reportId: String(reportId), status };
+  }
+);
+
+// =============================================================================
+// SECTION B (CONT.): ADMIN BACKGROUND CLEANUP & SCHEMA MIGRATION MAINTENANCE
+// =============================================================================
+exports.adminRunBackgroundCleanup = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth || request.auth.token.admin !== true) {
+      throw new HttpsError("permission-denied", "Platform administrator privileges required.", {
+        appErrorCode: APP_ERROR_CODES.FORBIDDEN,
+      });
+    }
+    try {
+      const result = await runBackgroundCleanupJob({ db, mirrorDb, FieldValue });
+      await db.collection("auditLogs").add({
+        action: "background_cleanup_executed",
+        actorUid: request.auth.uid,
+        jobId: result.jobId,
+        expiredStoriesRemoved: result.expiredStoriesRemoved,
+        staleRateLimitsPurged: result.staleRateLimitsPurged,
+        expiredIdempotencyPurged: result.expiredIdempotencyPurged,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return result;
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
   }
 );

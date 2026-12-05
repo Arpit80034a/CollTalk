@@ -16,10 +16,11 @@ import java.util.UUID
 
 data class MediaUploadResult(
     val storagePath: String,
-    val downloadUrl: String?, // Null for private verification documents!
+    val downloadUrl: String?, // Strictly null for private conversation, story, institution resource, and verification files!
     val fileName: String,
     val mimeType: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val mediaId: String = ""
 )
 
 class StorageRepository(
@@ -29,6 +30,9 @@ class StorageRepository(
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Sign in required before uploading media.")
 
+    /**
+     * Canonical Phase 1 path: profiles/{uid}/{mediaId}
+     */
     suspend fun uploadProfileImage(
         context: Context,
         uri: Uri,
@@ -36,32 +40,37 @@ class StorageRepository(
     ): Result<MediaUploadResult> = uploadFile(
         context = context,
         uri = uri,
-        folderPath = "profileImages/${requireUid()}",
+        folderPath = "profiles/${requireUid()}",
         maxBytes = 5L * 1024L * 1024L,
         allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp"),
         exposeDownloadUrl = true,
         onProgress = onProgress
     )
 
+    /**
+     * Canonical Phase 1 path: posts/{postId}/{mediaId}
+     * Restricted posts (institution/community/private) NEVER expose permanent public download token URLs.
+     */
     suspend fun uploadPostMedia(
         context: Context,
         postId: String,
         uri: Uri,
+        visibility: String = "public",
         onProgress: (Float) -> Unit = {}
     ): Result<MediaUploadResult> = uploadFile(
         context = context,
         uri = uri,
-        folderPath = "posts/$postId/${requireUid()}",
+        folderPath = "posts/$postId",
         maxBytes = FeatureFlags.MAX_UPLOAD_DOCUMENT_BYTES,
         allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp", "video/mp4"),
-        exposeDownloadUrl = true,
+        exposeDownloadUrl = visibility == "public",
         onProgress = onProgress
     )
 
     /**
-     * Uploads a private conversation attachment under conversations/{conversationId}/attachments/{uid}/.
-     * Does NOT generate a persistent public download token URL (which would bypass Storage rules);
-     * authorized members read via [downloadAuthenticatedBytes] so active membership is enforced on every read.
+     * Canonical Phase 1 path: conversations/{conversationId}/{mediaId}
+     * NEVER generates a permanent public download token URL; authorized members read through
+     * [downloadAuthenticatedBytes] so active conversation membership is enforced on every read.
      */
     suspend fun uploadChatAttachment(
         context: Context,
@@ -71,7 +80,7 @@ class StorageRepository(
     ): Result<MediaUploadResult> = uploadFile(
         context = context,
         uri = uri,
-        folderPath = "conversations/$conversationId/attachments/${requireUid()}",
+        folderPath = "conversations/$conversationId",
         maxBytes = FeatureFlags.MAX_UPLOAD_DOCUMENT_BYTES,
         allowedMimePrefixes = listOf(
             "image/jpeg", "image/png", "image/webp",
@@ -82,8 +91,64 @@ class StorageRepository(
     )
 
     /**
+     * Canonical Phase 1 path: stories/{storyId}/{mediaId}
+     * Never exposes permanent public download URLs so expiration & audience checks always apply.
+     */
+    suspend fun uploadStoryMedia(
+        context: Context,
+        storyId: String,
+        uri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<MediaUploadResult> = uploadFile(
+        context = context,
+        uri = uri,
+        folderPath = "stories/$storyId",
+        maxBytes = 20L * 1024L * 1024L,
+        allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp", "video/mp4"),
+        exposeDownloadUrl = false,
+        onProgress = onProgress
+    )
+
+    /**
+     * Canonical Phase 1 path: projects/{projectId}/{mediaId}
+     */
+    suspend fun uploadProjectMedia(
+        context: Context,
+        projectId: String,
+        uri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<MediaUploadResult> = uploadFile(
+        context = context,
+        uri = uri,
+        folderPath = "projects/$projectId",
+        maxBytes = 15L * 1024L * 1024L,
+        allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp"),
+        exposeDownloadUrl = true,
+        onProgress = onProgress
+    )
+
+    /**
+     * Canonical Phase 1 path: institutions/{institutionId}/resources/{mediaId}
+     * Never exposes permanent public download URLs so verified institution membership is enforced.
+     */
+    suspend fun uploadInstitutionResource(
+        context: Context,
+        institutionId: String,
+        uri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<MediaUploadResult> = uploadFile(
+        context = context,
+        uri = uri,
+        folderPath = "institutions/$institutionId/resources",
+        maxBytes = 25L * 1024L * 1024L,
+        allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp", "application/pdf"),
+        exposeDownloadUrl = false,
+        onProgress = onProgress
+    )
+
+    /**
      * Downloads a private Storage object directly through the authenticated Firebase Storage SDK,
-     * ensuring active conversation membership / post audience / owner Storage rules are enforced.
+     * ensuring active conversation membership / post audience / story expiration / owner rules are enforced.
      */
     suspend fun downloadAuthenticatedBytes(
         storagePath: String,
@@ -102,22 +167,26 @@ class StorageRepository(
     }
 
     /**
-     * Uploads private institutional verification proof into verificationDocuments/{uid}/.
+     * Canonical Phase 1 path: verification/{uid}/{requestId}/{mediaId}
      * Never exposes a public download URL (downloadUrl is strictly null).
      */
     suspend fun uploadPrivateVerificationDocument(
         context: Context,
         uri: Uri,
+        requestId: String = "req_${UUID.randomUUID().toString().take(8)}",
         onProgress: (Float) -> Unit = {}
-    ): Result<MediaUploadResult> = uploadFile(
-        context = context,
-        uri = uri,
-        folderPath = "verificationDocuments/${requireUid()}",
-        maxBytes = 10L * 1024L * 1024L,
-        allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp", "application/pdf"),
-        exposeDownloadUrl = false,
-        onProgress = onProgress
-    )
+    ): Result<MediaUploadResult> {
+        val safeRequestId = requestId.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(64).ifBlank { "pending" }
+        return uploadFile(
+            context = context,
+            uri = uri,
+            folderPath = "verification/${requireUid()}/$safeRequestId",
+            maxBytes = 10L * 1024L * 1024L,
+            allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp", "application/pdf"),
+            exposeDownloadUrl = false,
+            onProgress = onProgress
+        )
+    }
 
     private suspend fun uploadFile(
         context: Context,
@@ -129,6 +198,7 @@ class StorageRepository(
         onProgress: (Float) -> Unit
     ): Result<MediaUploadResult> {
         return try {
+            val uid = requireUid()
             val resolver = context.contentResolver
             val mimeType = resolver.getType(uri) ?: "application/octet-stream"
             require(allowedMimePrefixes.any { mimeType.equals(it, ignoreCase = true) }) {
@@ -153,11 +223,23 @@ class StorageRepository(
                 throw IllegalArgumentException("File exceeds maximum allowed size (${maxBytes / (1024 * 1024)} MB).")
             }
 
-            val safeName = "${System.currentTimeMillis()}_${displayName.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(64)}"
-            val storagePath = "$folderPath/$safeName"
+            val ext = when (mimeType.lowercase()) {
+                "image/jpeg" -> "jpg"
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                "application/pdf" -> "pdf"
+                "video/mp4" -> "mp4"
+                "audio/mpeg" -> "mp3"
+                "audio/mp4" -> "m4a"
+                else -> "bin"
+            }
+            val mediaId = "med_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(10)}.$ext"
+            val storagePath = "$folderPath/$mediaId"
             val ref = storage.reference.child(storagePath)
             val metadata = StorageMetadata.Builder()
                 .setContentType(mimeType)
+                .setCustomMetadata("ownerUid", uid)
+                .setCustomMetadata("mediaId", mediaId)
                 .build()
 
             val uploadTask = ref.putFile(uri, metadata)
@@ -176,7 +258,8 @@ class StorageRepository(
                     downloadUrl = url,
                     fileName = displayName,
                     mimeType = mimeType,
-                    sizeBytes = finalSize
+                    sizeBytes = finalSize,
+                    mediaId = mediaId
                 )
             )
         } catch (e: CancellationException) {

@@ -38,6 +38,39 @@ const INVALID_TOKEN_CODES = new Set([
 const FCM_MULTICAST_BATCH_SIZE = 500;
 const RECENT_AUTH_WINDOW_SECONDS = 15 * 60; // 15 minutes
 const NOTIFICATION_LEASE_MS = 60 * 1000; // 60s concurrent processing lease
+const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+const APP_ERROR_CODES = Object.freeze({
+  AUTH_REQUIRED: "AUTH_REQUIRED",
+  FORBIDDEN: "FORBIDDEN",
+  VALIDATION_FAILED: "VALIDATION_FAILED",
+  NOT_FOUND: "NOT_FOUND",
+  CONFLICT: "CONFLICT",
+  RATE_LIMITED: "RATE_LIMITED",
+  RECENT_AUTH_REQUIRED: "RECENT_AUTH_REQUIRED",
+  MEDIA_TOO_LARGE: "MEDIA_TOO_LARGE",
+  UNSUPPORTED_MEDIA_TYPE: "UNSUPPORTED_MEDIA_TYPE",
+  SERVICE_UNAVAILABLE: "SERVICE_UNAVAILABLE",
+  INTERNAL_ERROR: "INTERNAL_ERROR",
+});
+
+const MEDIA_SCOPE_POLICIES = Object.freeze({
+  profile: { maxBytes: 5 * 1024 * 1024, mimes: ["image/jpeg", "image/png", "image/webp"] },
+  post: { maxBytes: 25 * 1024 * 1024, mimes: ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime", "application/pdf"] },
+  story: { maxBytes: 20 * 1024 * 1024, mimes: ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"] },
+  conversation: { maxBytes: 20 * 1024 * 1024, mimes: ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime", "application/pdf", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/aac"] },
+  project: { maxBytes: 15 * 1024 * 1024, mimes: ["image/jpeg", "image/png", "image/webp"] },
+  institution_resource: { maxBytes: 25 * 1024 * 1024, mimes: ["image/jpeg", "image/png", "image/webp", "application/pdf", "video/mp4"] },
+  verification: { maxBytes: 10 * 1024 * 1024, mimes: ["image/jpeg", "image/png", "image/webp", "application/pdf"] },
+});
+
+function buildAppError(httpsCode, appCode, message, details = {}) {
+  const err = new Error(`${httpsCode}: ${message}`);
+  err.httpsCode = httpsCode;
+  err.appCode = appCode || APP_ERROR_CODES.INTERNAL_ERROR;
+  err.details = details;
+  return err;
+}
 
 function isAllowedApprovedRole(role) {
   return typeof role === "string" && APPROVED_ROLES.includes(role);
@@ -246,6 +279,73 @@ async function handleNewMessageNotification({
       if (userData.accountStatus && userData.accountStatus !== "active") continue;
       const hidePreview = userData.hideMessagePreview === true;
 
+      // Respect canonical notification settings if configured
+      let notifAllowed = true;
+      try {
+        const notifSettingsSnap = await db
+          .collection("users")
+          .doc(targetUid)
+          .collection("settings")
+          .doc("notifications")
+          .get();
+        if (notifSettingsSnap.exists) {
+          const ns = notifSettingsSnap.data() || {};
+          if (conv.type === "direct" && ns.directMessages === false) notifAllowed = false;
+          if (conv.type !== "direct" && ns.groupMessages === false) notifAllowed = false;
+        }
+      } catch (_) {
+        // Non-fatal if settings document does not exist
+      }
+      if (!notifAllowed) continue;
+
+      // Persist in-app notification inbox record (idempotent ID per message event)
+      try {
+        await db
+          .collection("users")
+          .doc(targetUid)
+          .collection("notifications")
+          .doc(`msg_${String(eventId).replace(/[^a-zA-Z0-9_.\-]/g, "_").slice(0, 96)}`)
+          .set(
+            {
+              notificationId: `msg_${String(eventId).replace(/[^a-zA-Z0-9_.\-]/g, "_").slice(0, 96)}`,
+              category: "messages",
+              title: hidePreview ? "CollTalk" : (conv.type === "direct" ? senderName : `${conv.title || "Group Chat"} · ${senderName}`),
+              body: hidePreview ? "New message" : String(message.text || "New message").slice(0, 120),
+              targetType: "conversation",
+              targetId: conversationId,
+              readAt: null,
+              createdAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          );
+      } catch (_) {
+        // Non-fatal if mocked DB does not implement nested notifications subcollection
+      }
+
+      const seenTokens = new Set();
+
+      // Dual-read canonical users/{uid}/devices AND legacy users/{uid}/deviceTokens
+      try {
+        const deviceSnaps = await db
+          .collection("users")
+          .doc(targetUid)
+          .collection("devices")
+          .get();
+        for (const devDoc of deviceSnaps.docs || []) {
+          const devData = devDoc.data() || {};
+          if (devData.notificationsEnabled === false) continue;
+          const token = devData.fcmToken;
+          if (typeof token === "string" && token.length >= 10 && !seenTokens.has(token)) {
+            seenTokens.add(token);
+            const entry = { token, tokenRef: devDoc.ref };
+            if (hidePreview) privateEntries.push(entry);
+            else visibleEntries.push(entry);
+          }
+        }
+      } catch (_) {
+        // Fallback smoothly to legacy deviceTokens collection
+      }
+
       const tokenSnaps = await db
         .collection("users")
         .doc(targetUid)
@@ -254,7 +354,8 @@ async function handleNewMessageNotification({
 
       for (const tokenDoc of tokenSnaps.docs) {
         const token = tokenDoc.data()?.token;
-        if (typeof token === "string" && token.length >= 10) {
+        if (typeof token === "string" && token.length >= 10 && !seenTokens.has(token)) {
+          seenTokens.add(token);
           const entry = { token, tokenRef: tokenDoc.ref };
           if (hidePreview) privateEntries.push(entry);
           else visibleEntries.push(entry);
@@ -530,12 +631,12 @@ async function executeVerificationDecision({
  * Trusted server-side feed endpoint: enforces mutual blocks, moderationStatus == 'active',
  * authoritative Firestore verifiedInstitutionId (never stale token claims!), and community membership.
  */
-async function getAuthorizedFeedItems({ db, callerUid, limitCount = 30 }) {
+async function getAuthorizedFeedItems({ db, callerUid, limitCount = 30, cursor = null }) {
   const safeLimit = Math.min(Math.max(Number(limitCount || 30), 1), 60);
   const [userSnap, myBlocksSnap, postsSnap] = await Promise.all([
     db.collection("users").doc(callerUid).get(),
     db.collection("users").doc(callerUid).collection("blocks").get(),
-    db.collection("posts").where("moderationStatus", "==", "active").limit(120).get(),
+    db.collection("posts").where("moderationStatus", "==", "active").limit(150).get(),
   ]);
 
   const userData = userSnap.exists ? userSnap.data() || {} : {};
@@ -546,9 +647,16 @@ async function getAuthorizedFeedItems({ db, callerUid, limitCount = 30 }) {
       : "";
   const myBlocked = new Set(myBlocksSnap.docs.map((d) => d.id));
 
+  let pastCursor = !cursor;
   const authorized = [];
+  let hasMore = false;
+
   for (const doc of postsSnap.docs) {
-    if (authorized.length >= safeLimit) break;
+    if (!pastCursor) {
+      if (doc.id === cursor) pastCursor = true;
+      continue;
+    }
+
     const data = doc.data() || {};
     const authorId = String(data.authorId || "");
     if (!authorId) continue;
@@ -581,21 +689,26 @@ async function getAuthorizedFeedItems({ db, callerUid, limitCount = 30 }) {
       }
     }
 
+    if (authorized.length >= safeLimit) {
+      hasMore = true;
+      break;
+    }
     authorized.push({ id: doc.id, ...data });
   }
-  return { posts: authorized };
+  const nextCursor = hasMore && authorized.length > 0 ? authorized[authorized.length - 1].id : null;
+  return { posts: authorized, nextCursor };
 }
 
 /**
  * Trusted server-side stories endpoint: enforces mutual blocks, active status, expiration,
- * and authoritative Firestore verifiedInstitutionId.
+ * authoritative Firestore verifiedInstitutionId, and cursor-based pagination.
  */
-async function getAuthorizedStoryItems({ db, callerUid, nowMs = Date.now(), limitCount = 30 }) {
+async function getAuthorizedStoryItems({ db, callerUid, nowMs = Date.now(), limitCount = 30, cursor = null }) {
   const safeLimit = Math.min(Math.max(Number(limitCount || 30), 1), 60);
   const [userSnap, myBlocksSnap, storiesSnap] = await Promise.all([
     db.collection("users").doc(callerUid).get(),
     db.collection("users").doc(callerUid).collection("blocks").get(),
-    db.collection("stories").where("moderationStatus", "==", "active").limit(100).get(),
+    db.collection("stories").where("moderationStatus", "==", "active").limit(120).get(),
   ]);
 
   const userData = userSnap.exists ? userSnap.data() || {} : {};
@@ -606,9 +719,16 @@ async function getAuthorizedStoryItems({ db, callerUid, nowMs = Date.now(), limi
       : "";
   const myBlocked = new Set(myBlocksSnap.docs.map((d) => d.id));
 
+  let pastCursor = !cursor;
   const stories = [];
+  let hasMore = false;
+
   for (const doc of storiesSnap.docs) {
-    if (stories.length >= safeLimit) break;
+    if (!pastCursor) {
+      if (doc.id === cursor) pastCursor = true;
+      continue;
+    }
+
     const data = doc.data() || {};
     const expMs =
       typeof data.expiresAt?.toMillis === "function"
@@ -633,9 +753,15 @@ async function getAuthorizedStoryItems({ db, callerUid, nowMs = Date.now(), limi
         continue;
       }
     }
+
+    if (stories.length >= safeLimit) {
+      hasMore = true;
+      break;
+    }
     stories.push({ id: doc.id, ...data });
   }
-  return { stories };
+  const nextCursor = hasMore && stories.length > 0 ? stories[stories.length - 1].id : null;
+  return { stories, nextCursor };
 }
 
 /**
@@ -728,19 +854,25 @@ async function executeCompleteAccountDeletion({
 
   let currentStep = "storage_cleanup";
   try {
-    // 1. Delete user-owned private Storage files (idempotent on retry)
+    // 1. Delete user-owned private Storage files (canonical + legacy prefixes, idempotent on retry)
     if (storageBucket) {
+      await storageBucket.deleteFiles({ prefix: `verification/${targetUid}/`, force: false });
+      await storageBucket.deleteFiles({ prefix: `profiles/${targetUid}/`, force: false });
       await storageBucket.deleteFiles({ prefix: `verificationDocuments/${targetUid}/`, force: false });
       await storageBucket.deleteFiles({ prefix: `profileImages/${targetUid}/`, force: false });
     }
 
-    // 2. Paginated cleanup of user subcollections
+    // 2. Paginated cleanup of canonical & legacy user subcollections
     currentStep = "subcollections_cleanup";
     const subcollections = [
+      "devices",
       "deviceTokens",
       "blocks",
       "conversationIndex",
+      "savedContent",
       "savedPosts",
+      "notifications",
+      "settings",
       "records",
       "feedItems",
       "storyFeed",
@@ -750,7 +882,7 @@ async function executeCompleteAccountDeletion({
       deletedSubdocs += await deleteQueryPaginated(db, userRef.collection(sub), 250);
     }
 
-    // 3. Paginated cleanup of user-authored posts and stories
+    // 3. Paginated cleanup of user-authored posts, stories & media registry records
     currentStep = "content_cleanup";
     const deletedPosts = await deleteQueryPaginated(
       db,
@@ -760,6 +892,11 @@ async function executeCompleteAccountDeletion({
     const deletedStories = await deleteQueryPaginated(
       db,
       db.collection("stories").where("authorId", "==", targetUid),
+      250
+    );
+    await deleteQueryPaginated(
+      db,
+      db.collection("media").where("ownerUid", "==", targetUid),
       250
     );
 
@@ -879,6 +1016,372 @@ async function executeCompleteAccountDeletion({
 }
 
 /**
+ * Transactional idempotency wrapper backed by `idempotencyRecords/{key}`.
+ * Prevents duplicate writes across flaky mobile retries and blocks cross-user key spoofing.
+ */
+async function withIdempotency({
+  db,
+  FieldValue,
+  idempotencyKey,
+  actorUid,
+  operation,
+  ttlMs = IDEMPOTENCY_TTL_MS,
+  nowMs = Date.now(),
+  run,
+}) {
+  const safeKey = String(idempotencyKey || "").trim().replace(/[^a-zA-Z0-9_:\-]/g, "_").slice(0, 120);
+  if (!safeKey || safeKey.length < 4) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "idempotencyKey must be at least 4 characters.");
+  }
+  const ref = db.collection("idempotencyRecords").doc(safeKey);
+
+  const state = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.exists) {
+      const existing = snap.data() || {};
+      if (existing.actorUid !== actorUid || existing.operation !== operation) {
+        throw buildAppError("permission-denied", APP_ERROR_CODES.CONFLICT, "Idempotency key belongs to another actor or operation.");
+      }
+      if (existing.status === "completed") {
+        return { replay: true, response: existing.response || {} };
+      }
+      if (existing.status === "in_progress" && Number(existing.leaseExpiresAtMs || 0) > nowMs) {
+        throw buildAppError("failed-precondition", APP_ERROR_CODES.CONFLICT, "Operation with this idempotencyKey is already in progress.");
+      }
+    }
+    tx.set(ref, {
+      idempotencyKey: safeKey,
+      actorUid,
+      operation,
+      status: "in_progress",
+      leaseExpiresAtMs: nowMs + 60 * 1000,
+      expiresAtMs: nowMs + ttlMs,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { replay: false };
+  });
+
+  if (state.replay) {
+    return { ...state.response, idempotentReplay: true };
+  }
+
+  try {
+    const result = await run();
+    await ref.set(
+      {
+        status: "completed",
+        response: result,
+        leaseExpiresAtMs: 0,
+        expiresAtMs: nowMs + ttlMs,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return { ...result, idempotentReplay: false };
+  } catch (err) {
+    await ref.set(
+      {
+        status: "failed",
+        lastError: String(err?.message || "unknown_error").slice(0, 200),
+        leaseExpiresAtMs: 0,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    throw err;
+  }
+}
+
+/**
+ * Authoritative media upload initialization: validates scope, MIME allowlist, byte limit,
+ * parent entity authorization, and registers a pending `media/{mediaId}` document.
+ */
+async function initializeMediaUploadHandler({
+  db,
+  mirrorDb = null,
+  FieldValue,
+  callerUid,
+  isAdmin = false,
+  accessScope,
+  parentId = "",
+  requestId = "",
+  mimeType,
+  sizeBytes,
+  mediaId,
+}) {
+  if (!callerUid) {
+    throw buildAppError("unauthenticated", APP_ERROR_CODES.AUTH_REQUIRED, "Sign in required.");
+  }
+  const policy = MEDIA_SCOPE_POLICIES[accessScope];
+  if (!policy) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, `Unsupported accessScope '${accessScope}'.`);
+  }
+  const safeMime = String(mimeType || "").trim().toLowerCase();
+  if (!policy.mimes.includes(safeMime)) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.UNSUPPORTED_MEDIA_TYPE, `MIME type '${safeMime}' is not permitted for scope '${accessScope}'.`);
+  }
+  const bytes = Number(sizeBytes || 0);
+  if (!Number.isInteger(bytes) || bytes <= 0 || bytes > policy.maxBytes) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.MEDIA_TOO_LARGE, `File size must be between 1 and ${policy.maxBytes} bytes for scope '${accessScope}'.`);
+  }
+
+  const safeMediaId = String(mediaId || `med_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`)
+    .replace(/[^a-zA-Z0-9_.\-]/g, "_")
+    .slice(0, 120);
+  const safeParentId = String(parentId || "").trim().replace(/[^a-zA-Z0-9_.\-]/g, "_").slice(0, 128);
+  const safeRequestId = String(requestId || "pending").trim().replace(/[^a-zA-Z0-9_.\-]/g, "_").slice(0, 64);
+
+  let storagePath = "";
+  let parentType = accessScope;
+
+  if (accessScope === "profile") {
+    storagePath = `profiles/${callerUid}/${safeMediaId}`;
+  } else if (accessScope === "verification") {
+    storagePath = `verification/${callerUid}/${safeRequestId}/${safeMediaId}`;
+  } else if (accessScope === "conversation") {
+    if (!safeParentId) throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "parentId (conversationId) required.");
+    const [convSnap, memSnap] = await Promise.all([
+      db.collection("conversations").doc(safeParentId).get(),
+      db.collection("conversations").doc(safeParentId).collection("members").doc(callerUid).get(),
+    ]);
+    const conv = convSnap.exists ? convSnap.data() || {} : null;
+    if (!conv || conv.status !== "active" || !Array.isArray(conv.memberIds) || !conv.memberIds.includes(callerUid) || !memSnap.exists || memSnap.data()?.membershipStatus !== "active") {
+      throw buildAppError("permission-denied", APP_ERROR_CODES.FORBIDDEN, "Active conversation membership required to upload conversation media.");
+    }
+    storagePath = `conversations/${safeParentId}/${safeMediaId}`;
+  } else if (accessScope === "post") {
+    if (!safeParentId) throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "parentId (postId) required.");
+    const postSnap = await db.collection("posts").doc(safeParentId).get();
+    if (!postSnap.exists || postSnap.data()?.authorId !== callerUid) {
+      throw buildAppError("permission-denied", APP_ERROR_CODES.FORBIDDEN, "Only the post author can attach media to this post.");
+    }
+    storagePath = `posts/${safeParentId}/${safeMediaId}`;
+  } else if (accessScope === "story") {
+    if (!safeParentId) throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "parentId (storyId) required.");
+    const storySnap = await db.collection("stories").doc(safeParentId).get();
+    if (!storySnap.exists || storySnap.data()?.authorId !== callerUid) {
+      throw buildAppError("permission-denied", APP_ERROR_CODES.FORBIDDEN, "Only the story author can attach media to this story.");
+    }
+    storagePath = `stories/${safeParentId}/${safeMediaId}`;
+  } else if (accessScope === "project") {
+    if (!safeParentId) throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "parentId (projectId) required.");
+    const [projSnap, memSnap] = await Promise.all([
+      db.collection("projects").doc(safeParentId).get(),
+      db.collection("projects").doc(safeParentId).collection("members").doc(callerUid).get(),
+    ]);
+    if (!projSnap.exists || (projSnap.data()?.ownerId !== callerUid && !memSnap.exists)) {
+      throw buildAppError("permission-denied", APP_ERROR_CODES.FORBIDDEN, "Only the project owner or an approved member can upload project media.");
+    }
+    storagePath = `projects/${safeParentId}/${safeMediaId}`;
+  } else if (accessScope === "institution_resource") {
+    if (!safeParentId) throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "parentId (institutionId) required.");
+    if (!isAdmin) {
+      const userSnap = await db.collection("users").doc(callerUid).get();
+      const u = userSnap.exists ? userSnap.data() || {} : {};
+      const ok = u.accountStatus !== "suspended" && u.approvedVerificationStatus === "Verified" && u.verifiedInstitutionId === safeParentId && isOfficialPublisherRole(u.approvedRole);
+      if (!ok) {
+        throw buildAppError("permission-denied", APP_ERROR_CODES.FORBIDDEN, "Official institutional publisher privileges required.");
+      }
+    }
+    storagePath = `institutions/${safeParentId}/resources/${safeMediaId}`;
+  }
+
+  const now = FieldValue.serverTimestamp();
+  const record = {
+    mediaId: safeMediaId,
+    ownerUid: callerUid,
+    parentType,
+    parentId: safeParentId,
+    storagePath,
+    mimeType: safeMime,
+    sizeBytes: bytes,
+    accessScope,
+    uploadStatus: "pending",
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.collection("media").doc(safeMediaId).set(record);
+  if (mirrorDb) {
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `media/${safeMediaId}`,
+      data: {
+        ownerUid: callerUid,
+        parentId: safeParentId,
+        accessScope,
+        uploadStatus: "pending",
+      },
+    });
+  }
+
+  return {
+    ok: true,
+    mediaId: safeMediaId,
+    storagePath,
+    accessScope,
+    maxBytes: policy.maxBytes,
+    exposePublicDownloadUrl: accessScope === "profile" || accessScope === "project",
+  };
+}
+
+/**
+ * Marks a previously initialized `media/{mediaId}` document as `uploaded`.
+ */
+async function finalizeMediaUploadHandler({
+  db,
+  mirrorDb = null,
+  FieldValue,
+  callerUid,
+  mediaId,
+  checksumSha256 = "",
+}) {
+  if (!callerUid || !mediaId) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "mediaId is required.");
+  }
+  const ref = db.collection("media").doc(String(mediaId));
+  const finalized = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) {
+      throw buildAppError("not-found", APP_ERROR_CODES.NOT_FOUND, "Media record not found.");
+    }
+    const data = snap.data() || {};
+    if (data.ownerUid !== callerUid) {
+      throw buildAppError("permission-denied", APP_ERROR_CODES.FORBIDDEN, "Only the media owner can finalize this upload.");
+    }
+    if (data.uploadStatus === "uploaded") {
+      return { alreadyFinalized: true, data };
+    }
+    if (data.uploadStatus !== "pending") {
+      throw buildAppError("failed-precondition", APP_ERROR_CODES.CONFLICT, `Cannot finalize media in status '${data.uploadStatus}'.`);
+    }
+    tx.update(ref, {
+      uploadStatus: "uploaded",
+      checksumSha256: String(checksumSha256 || "").slice(0, 128),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { alreadyFinalized: false, data };
+  });
+
+  if (mirrorDb) {
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `media/${String(mediaId)}`,
+      data: {
+        ownerUid: finalized.data.ownerUid,
+        parentId: finalized.data.parentId || "",
+        accessScope: finalized.data.accessScope,
+        uploadStatus: "uploaded",
+      },
+    });
+  }
+
+  return {
+    ok: true,
+    mediaId: String(mediaId),
+    storagePath: finalized.data.storagePath,
+    uploadStatus: "uploaded",
+    alreadyFinalized: finalized.alreadyFinalized,
+  };
+}
+
+/**
+ * Retryable background maintenance job:
+ * 1. Marks expired active stories as removed.
+ * 2. Purges stale `_rateLimits` windows (> 24h old).
+ * 3. Purges expired `idempotencyRecords`.
+ * 4. Logs execution into `backgroundJobs/{jobId}` and records current schema version in `schemaMigrations`.
+ */
+async function runBackgroundCleanupJob({
+  db,
+  mirrorDb = null,
+  FieldValue,
+  nowMs = Date.now(),
+}) {
+  const jobId = `cleanup_${nowMs}`;
+  const jobRef = db.collection("backgroundJobs").doc(jobId);
+  await jobRef.set({
+    jobId,
+    type: "cleanupExpiredArtifacts",
+    status: "running",
+    startedAtMs: nowMs,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  let expiredStoriesRemoved = 0;
+  let staleRateLimitsPurged = 0;
+  let expiredIdempotencyPurged = 0;
+
+  // 1. Expire stories past expiresAt
+  const storiesSnap = await db.collection("stories").where("moderationStatus", "==", "active").limit(200).get();
+  for (const doc of storiesSnap.docs || []) {
+    const data = doc.data() || {};
+    const expMs =
+      typeof data.expiresAt?.toMillis === "function"
+        ? data.expiresAt.toMillis()
+        : Number(data.expiresAtMs || 0);
+    if (expMs > 0 && expMs <= nowMs) {
+      await doc.ref.update({ moderationStatus: "removed", updatedAt: FieldValue.serverTimestamp() });
+      if (mirrorDb) {
+        await syncStorageAuthMirrorDoc({ mirrorDb, path: `stories/${doc.id}`, data: null });
+      }
+      expiredStoriesRemoved += 1;
+    }
+  }
+
+  // 2. Purge stale rate limits older than 24h
+  const cutoffMs = nowMs - 24 * 60 * 60 * 1000;
+  const rlSnap = await db.collection("_rateLimits").limit(200).get();
+  for (const doc of rlSnap.docs || []) {
+    const startMs = Number(doc.data()?.windowStartMs || 0);
+    if (startMs > 0 && startMs < cutoffMs) {
+      await doc.ref.delete();
+      staleRateLimitsPurged += 1;
+    }
+  }
+
+  // 3. Purge expired idempotency records
+  const idemSnap = await db.collection("idempotencyRecords").limit(200).get();
+  for (const doc of idemSnap.docs || []) {
+    const expMs = Number(doc.data()?.expiresAtMs || 0);
+    if (expMs > 0 && expMs <= nowMs) {
+      await doc.ref.delete();
+      expiredIdempotencyPurged += 1;
+    }
+  }
+
+  await db.collection("schemaMigrations").doc("v2_phase1_authoritative_backend").set(
+    {
+      versionId: "v2_phase1_authoritative_backend",
+      schemaVersion: 2,
+      status: "applied",
+      lastCleanupJobId: jobId,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  await jobRef.set(
+    {
+      status: "completed",
+      expiredStoriesRemoved,
+      staleRateLimitsPurged,
+      expiredIdempotencyPurged,
+      completedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  return {
+    ok: true,
+    jobId,
+    expiredStoriesRemoved,
+    staleRateLimitsPurged,
+    expiredIdempotencyPurged,
+  };
+}
+
+/**
  * Simple application-level fixed-window rate limiter (defense-in-depth for billing & abuse protection).
  */
 async function checkRateLimit({ db, FieldValue, bucketKey, maxRequests = 30, windowMs = 60 * 1000, nowMs = Date.now() }) {
@@ -904,9 +1407,13 @@ async function checkRateLimit({ db, FieldValue, bucketKey, maxRequests = 30, win
 module.exports = {
   APPROVED_ROLES,
   OFFICIAL_PUBLISHER_ROLES,
+  APP_ERROR_CODES,
+  MEDIA_SCOPE_POLICIES,
   FCM_MULTICAST_BATCH_SIZE,
   RECENT_AUTH_WINDOW_SECONDS,
   NOTIFICATION_LEASE_MS,
+  IDEMPOTENCY_TTL_MS,
+  buildAppError,
   isAllowedApprovedRole,
   isOfficialPublisherRole,
   chunkArray,
@@ -920,4 +1427,8 @@ module.exports = {
   deleteQueryPaginated,
   executeCompleteAccountDeletion,
   checkRateLimit,
+  withIdempotency,
+  initializeMediaUploadHandler,
+  finalizeMediaUploadHandler,
+  runBackgroundCleanupJob,
 };

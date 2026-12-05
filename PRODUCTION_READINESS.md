@@ -7,7 +7,7 @@
 **Firebase Project:** `gen-lang-client-0021037217` (Project Number `143742368347`)  
 **Primary Firestore Database ID:** `ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`  
 **Last Audited (UTC):** `2026-12-05`  
-**Overall Verdict:** **NOT YET PRODUCTION READY** — Phase 0 (Source Audit, Complete Runtime Demonstration Data Purge, Clean Fresh-Account Initialization with `users/{uid}/settings/*`, Standardized `CollTalkError` + Retry Banner, SRS Empty States, DEBUG-only Development Diagnostics, and Updated `firestore.rules`) is implemented and locally verified alongside custom CT branding and adaptive themes. However, **Phone Auth, Contact Discovery, Follows/Connections, Production Messaging Protocol (Room Outbox + Honest Receipts), CameraX/Voice Media Pipeline, Live Feed/Campus/Career Firestore Queries, live `storage.rules`/`functions/` deployment, green GitHub Actions CI Run verification, and multi-device physical acceptance testing (`DEVICE_TEST_REPORT.md`) remain pending**.
+**Overall Verdict:** **NOT YET PRODUCTION READY** — Phase 0 (Source Audit, Runtime Demo Data Purge, Clean Fresh-Account Init, Standardized `CollTalkError`, DEBUG-Only Diagnostics) and **Phase 1 (Authoritative Cloud Backend & Database Reconciliation: `.firebaserc`, `SCHEMA_MIGRATION_SPEC.md`, canonical `firestore.rules` + 21 `firestore.indexes.json`, canonical 7-path `storage.rules` + `StorageRepository.kt`, 12 Storage auth mirror triggers, structured backend errors, `idempotencyRecords`, media upload lifecycle, notification inbox + `devices` dual-read, pagination cursors, `adminRunBackgroundCleanup`, `.github/workflows/firebase-deploy.yml`, and 3-user `phase1.integration.test.js`)** are implemented and verified locally + `firestore.rules` deployed live to `gen-lang-client-0021037217`. Remaining gates before production: **operator Blaze activation + `firebase-deploy.yml` run for Storage rules/Indexes/Cloud Functions, fresh green GitHub Actions CI run URL, Phase 2–7 Android UI/client integrations, and multi-device physical acceptance testing (`DEVICE_TEST_REPORT.md`)**.
 
 ---
 
@@ -32,7 +32,7 @@ Progress: [███████████░░░░░░░░░] 55% (11
 - [ ] 11. Successful latest GitHub Actions build *(pending recorded green Run URL on `main`)*
 - [ ] 12. Downloadable APK verified from latest green GitHub Actions run *(pending live Run URL verification)*
 - [ ] 13. Persistent testing signing certificate confirmed on GitHub Secrets & Firebase Console
-- [x] 14. APK installed on physical Android smartphone *(Confirmed by owner: installs and opens cleanly; demo fallback data observed — see Phase 1)*
+- [x] 14. APK installed on physical Android smartphone *(Confirmed by owner: installs and opens cleanly)*
 - [ ] 15. Firebase Authentication (Google + Phone) tested end-to-end on physical smartphone
 - [ ] 16. Real-time two-device messaging & honest receipts tested across separate networks
 - [ ] 17. Signed Android App Bundle (`.aab`) generated via `play-release.yml`
@@ -44,12 +44,13 @@ Progress: [███████████░░░░░░░░░] 55% (11
 
 ## Sequential Production Engineering Phase Tracker (`Gates A–I`)
 
-Authoritative specifications live under `/docs/` (`SRS.md`, `SYSTEM_ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_CONTRACTS.md`, `AUTHENTICATION.md`, `MESSAGING_PROTOCOL.md`, `MEDIA_ARCHITECTURE.md`, `SOCIAL_GRAPH.md`, `SECURITY_MODEL.md`, `FEATURE_REGISTRY.md`, `REQUIREMENTS_TRACEABILITY.md`, `TEST_PLAN.md`, `DATA_RETENTION.md`, `DEPLOYMENT_GUIDE.md`, `PLAY_STORE_RELEASE.md`).
+Authoritative specifications live under `/docs/` (`SRS.md`, `SYSTEM_ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `SCHEMA_MIGRATION_SPEC.md`, `API_CONTRACTS.md`, `AUTHENTICATION.md`, `MESSAGING_PROTOCOL.md`, `MEDIA_ARCHITECTURE.md`, `SOCIAL_GRAPH.md`, `SECURITY_MODEL.md`, `FEATURE_REGISTRY.md`, `REQUIREMENTS_TRACEABILITY.md`, `TEST_PLAN.md`, `DATA_RETENTION.md`, `DEPLOYMENT_GUIDE.md`, `PLAY_STORE_RELEASE.md`).
 
 | Phase | Scope | Gate Status | Current State |
 |---|---|---|---|
-| **Phase 0** | Source Audit, Complete Runtime Demo Data Purge (`FeatureFlags.includeDemoDataFallback = false`), Clean Fresh Account Init + `users/{uid}/settings/*`, Standardized `CollTalkError`, SRS Empty States, DEBUG-Only Diagnostics, `DEMO_DATA_INVENTORY.md`, `BACKEND_CONNECTION_REPORT.md`, `DATA_MIGRATION_PLAN.md` | **Complete (Local & Rules Verified)** | Zero runtime `DemoDataAdapter` references; updated `firestore.rules` tested & deployed. |
-| **Phase 1 / 2** | `firebase-functions` Android SDK, real User Discovery (`searchDiscoverableProfiles`), Phone Auth + Provider Linking, Settings UI, `devices/*`, HMAC `matchContacts` | `Not Started` | Ready for next sequential prompt. |
+| **Phase 0** | Source Audit, Complete Runtime Demo Data Purge (`FeatureFlags.includeDemoDataFallback = false`), Clean Fresh Account Init + `users/{uid}/settings/*`, Standardized `CollTalkError`, SRS Empty States, DEBUG-Only Diagnostics, `DEMO_DATA_INVENTORY.md`, `BACKEND_CONNECTION_REPORT.md`, `DATA_MIGRATION_PLAN.md` | **Complete (Local & Rules Verified)** | Zero runtime `DemoDataAdapter` references; `firestore.rules` tested & deployed. |
+| **Phase 1** | Authoritative Cloud Backend & Database (`.firebaserc`, `SCHEMA_MIGRATION_SPEC.md`, `firebase-blueprint.json` v2, canonical `firestore.rules` + 21 `firestore.indexes.json`, 7 canonical `storage.rules` paths + `StorageRepository.kt`, 12 Storage auth mirrors, `withIdempotency`, media upload lifecycle, notification inbox + `devices` dual-read, pagination cursors, `adminRunBackgroundCleanup`, `.github/workflows/firebase-deploy.yml`, 3-user `phase1.integration.test.js`) | **Implemented & Emulator/Rules Verified (Blaze Live Deploy Pending Owner)** | `firestore.rules` deployed live to `gen-lang-client-0021037217`; full 3-user emulator suite + APK verified; Storage rules / Indexes / Cloud Functions live deploy awaits owner Blaze activation & `firebase-deploy.yml` run. |
+| **Phase 2** | `firebase-functions` Android SDK, real User Discovery (`searchDiscoverableProfiles`), Phone Auth + Provider Linking, Settings UI, `devices/*`, HMAC `matchContacts` | `Not Started` | Ready for next sequential prompt. |
 | **Phase 3** | Real Social Graph (`follows`, `connections`, block cascade) & genuine Academic Portfolio / `reputationEvents` | `Not Started` | Depends on Phase 2. |
 | **Phase 4** | Production Messaging Protocol (`clientMessageId`, Room offline outbox, honest `deliveredAt`/`readAt` receipts, `conversationIndex`, subcollection reactions, pagination) | `Not Started` | Depends on Phase 2–3. |
 | **Phase 5** | Media Pipeline (`media/{mediaId}`, WorkManager resumable uploads, CameraX capture, AAC voice recording & playback) | `Not Started` | Depends on Phase 4. |

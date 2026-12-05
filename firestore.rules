@@ -375,6 +375,26 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
+      // Canonical Phase 1 device & push token registration
+      match /devices/{deviceId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+          isValidId(deviceId) &&
+          incoming().keys().hasAll(['deviceId', 'fcmToken', 'platform', 'notificationsEnabled', 'tokenUpdatedAt']) &&
+          incoming().keys().hasOnly([
+            'deviceId', 'fcmToken', 'platform', 'appVersion', 'notificationsEnabled',
+            'lastSeenAt', 'tokenUpdatedAt'
+          ]) &&
+          incoming().deviceId == deviceId &&
+          incoming().fcmToken is string && incoming().fcmToken.size() >= 10 && incoming().fcmToken.size() <= 512 &&
+          incoming().platform == 'android' &&
+          incoming().notificationsEnabled is bool &&
+          (!('appVersion' in incoming()) || (incoming().appVersion is string && incoming().appVersion.size() <= 40)) &&
+          (!('lastSeenAt' in incoming()) || (incoming().lastSeenAt is timestamp && incoming().lastSeenAt <= request.time)) &&
+          incoming().tokenUpdatedAt is timestamp && incoming().tokenUpdatedAt <= request.time;
+        allow delete: if isOwner(userId);
+      }
+
       match /blocks/{blockedUid} {
         allow get, list: if isOwner(userId);
         allow create: if isOwner(userId) &&
@@ -416,6 +436,32 @@ service cloud.firestore {
           (!('postId' in incoming()) || incoming().postId == postId) &&
           (!('savedAt' in incoming()) || (incoming().savedAt is timestamp && incoming().savedAt <= request.time));
         allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      // Canonical Phase 1 polymorphic saved content bookmarks
+      match /savedContent/{savedId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(savedId) &&
+          incoming().keys().hasAll(['savedId', 'targetType', 'targetId', 'createdAt']) &&
+          incoming().keys().hasOnly(['savedId', 'targetType', 'targetId', 'titleSnapshot', 'createdAt']) &&
+          incoming().savedId == savedId &&
+          incoming().targetType in ['post', 'announcement', 'event', 'opportunity', 'project', 'resource', 'message'] &&
+          incoming().targetId is string && incoming().targetId.size() >= 1 && incoming().targetId.size() <= 128 &&
+          (!('titleSnapshot' in incoming()) || (incoming().titleSnapshot is string && incoming().titleSnapshot.size() <= 200)) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      // Canonical Phase 1 in-app notification inbox (written strictly by trusted backend Admin SDK)
+      match /notifications/{notificationId} {
+        allow get, list: if isOwner(userId);
+        allow create: if false;
+        allow update: if isOwner(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readAt']) &&
+          incoming().readAt is timestamp && incoming().readAt <= request.time;
         allow delete: if isOwner(userId);
       }
 
@@ -622,6 +668,143 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // 2B. SOCIAL GRAPH (FOLLOWS & MUTUAL CONNECTIONS) + MEDIA ASSET REGISTRY
+    // =========================================================================
+    match /follows/{edgeId} {
+      allow get: if isSignedIn() && (
+        existing().followerUid == uid() ||
+        existing().followingUid == uid() ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.followerUid == uid() ||
+        resource.data.followingUid == uid() ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() &&
+        incoming().keys().hasAll(['followerUid', 'followingUid', 'createdAt']) &&
+        incoming().keys().hasOnly(['followerUid', 'followingUid', 'createdAt']) &&
+        incoming().followerUid == uid() &&
+        isValidId(incoming().followingUid) &&
+        incoming().followingUid != uid() &&
+        edgeId == 'follow_' + incoming().followerUid + '_' + incoming().followingUid &&
+        isMutuallyUnblocked(incoming().followingUid) &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && (existing().followerUid == uid() || isAdmin());
+    }
+
+    match /connections/{connectionId} {
+      allow get: if isSignedIn() && (
+        existing().userAUid == uid() ||
+        existing().userBUid == uid() ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userAUid == uid() ||
+        resource.data.userBUid == uid() ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() &&
+        incoming().keys().hasAll(['userAUid', 'userBUid', 'requesterUid', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userAUid', 'userBUid', 'requesterUid', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(incoming().userAUid) &&
+        isValidId(incoming().userBUid) &&
+        incoming().userAUid < incoming().userBUid &&
+        connectionId == 'conn_' + incoming().userAUid + '_' + incoming().userBUid &&
+        incoming().requesterUid == uid() &&
+        (incoming().userAUid == uid() || incoming().userBUid == uid()) &&
+        isMutuallyUnblocked(incoming().userAUid == uid() ? incoming().userBUid : incoming().userAUid) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() &&
+        incoming().userAUid == existing().userAUid &&
+        incoming().userBUid == existing().userBUid &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        existing().status == 'pending' &&
+        (
+          (
+            (existing().userAUid == uid() || existing().userBUid == uid()) &&
+            existing().requesterUid != uid() &&
+            incoming().status in ['accepted', 'declined']
+          ) ||
+          (
+            existing().requesterUid == uid() &&
+            incoming().status == 'declined'
+          )
+        );
+      allow delete: if isSignedIn() && (
+        existing().userAUid == uid() ||
+        existing().userBUid == uid() ||
+        isAdmin()
+      );
+    }
+
+    match /media/{mediaId} {
+      function canReadMediaAsset(data) {
+        return isSignedIn() && (
+          data.ownerUid == uid() ||
+          (data.accessScope == 'verification' && isVerificationReviewer()) ||
+          (data.accessScope == 'conversation' && data.get('parentId', '') != '' && isActiveConversationMember(data.get('parentId', ''))) ||
+          (data.accessScope == 'post' && data.get('parentId', '') != '' &&
+            exists(/databases/$(database)/documents/posts/$(data.get('parentId', ''))) &&
+            canViewPostData(get(/databases/$(database)/documents/posts/$(data.get('parentId', ''))).data)) ||
+          (data.accessScope == 'institution_resource' && (isAdmin() || isVerifiedMemberOf(data.get('parentId', '')))) ||
+          (data.accessScope in ['profile', 'project'] && data.uploadStatus == 'uploaded') ||
+          (data.accessScope == 'story' && data.uploadStatus == 'uploaded' && isMutuallyUnblocked(data.ownerUid))
+        );
+      }
+
+      allow get: if canReadMediaAsset(existing());
+      // Prevent cross-user enumeration of media registry; owners & moderators may list their scope
+      allow list: if isSignedIn() && (
+        resource.data.ownerUid == uid() ||
+        isModerator()
+      );
+      allow create: if isSignedIn() &&
+        isValidId(mediaId) &&
+        incoming().keys().hasAll([
+          'mediaId', 'ownerUid', 'storagePath', 'mimeType', 'sizeBytes',
+          'accessScope', 'uploadStatus', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'mediaId', 'ownerUid', 'parentType', 'parentId', 'storagePath',
+          'mimeType', 'sizeBytes', 'checksumSha256', 'accessScope', 'uploadStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().mediaId == mediaId &&
+        incoming().ownerUid == uid() &&
+        incoming().storagePath is string && incoming().storagePath.size() >= 5 && incoming().storagePath.size() <= 512 &&
+        incoming().mimeType is string && incoming().mimeType.size() >= 3 && incoming().mimeType.size() <= 128 &&
+        incoming().sizeBytes is int && incoming().sizeBytes >= 1 && incoming().sizeBytes <= 26214400 &&
+        incoming().accessScope in ['profile', 'post', 'story', 'conversation', 'project', 'institution_resource', 'verification'] &&
+        incoming().uploadStatus == 'pending' &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if isSignedIn() && (
+        (
+          existing().ownerUid == uid() &&
+          incoming().mediaId == existing().mediaId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().storagePath == existing().storagePath &&
+          incoming().accessScope == existing().accessScope &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['uploadStatus', 'checksumSha256', 'updatedAt']) &&
+          (
+            (existing().uploadStatus == 'pending' && incoming().uploadStatus in ['uploaded', 'deleted']) ||
+            (existing().uploadStatus == 'uploaded' && incoming().uploadStatus == 'deleted')
+          ) &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+        ) ||
+        isModerator()
+      );
+      allow delete: if isSignedIn() && (existing().ownerUid == uid() || isAdmin());
+    }
+
+    // =========================================================================
     // 3. SHARED REAL-TIME MULTI-USER CONVERSATIONS & MESSAGING
     // =========================================================================
     match /conversations/{conversationId} {
@@ -798,7 +981,8 @@ service cloud.firestore {
           incoming().keys().hasOnly([
             'conversationId', 'senderId', 'text', 'messageType', 'createdAt', 'editedAt',
             'replyToMessageId', 'replyToPreview', 'attachmentUrl', 'attachmentStoragePath',
-            'attachmentTitle', 'attachmentSubtitle', 'attachmentRefId', 'deleted', 'reactions'
+            'attachmentTitle', 'attachmentSubtitle', 'attachmentRefId', 'mediaIds',
+            'clientMessageId', 'schemaVersion', 'deleted', 'reactions'
           ]) &&
           incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 4000 &&
           incoming().messageType in ['text', 'image', 'pdf', 'project', 'opportunity', 'event', 'voice', 'system'] &&
@@ -811,6 +995,9 @@ service cloud.firestore {
           (!('attachmentTitle' in incoming()) || (incoming().attachmentTitle is string && incoming().attachmentTitle.size() <= 160)) &&
           (!('attachmentSubtitle' in incoming()) || (incoming().attachmentSubtitle is string && incoming().attachmentSubtitle.size() <= 200)) &&
           (!('attachmentRefId' in incoming()) || (incoming().attachmentRefId is string && incoming().attachmentRefId.size() <= 64)) &&
+          (!('mediaIds' in incoming()) || isValidStringList10(incoming().mediaIds, 10)) &&
+          (!('clientMessageId' in incoming()) || (incoming().clientMessageId is string && incoming().clientMessageId.size() <= 128)) &&
+          (!('schemaVersion' in incoming()) || (incoming().schemaVersion is int && incoming().schemaVersion >= 1 && incoming().schemaVersion <= 10)) &&
           incoming().deleted == false &&
           incoming().createdAt is timestamp && incoming().createdAt <= request.time;
 
@@ -847,6 +1034,33 @@ service cloud.firestore {
           isActiveConversationAdmin(conversationId) ||
           isAdmin()
         );
+
+        // Canonical Phase 1 per-message delivery & read receipts
+        match /receipts/{recipientUid} {
+          allow get, list: if isActiveConversationMember(conversationId);
+          allow create, update: if isOwner(recipientUid) &&
+            isActiveConversationMember(conversationId) &&
+            incoming().keys().hasAll(['recipientUid', 'updatedAt']) &&
+            incoming().keys().hasOnly(['recipientUid', 'deliveredAt', 'readAt', 'updatedAt']) &&
+            incoming().recipientUid == uid() &&
+            (!('deliveredAt' in incoming()) || (incoming().deliveredAt is timestamp && incoming().deliveredAt <= request.time)) &&
+            (!('readAt' in incoming()) || (incoming().readAt is timestamp && incoming().readAt <= request.time)) &&
+            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+          allow delete: if isOwner(recipientUid) || isAdmin();
+        }
+
+        // Canonical Phase 1 per-message reactions subcollection
+        match /reactions/{reactorUid} {
+          allow get, list: if isActiveConversationMember(conversationId);
+          allow create, update: if isOwner(reactorUid) &&
+            isActiveConversationMember(conversationId) &&
+            incoming().keys().hasAll(['uid', 'emoji', 'updatedAt']) &&
+            incoming().keys().hasOnly(['uid', 'emoji', 'updatedAt']) &&
+            incoming().uid == uid() &&
+            incoming().emoji is string && incoming().emoji.size() >= 1 && incoming().emoji.size() <= 16 &&
+            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+          allow delete: if isOwner(reactorUid) && isActiveConversationMember(conversationId);
+        }
       }
 
       // Typing & Read Receipts
@@ -1028,6 +1242,26 @@ service cloud.firestore {
         incoming().moderationStatus in ['active', 'hidden', 'removed'];
 
       allow delete: if isSignedIn() && (existing().authorId == uid() || isModerator());
+
+      // Canonical Phase 1 story viewer receipts
+      match /viewers/{viewerUid} {
+        allow get: if isOwner(viewerUid) ||
+          (exists(/databases/$(database)/documents/stories/$(storyId)) &&
+            get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == uid()) ||
+          isModerator();
+        allow list: if (exists(/databases/$(database)/documents/stories/$(storyId)) &&
+            get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == uid()) ||
+          isModerator();
+        allow create: if isOwner(viewerUid) &&
+          exists(/databases/$(database)/documents/stories/$(storyId)) &&
+          canViewStory(get(/databases/$(database)/documents/stories/$(storyId)).data) &&
+          incoming().keys().hasAll(['uid', 'viewedAt']) &&
+          incoming().keys().hasOnly(['uid', 'viewedAt']) &&
+          incoming().uid == uid() &&
+          incoming().viewedAt is timestamp && incoming().viewedAt <= request.time;
+        allow update: if false;
+        allow delete: if isOwner(viewerUid) || isModerator();
+      }
     }
 
     // =========================================================================
@@ -1291,6 +1525,67 @@ service cloud.firestore {
           );
         allow delete: if isSignedIn() && (existing().applicantId == uid() || isAdmin());
       }
+
+      // Canonical Phase 1 project milestones
+      match /milestones/{milestoneId} {
+        allow get, list: if isSignedIn();
+        allow create, update, delete: if isSignedIn() && (
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == uid() ||
+          isAdmin()
+        );
+      }
+    }
+
+    // Canonical Phase 1 campus placement drives
+    match /placementDrives/{driveId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.get('visibility', 'institution') == 'public' ||
+        isVerifiedMemberOf(resource.data.get('institutionId', '')) ||
+        isAdmin()
+      );
+      allow create: if isValidId(driveId) &&
+        incoming().keys().hasAll(['institutionId', 'publisherUid', 'title', 'companyName', 'status', 'createdAt']) &&
+        incoming().keys().hasOnly([
+          'institutionId', 'publisherUid', 'title', 'companyName', 'eligibility',
+          'packageRange', 'deadline', 'visibility', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isOfficialPublisherFor(incoming().institutionId) &&
+        incoming().publisherUid == uid() &&
+        incoming().status in ['open', 'closed', 'completed'] &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update, delete: if isOfficialPublisherFor(existing().institutionId);
+
+      match /applications/{applicationId} {
+        allow get: if isSignedIn() && (
+          existing().applicantId == uid() ||
+          isOfficialPublisherFor(get(/databases/$(database)/documents/placementDrives/$(driveId)).data.institutionId) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          resource.data.applicantId == uid() ||
+          isOfficialPublisherFor(get(/databases/$(database)/documents/placementDrives/$(driveId)).data.institutionId) ||
+          isAdmin()
+        );
+        allow create: if isSignedIn() &&
+          isValidId(applicationId) &&
+          isVerifiedMemberOf(get(/databases/$(database)/documents/placementDrives/$(driveId)).data.institutionId) &&
+          incoming().keys().hasAll(['applicantId', 'status', 'createdAt']) &&
+          incoming().keys().hasOnly(['applicantId', 'resumePath', 'note', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().applicantId == uid() &&
+          incoming().status == 'submitted' &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        allow update: if isSignedIn() &&
+          incoming().applicantId == existing().applicantId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            (isOfficialPublisherFor(get(/databases/$(database)/documents/placementDrives/$(driveId)).data.institutionId) &&
+              incoming().status in ['shortlisted', 'selected', 'rejected'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (existing().applicantId == uid() && existing().status == 'submitted' &&
+              incoming().status == 'withdrawn' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          );
+      }
     }
 
     match /opportunities/{opportunityId} {
@@ -1386,6 +1681,75 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
     }
 
+    // Canonical Phase 1 mentorship sessions, organizations, sponsors, achievements & anonymous Q&A
+    match /mentorshipSessions/{sessionId} {
+      allow get: if isSignedIn() && (existing().studentId == uid() || existing().mentorId == uid() || isAdmin());
+      allow list: if isSignedIn() && (resource.data.studentId == uid() || resource.data.mentorId == uid() || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(sessionId) &&
+        incoming().keys().hasAll(['studentId', 'mentorId', 'topic', 'status', 'scheduledAt', 'createdAt']) &&
+        incoming().keys().hasOnly(['studentId', 'mentorId', 'requestId', 'topic', 'notes', 'status', 'scheduledAt', 'createdAt', 'updatedAt']) &&
+        (incoming().studentId == uid() || incoming().mentorId == uid()) &&
+        incoming().studentId != incoming().mentorId &&
+        incoming().status == 'scheduled' &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if isSignedIn() &&
+        (existing().studentId == uid() || existing().mentorId == uid() || isAdmin()) &&
+        incoming().studentId == existing().studentId &&
+        incoming().mentorId == existing().mentorId &&
+        incoming().status in ['scheduled', 'completed', 'cancelled'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'scheduledAt', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /organizations/{organizationId} {
+      allow get, list: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /sponsors/{sponsorId} {
+      allow get, list: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /achievements/{achievementId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() &&
+        isValidId(achievementId) &&
+        incoming().keys().hasAll(['userId', 'title', 'category', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'category', 'issuer', 'verified', 'createdAt']) &&
+        incoming().userId == uid() &&
+        (!('verified' in incoming()) || incoming().verified == false) &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && (existing().userId == uid() || isAdmin());
+    }
+
+    match /reputationEvents/{eventId} {
+      allow get: if isSignedIn() && (existing().userId == uid() || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == uid() || isAdmin());
+      allow write: if false; // Trusted backend / Cloud Functions only
+    }
+
+    match /anonymousQuestions/{questionId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.get('moderationStatus', 'active') == 'active' ||
+        resource.data.authorUid == uid() ||
+        isModerator()
+      );
+      allow create: if isSignedIn() &&
+        isValidId(questionId) &&
+        incoming().keys().hasAll(['authorUid', 'question', 'category', 'moderationStatus', 'createdAt']) &&
+        incoming().keys().hasOnly(['authorUid', 'institutionId', 'category', 'question', 'answerCount', 'moderationStatus', 'createdAt']) &&
+        incoming().authorUid == uid() &&
+        incoming().question is string && incoming().question.size() >= 5 && incoming().question.size() <= 1000 &&
+        incoming().moderationStatus == 'active' &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if isModerator() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['moderationStatus']);
+      allow delete: if isSignedIn() && (existing().authorUid == uid() || isModerator());
+    }
+
     // =========================================================================
     // 7. INSTITUTIONAL VERIFICATION, SAFETY REPORTS & AUDIT LOGS
     // =========================================================================
@@ -1402,7 +1766,9 @@ service cloud.firestore {
         incoming().userId == uid() &&
         incoming().status == 'pending_review' &&
         incoming().requestedRole is string && isValidRequestedRole(incoming().requestedRole) &&
-        (!('documentPath' in incoming()) || incoming().documentPath.matches('^verificationDocuments/' + uid() + '/[a-zA-Z0-9_\\.\\-]+$')) &&
+        (!('documentPath' in incoming()) ||
+          incoming().documentPath.matches('^verification/' + uid() + '/[a-zA-Z0-9_\\.\\-]+/[a-zA-Z0-9_\\.\\-]+$') ||
+          incoming().documentPath.matches('^verificationDocuments/' + uid() + '/[a-zA-Z0-9_\\.\\-]+$')) &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
       allow update: if isVerificationReviewer();
       allow delete: if isAdmin();
@@ -1428,6 +1794,17 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    match /moderationActions/{actionId} {
+      allow get, list: if isModerator();
+      allow write: if false; // Trusted backend / Cloud Functions only
+    }
+
+    match /accountRestrictions/{restrictionId} {
+      allow get: if isSignedIn() && (existing().userId == uid() || isModerator());
+      allow list: if isModerator();
+      allow write: if false; // Trusted backend / Cloud Functions only
+    }
+
     match /auditLogs/{logId} {
       allow get, list: if isAdmin();
       allow write: if false; // Admin SDK / Cloud Functions only
@@ -1450,6 +1827,23 @@ service cloud.firestore {
 
     match /_rateLimits/{limitId} {
       allow read, write: if false;
+    }
+
+    match /_phoneLookupIndex/{hmacKey} {
+      allow read, write: if false;
+    }
+
+    match /idempotencyRecords/{key} {
+      allow read, write: if false;
+    }
+
+    match /backgroundJobs/{jobId} {
+      allow read, write: if false;
+    }
+
+    match /schemaMigrations/{versionId} {
+      allow get, list: if isAdmin();
+      allow write: if false;
     }
   }
 }
