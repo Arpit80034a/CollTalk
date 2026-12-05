@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import com.example.data.demo.DemoDataAdapter
 import com.example.data.model.*
 import com.example.ui.components.*
 import com.example.ui.theme.LocalCollTalkColors
@@ -75,16 +74,26 @@ fun CareerModuleScreen(
             when (module) {
                 CareerSubModule.OPPORTUNITY_ENGINE -> {
                     item {
-                        BackendStatusPill("Illustrative Opportunity Catalog · Applications Saved to Cloud", connected = true)
+                        BackendStatusPill("Opportunity Catalog · Cloud Synced", connected = true)
                     }
-                    items(DemoDataAdapter.opportunities) { opp ->
-                        OpportunityCardItem(
-                            opportunity = opp,
-                            isSaved = opp.id in uiState.savedTargetIds,
-                            isApplied = opp.id in uiState.appliedOpportunityIds,
-                            onViewOpportunity = { selectedOpp = opp },
-                            onToggleSave = { onToggleSave(opp.id, opp.title, opp.organization, "Opportunity") }
-                        )
+                    if (uiState.opportunities.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.WorkOutline,
+                                title = "No opportunities yet",
+                                subtitle = "Verified internships, fellowships, and research openings will appear here once published."
+                            )
+                        }
+                    } else {
+                        items(uiState.opportunities) { opp ->
+                            OpportunityCardItem(
+                                opportunity = opp,
+                                isSaved = opp.id in uiState.savedTargetIds,
+                                isApplied = opp.id in uiState.appliedOpportunityIds,
+                                onViewOpportunity = { selectedOpp = opp },
+                                onToggleSave = { onToggleSave(opp.id, opp.title, opp.organization, "Opportunity") }
+                            )
+                        }
                     }
                 }
 
@@ -96,15 +105,24 @@ fun CareerModuleScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Training & Placement Cell — Faculty of Technology", style = MaterialTheme.typography.titleSmall, color = ext.officialAccent)
+                                Text("Training & Placement Cell", style = MaterialTheme.typography.titleSmall, color = ext.officialAccent)
                                 Text(
-                                    "Institution-scoped placement schedule and eligibility tracker (Demonstration data). Verified placement notices appear separately in Official News.",
+                                    "Institution-scoped placement schedules and eligibility updates published by verified placement coordinators.",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
                         }
                     }
-                    items(DemoDataAdapter.placementDrives) { drive ->
+                    if (uiState.placementDrives.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.BusinessCenter,
+                                title = "No placement drives yet",
+                                subtitle = "Verified campus placement schedules and recruiter drives will appear here once posted by your institution."
+                            )
+                        }
+                    } else {
+                        items(uiState.placementDrives) { drive ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -132,45 +150,49 @@ fun CareerModuleScreen(
                                 Text("Date: ${drive.scheduleDate} · ${drive.packageNote}", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
                             }
                         }
+                        }
                     }
                 }
 
                 CareerSubModule.ALUMNI_NETWORK -> {
-                    items(DemoDataAdapter.alumniDirectory) { alum ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.8.dp, ext.divider),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(alum.name, style = MaterialTheme.typography.titleMedium)
-                                    VerifiedCheckBadge(VerificationTier.ALUMNI, 15.dp)
-                                }
-                                Text("${alum.role} at ${alum.company} · ${alum.graduationYear} (${alum.department})", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                                Text(alum.journeySummary, style = MaterialTheme.typography.bodySmall)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(alum.skills) { s ->
-                                        Surface(shape = RoundedCornerShape(8.dp), color = ext.primarySoft) {
-                                            Text(s, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    if (uiState.alumniDirectory.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.WorkspacePremium,
+                                title = "No verified alumni listed yet",
+                                subtitle = "Verified alumni profiles from your institution will appear here as graduates join CollTalk."
+                            )
+                        }
+                    } else {
+                        items(uiState.alumniDirectory) { alum ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.8.dp, ext.divider),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(alum.name, style = MaterialTheme.typography.titleMedium)
+                                        VerifiedCheckBadge(VerificationTier.ALUMNI, 15.dp)
+                                    }
+                                    Text("${alum.role} at ${alum.company} · ${alum.graduationYear} (${alum.department})", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
+                                    Text(alum.journeySummary, style = MaterialTheme.typography.bodySmall)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(alum.skills) { s ->
+                                            Surface(shape = RoundedCornerShape(8.dp), color = ext.primarySoft) {
+                                                Text(s, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                                            }
                                         }
                                     }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { onOpenChatById("conv_alumni") },
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) { Text("Ask Guidance") }
                                     if (alum.mentorshipAvailable) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                val matched = DemoDataAdapter.mentors.find { it.name == alum.name }
-                                                    ?: DemoDataAdapter.mentors.first()
-                                                selectedMentor = matched
-                                            },
-                                            shape = RoundedCornerShape(10.dp)
-                                        ) { Text("Request Mentorship") }
+                                        val matched = uiState.mentors.find { it.name == alum.name }
+                                        if (matched != null) {
+                                            OutlinedButton(
+                                                onClick = { selectedMentor = matched },
+                                                shape = RoundedCornerShape(10.dp)
+                                            ) { Text("Request Mentorship") }
+                                        }
                                     }
                                 }
                             }
@@ -195,22 +217,32 @@ fun CareerModuleScreen(
                             }
                         }
                     }
-                    items(DemoDataAdapter.mentors) { mentor ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.8.dp, ext.divider),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Text(mentor.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${mentor.title} · ${mentor.category}", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                                Text("Availability: ${mentor.availability} (${mentor.sessionDuration})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                Button(
-                                    onClick = { selectedMentor = mentor },
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text("Request Session")
+                    if (uiState.mentors.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.SupportAgent,
+                                title = "No mentors available yet",
+                                subtitle = "Verified faculty and alumni mentors open for sessions will appear here."
+                            )
+                        }
+                    } else {
+                        items(uiState.mentors) { mentor ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.8.dp, ext.divider),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Text(mentor.name, style = MaterialTheme.typography.titleMedium)
+                                    Text("${mentor.title} · ${mentor.category}", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
+                                    Text("Availability: ${mentor.availability} (${mentor.sessionDuration})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    Button(
+                                        onClick = { selectedMentor = mentor },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Request Session")
+                                    }
                                 }
                             }
                         }
@@ -218,7 +250,16 @@ fun CareerModuleScreen(
                 }
 
                 CareerSubModule.PROJECT_MARKETPLACE -> {
-                    items(DemoDataAdapter.projects) { proj ->
+                    if (uiState.projects.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.Layers,
+                                title = "No projects listed yet",
+                                subtitle = "Student and faculty research projects recruiting collaborators will appear here."
+                            )
+                        }
+                    } else {
+                        items(uiState.projects) { proj ->
                         val applied = proj.id in uiState.appliedProjectIds
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -271,6 +312,7 @@ fun CareerModuleScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -291,23 +333,33 @@ fun CareerModuleScreen(
                             }
                         }
                     }
-                    items(DemoDataAdapter.sponsors) { sponsor ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.8.dp, ext.divider),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(sponsor.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${sponsor.industry} · ${sponsor.geographicScope}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                Text(sponsor.partnershipNote, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                                Text("Eligible: ${sponsor.eligibleEvents}", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
-                                Button(
-                                    onClick = { selectedSponsor = sponsor },
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text("Draft Proposal")
+                    if (uiState.sponsors.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.Handshake,
+                                title = "No sponsors listed yet",
+                                subtitle = "Verified event sponsors and partnership opportunities will appear here."
+                            )
+                        }
+                    } else {
+                        items(uiState.sponsors) { sponsor ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.8.dp, ext.divider),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(sponsor.name, style = MaterialTheme.typography.titleMedium)
+                                    Text("${sponsor.industry} · ${sponsor.geographicScope}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    Text(sponsor.partnershipNote, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
+                                    Text("Eligible: ${sponsor.eligibleEvents}", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                                    Button(
+                                        onClick = { selectedSponsor = sponsor },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Draft Proposal")
+                                    }
                                 }
                             }
                         }
@@ -324,10 +376,10 @@ fun CareerModuleScreen(
                     }
                     if (apps.isEmpty()) {
                         item {
-                            Text(
-                                "No applications or saved opportunities yet. Save or apply to any listing to sync it to your Cloud profile.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = ext.textSecondary
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.BookmarkBorder,
+                                title = "No applications or saved items yet",
+                                subtitle = "Save or apply to verified listings to track them in your cloud profile."
                             )
                         }
                     } else {
@@ -379,7 +431,7 @@ fun CareerModuleScreen(
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it },
-                        label = { Text("Note for application record (Demo)") },
+                        label = { Text("Note for application record") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -391,7 +443,7 @@ fun CareerModuleScreen(
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).height(48.dp)
-                        ) { Text("Record Demo Application") }
+                        ) { Text("Submit Application") }
                         OutlinedButton(
                             onClick = {
                                 onShareToChat(opp.title, "${opp.organization} · ${opp.mode}", "opportunity", opp.id)
@@ -404,7 +456,7 @@ fun CareerModuleScreen(
                 } else {
                     Surface(shape = RoundedCornerShape(10.dp), color = ext.tealSoft, modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            "Application saved in Cloud My Applications (Illustrative demo listing).",
+                            "Application saved in your Cloud Applications tracker.",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(12.dp)
                         )
@@ -500,7 +552,7 @@ fun CareerModuleScreen(
 
     // Sponsorship Proposal Dialog
     selectedSponsor?.let { sponsor ->
-        var eventName by remember(sponsor.id) { mutableStateOf("Campus Innovation Hackathon") }
+        var eventName by remember(sponsor.id) { mutableStateOf("") }
         var details by remember(sponsor.id) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { selectedSponsor = null },

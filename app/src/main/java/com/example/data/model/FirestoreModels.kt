@@ -11,29 +11,29 @@ import com.google.firebase.firestore.ServerTimestamp
 data class UserProfileDoc(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val fullName: String = "Student Researcher",
-    val username: String = "student.research",
+    val fullName: String = "",
+    val username: String = "",
     val role: String = "College Student",
     val requestedRole: String = "College Student",
     val approvedRole: String = "Unassigned",
-    val institution: String = "University of Delhi",
-    val institutionId: String = "inst_du",
+    val institution: String = "",
+    val institutionId: String = "",
     val requestedInstitutionId: String = "",
     val verifiedInstitutionId: String = "",
-    val campus: String = "North Campus",
-    val faculty: String = "Faculty of Technology",
-    val department: String = "Department of Computer Science & Engineering",
-    val programme: String = "B.Tech CSE",
-    val graduationYear: String = "2028",
-    val bio: String = "Computer Vision | AI | 3D Reconstruction",
-    val githubUrl: String = "https://github.com/student-research",
+    val campus: String = "",
+    val faculty: String = "",
+    val department: String = "",
+    val programme: String = "",
+    val graduationYear: String = "",
+    val bio: String = "",
+    val githubUrl: String = "",
     val profileImageUrl: String = "",
-    val skills: List<String> = listOf("Python", "PyTorch", "OpenCV", "C++", "Kotlin"),
-    val interests: List<String> = listOf("Computer Vision", "3D Reconstruction", "Robotics", "AI"),
+    val skills: List<String> = emptyList(),
+    val interests: List<String> = emptyList(),
     val verificationStatus: String = "Unverified",
     val approvedVerificationStatus: String = "Unverified",
     val themeMode: String = "system",
-    val onboardingCompleted: Boolean = true,
+    val onboardingCompleted: Boolean = false,
     val discoverable: Boolean = true,
     val messagingAvailability: String = "everyone",
     val hideMessagePreview: Boolean = false,
@@ -43,6 +43,50 @@ data class UserProfileDoc(
     val accountStatus: String = "active",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserPrivacySettingsDoc(
+    val lastSeenVisibility: String = "connections",
+    val profilePhotoVisibility: String = "everyone",
+    val readReceiptsEnabled: Boolean = true,
+    val directMessagePolicy: String = "everyone",
+    val phoneDiscoveryEnabled: Boolean = false,
+    val discoverableByUsername: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserNotificationSettingsDoc(
+    val directMessages: Boolean = true,
+    val groupMessages: Boolean = true,
+    val officialNotices: Boolean = true,
+    val careerAlerts: Boolean = true,
+    val socialActivity: Boolean = true,
+    val quietHoursEnabled: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserPreferencesSettingsDoc(
+    val themeMode: String = "system",
+    val language: String = "en",
+    val mediaAutoDownloadWifi: Boolean = true,
+    val mediaAutoDownloadCellular: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class BackendHealthSnapshot(
+    val checkedAtMillis: Long,
+    val firestoreReachable: Boolean,
+    val userProfileExists: Boolean,
+    val publicProfileExists: Boolean,
+    val settingsInitialized: Boolean,
+    val latencyMs: Long,
+    val statusDetail: String
 )
 
 @Keep
@@ -134,7 +178,7 @@ data class SharedPostDoc(
     val authorName: String = "",
     val authorHandle: String = "",
     val institution: String = "",
-    val institutionId: String = "inst_du",
+    val institutionId: String = "",
     val communityId: String = "",
     val category: String = "Campus Life",
     val caption: String = "",

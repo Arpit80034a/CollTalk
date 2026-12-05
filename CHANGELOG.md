@@ -2,6 +2,23 @@
 
 All notable changes to **CollTalk** are documented in this file.
 
+## [1.0.0-rc.4-phase0] — 2026-12-05 (Phase 0 — Source Audit, Demo Data Purge & Production Data Foundation)
+
+### Complete Runtime Demonstration Data Purge & Clean Fresh Account Initialization
+- **Zero Runtime Demo Fallback (`FeatureFlags.kt`, `CollTalkViewModel.kt`, all UI screens):** Set `FeatureFlags.includeDemoDataFallback = false` in all build types, completely eliminated all runtime imports/reads of `DemoDataAdapter` across `ui/`, `viewmodel/`, and `repository/`, removed hardcoded profile counters (`6`/`42`/`128`), simulated online dots, fake notification/archive badges (`3`/`4`), hardcoded `TerraVue`/`University of Delhi`/`Faculty of Technology` defaults, and replaced preview labels with neutral generic text.
+- **Idempotent Fresh Account Initialization & Structured Settings (`FirestoreModels.kt`, `CollTalkRepository.kt`, `firestore.rules`):** New accounts initialize cleanly with blank academic fields (`onboardingCompleted = false`) and owner-only `users/{uid}/settings/{privacy,notifications,preferences}` documents without overwriting existing user data.
+- **Standardized Error Handling & SRS Empty States (`CollTalkError.kt`, `CollTalkComponents.kt`):** Added sealed `CollTalkError` covering all 15 SRS Section 12 error codes, non-blocking `CollTalkErrorRetryBanner` with live `retrySync()`, and SRS Section 13 `CollTalkEmptyState` views across Chats, Conversation, Explore, Campus, Career, Profile, Search, and Notifications.
+- **DEBUG-Only Development Diagnostics (`DevelopmentDiagnosticsScreen.kt`):** Added `Profile → Settings → Development Diagnostics` gated by `BuildConfig.DEBUG` displaying non-sensitive Firebase project/database/storage/region/App Check metadata and a live `Test Firestore Connection` latency check (zero secrets/tokens exposed).
+- **Phase 0 Audit & Migration Docs (`/docs/`):** Created `docs/DEMO_DATA_INVENTORY.md`, `docs/BACKEND_CONNECTION_REPORT.md`, and `docs/DATA_MIGRATION_PLAN.md`; updated `docs/FEATURE_REGISTRY.md` (8-column screen/button audit), `docs/REQUIREMENTS_TRACEABILITY.md`, and `PRODUCTION_READINESS.md`.
+- **Verification & Rules Deploy:** Reproduced **11 / 11** Android JVM unit tests (`FreshAccountAndErrorTest` + existing suites), **35 / 35** Firebase/Node tests (**46 / 46** combined, including Firestore `R7`), **0** Android Lint errors, live `firestore.rules` deployment via `deploy_firebase`, and fresh Debug APK (`33,093,424` bytes, SHA-256 `e60675c567cf9a4352bbac098da42dcf6004ac39cfe47371157ce4080d222fe7`).
+
+## [1.0.0-rc.4-srs] — 2026-12-05 (Master SRS, Architecture, Schema Reconciliation & Repository Audit — Phase 0)
+
+### Permanent Engineering Specifications (`/docs/`)
+- **Created 15 Authoritative Specification Documents:** `docs/SRS.md`, `docs/SYSTEM_ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API_CONTRACTS.md`, `docs/AUTHENTICATION.md`, `docs/MESSAGING_PROTOCOL.md`, `docs/MEDIA_ARCHITECTURE.md`, `docs/SOCIAL_GRAPH.md`, `docs/SECURITY_MODEL.md`, `docs/FEATURE_REGISTRY.md`, `docs/REQUIREMENTS_TRACEABILITY.md`, `docs/TEST_PLAN.md`, `docs/DATA_RETENTION.md`, `docs/DEPLOYMENT_GUIDE.md`, and `docs/PLAY_STORE_RELEASE.md`.
+- **Full Repository Audit & Schema Reconciliation:** Audited actual Android models (`FirestoreModels.kt`), repositories (`CollTalkRepository.kt`, `StorageRepository.kt`), `FeatureFlags.kt`, `firestore.rules`, `storage.rules`, `functions/index.js`, and all UI screens; identified exact `DemoDataAdapter` prototype leakage (`FeatureFlags.includeDemoDataFallback = BuildConfig.DEBUG`) and defined 12 non-destructive migrations (`M-01`–`M-12`) plus 61 backend API contracts and sequential Phases 1–8 (`Gates A–I`).
+- **Updated Governance Reports:** Updated `PRODUCTION_READINESS.md` (recorded physical smartphone APK install observation under Milestone #14 -> `11/20 = 55%` alongside Phase 0–8 tracker), `DEVICE_TEST_REPORT.md`, and `SECURITY_AUDIT.md` with honest evidence-only statuses.
+
 ## [1.0.0-rc.3] — 2026-12-04 (Custom CT Brand Identity, Adaptive System Themes & CI/CD Hardening)
 
 ### Brand Identity & Visual Assets

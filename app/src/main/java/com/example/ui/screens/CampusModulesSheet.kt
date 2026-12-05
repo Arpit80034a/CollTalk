@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.demo.DemoDataAdapter
 import com.example.data.model.*
 import com.example.ui.components.*
 import com.example.ui.theme.LocalCollTalkColors
@@ -82,24 +81,43 @@ fun CampusModuleScreen(
                 CampusSubModule.OFFICIAL_NEWS -> {
                     item {
                         BackendStatusPill(
-                            label = "Official Institutional Layer (Demo Circulars)",
-                            connected = false
+                            label = "Official Institutional Layer · Cloud Connected",
+                            connected = true
                         )
                     }
-                    items(DemoDataAdapter.officialNotices) { notice ->
-                        OfficialNoticeRowCard(
-                            notice = notice,
-                            isSaved = notice.id in uiState.savedTargetIds,
-                            onClick = { selectedNotice = notice },
-                            onToggleSave = {
-                                onToggleSave(notice.id, notice.headline, notice.publisher, "Official News")
-                            }
-                        )
+                    if (uiState.officialNotices.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.Campaign,
+                                title = "No official news yet",
+                                subtitle = "Verified institutional circulars and campus notices will appear here once published by an approved institution account."
+                            )
+                        }
+                    } else {
+                        items(uiState.officialNotices) { notice ->
+                            OfficialNoticeRowCard(
+                                notice = notice,
+                                isSaved = notice.id in uiState.savedTargetIds,
+                                onClick = { selectedNotice = notice },
+                                onToggleSave = {
+                                    onToggleSave(notice.id, notice.headline, notice.publisher, "Official News")
+                                }
+                            )
+                        }
                     }
                 }
 
                 CampusSubModule.COMMUNITIES -> {
-                    items(DemoDataAdapter.communities) { comm ->
+                    if (uiState.communities.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.Groups,
+                                title = "No communities yet",
+                                subtitle = "Verified campus, department, and research communities will appear here once created."
+                            )
+                        }
+                    } else {
+                        items(uiState.communities) { comm ->
                         val joined = comm.id in uiState.joinedCommunityIds
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -138,6 +156,7 @@ fun CampusModuleScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -163,7 +182,16 @@ fun CampusModuleScreen(
                             }
                         }
                     }
-                    items(DemoDataAdapter.campusEvents) { event ->
+                    if (uiState.campusEvents.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.Event,
+                                title = "No campus events yet",
+                                subtitle = "Upcoming academic workshops, hackathons, and campus event registrations will appear here."
+                            )
+                        }
+                    } else {
+                        items(uiState.campusEvents) { event ->
                         val registered = event.id in uiState.registeredEventIds
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -206,11 +234,21 @@ fun CampusModuleScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
                 CampusSubModule.CLUBS -> {
-                    items(DemoDataAdapter.clubs) { club ->
+                    if (uiState.clubs.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.EmojiEvents,
+                                title = "No verified clubs yet",
+                                subtitle = "Official student clubs and societies verified by your institution will appear here."
+                            )
+                        }
+                    } else {
+                        items(uiState.clubs) { club ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -243,11 +281,21 @@ fun CampusModuleScreen(
                                 Text("Next: ${club.upcomingActivity}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }
+                        }
                     }
                 }
 
                 CampusSubModule.RESOURCES -> {
-                    items(DemoDataAdapter.academicResources) { res ->
+                    if (uiState.academicResources.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.MenuBook,
+                                title = "No academic resources yet",
+                                subtitle = "Verified syllabus documents, study guides, and course notes will appear here."
+                            )
+                        }
+                    } else {
+                        items(uiState.academicResources) { res ->
                         val saved = res.id in uiState.savedTargetIds
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -285,6 +333,7 @@ fun CampusModuleScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -305,7 +354,16 @@ fun CampusModuleScreen(
                             }
                         }
                     }
-                    items(uiState.anonymousQuestions) { q ->
+                    if (uiState.anonymousQuestions.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.PsychologyAlt,
+                                title = "No anonymous questions yet",
+                                subtitle = "Tap Ask Anonymously above to post a moderated academic or campus question."
+                            )
+                        }
+                    } else {
+                        items(uiState.anonymousQuestions) { q ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -346,6 +404,7 @@ fun CampusModuleScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -365,7 +424,16 @@ fun CampusModuleScreen(
                             }
                         }
                     }
-                    items(DemoDataAdapter.schoolBridgeUniversities) { uni ->
+                    if (uiState.schoolBridgeUniversities.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.AccountBalance,
+                                title = "No university guides yet",
+                                subtitle = "Verified university admission guidance and student mentor spaces will appear here once published."
+                            )
+                        }
+                    } else {
+                        items(uiState.schoolBridgeUniversities) { uni ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -397,28 +465,39 @@ fun CampusModuleScreen(
                                 Text(uni.studentExperienceQuote, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
                             }
                         }
+                        }
                     }
                 }
 
                 CampusSubModule.FACULTY -> {
-                    items(DemoDataAdapter.facultyMembers) { fac ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.8.dp, ext.divider),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(fac.name, style = MaterialTheme.typography.titleSmall)
-                                    VerifiedCheckBadge(VerificationTier.FACULTY, 15.dp)
-                                }
-                                Text("${fac.designation} · ${fac.department}", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                                Text("Office Hours: ${fac.officeHours} · ${fac.publicationsCount} Publications", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(fac.researchAreas) { area ->
-                                        Surface(shape = RoundedCornerShape(8.dp), color = ext.primarySoft) {
-                                            Text(area, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    if (uiState.facultyMembers.isEmpty()) {
+                        item {
+                            CollTalkEmptyState(
+                                icon = Icons.Outlined.School,
+                                title = "No verified faculty listed yet",
+                                subtitle = "Verified faculty profiles and office hours for your institution will appear here."
+                            )
+                        }
+                    } else {
+                        items(uiState.facultyMembers) { fac ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.8.dp, ext.divider),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(fac.name, style = MaterialTheme.typography.titleSmall)
+                                        VerifiedCheckBadge(VerificationTier.FACULTY, 15.dp)
+                                    }
+                                    Text("${fac.designation} · ${fac.department}", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
+                                    Text("Office Hours: ${fac.officeHours} · ${fac.publicationsCount} Publications", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(fac.researchAreas) { area ->
+                                            Surface(shape = RoundedCornerShape(8.dp), color = ext.primarySoft) {
+                                                Text(area, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -499,7 +578,7 @@ fun CampusModuleScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Text("Confirm Demo Registration")
+                        Text("Confirm Registration")
                     }
                 } else {
                     Surface(shape = RoundedCornerShape(12.dp), color = ext.tealSoft, modifier = Modifier.fillMaxWidth()) {

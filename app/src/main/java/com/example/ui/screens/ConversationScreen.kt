@@ -32,7 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.demo.DemoDataAdapter
 import com.example.data.model.ConversationItem
 import com.example.data.model.UiChatMessage
 import com.example.ui.components.*
@@ -258,33 +257,47 @@ fun ConversationScreen(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Date separator pill
-            item {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ext.chipUnselected
+            if (visibleMessages.isEmpty()) {
+                item {
+                    CollTalkEmptyState(
+                        icon = Icons.Outlined.ChatBubbleOutline,
+                        title = if (searchQuery.isNotBlank()) "No matching messages" else "No messages yet",
+                        subtitle = if (searchQuery.isNotBlank()) {
+                            "No messages in this conversation matched \"$searchQuery\"."
+                        } else {
+                            "Send a message or attach a photo or PDF to begin this conversation."
+                        }
+                    )
+                }
+            } else {
+                // Date separator pill
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "Today",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.textSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ext.chipUnselected
+                        ) {
+                            Text(
+                                text = "Today",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.textSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
-            }
 
-            items(visibleMessages, key = { it.id }) { msg ->
-                MessageBubbleRow(
-                    message = msg,
-                    onLongPress = { selectedMsgForActions = msg },
-                    onOpenProject = onOpenProject,
-                    onOpenOpportunity = onOpenOpportunity
-                )
+                items(visibleMessages, key = { it.id }) { msg ->
+                    MessageBubbleRow(
+                        message = msg,
+                        onLongPress = { selectedMsgForActions = msg },
+                        onOpenProject = onOpenProject,
+                        onOpenOpportunity = onOpenOpportunity
+                    )
+                }
             }
 
             if (conversation.typingIndicator != null) {
@@ -490,16 +503,6 @@ fun ConversationScreen(
                 AttachmentOptionItem(Icons.Outlined.UploadFile, "Upload PDF Document", "Pick a real PDF from device storage") {
                     showAttachmentSheet = false
                     documentPickerLauncher.launch(arrayOf("application/pdf"))
-                }
-                val project = DemoDataAdapter.projects.first()
-                AttachmentOptionItem(Icons.Outlined.Layers, "Share Project: ${project.title}", "Rich Project Marketplace preview card") {
-                    onSendMessage("Shared ${project.title} from Project Marketplace", "project", project.title, project.category, project.id, null)
-                    showAttachmentSheet = false
-                }
-                val opp = DemoDataAdapter.opportunities.first()
-                AttachmentOptionItem(Icons.Outlined.WorkOutline, "Share Opportunity: ${opp.title}", "Rich Career Hub preview card") {
-                    onSendMessage("Check out this opportunity: ${opp.title}", "opportunity", opp.title, "${opp.organization} · ${opp.mode}", opp.id, null)
-                    showAttachmentSheet = false
                 }
                 Spacer(Modifier.height(12.dp))
             }
@@ -782,8 +785,10 @@ private fun MessageBubbleRow(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        if (isProj) onOpenProject(message.attachmentRefId.ifBlank { "proj_terravue" })
-                                        else onOpenOpportunity(message.attachmentRefId.ifBlank { "opp_cv_intern" })
+                                        if (message.attachmentRefId.isNotBlank()) {
+                                            if (isProj) onOpenProject(message.attachmentRefId)
+                                            else onOpenOpportunity(message.attachmentRefId)
+                                        }
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),

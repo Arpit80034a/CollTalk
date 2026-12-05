@@ -223,12 +223,12 @@ fun AuthScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Connected Cloud + Academic Demo",
+                                text = "Live Campus & Academic Collaboration",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Your profile, messages, posts, saves, and Gemini AI Academic Assistant sync live with Firebase. Sample University of Delhi directories and opportunities are clearly marked as demonstration data.",
+                                text = "Your profile, conversations, social posts, saved bookmarks, and AI Academic Assistant sync live with Firebase Cloud.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ext.textSecondary
                             )
@@ -402,13 +402,13 @@ fun OnboardingSetupScreen(
                     enabled = ageConfirmed18Plus,
                     onClick = {
                         onComplete(
-                            fullName.ifBlank { "Student Researcher" },
-                            username.ifBlank { "student.research" },
+                            fullName.trim(),
+                            username.trim().ifBlank { initialProfile.username },
                             selectedRole,
-                            institution.ifBlank { "University of Delhi" },
-                            faculty,
-                            programme,
-                            gradYear,
+                            institution.trim(),
+                            faculty.trim(),
+                            programme.trim(),
+                            gradYear.trim(),
                             selectedInterests.toList()
                         )
                     },
@@ -527,13 +527,13 @@ fun OnboardingSetupScreen(
                 enabled = ageConfirmed18Plus,
                 onClick = {
                     onComplete(
-                        fullName.ifBlank { "Student Researcher" },
-                        username.trim().ifBlank { "student.research" },
+                        fullName.trim(),
+                        username.trim().ifBlank { initialProfile.username },
                         selectedRole,
-                        institution.ifBlank { "University of Delhi" },
-                        faculty,
-                        programme,
-                        gradYear,
+                        institution.trim(),
+                        faculty.trim(),
+                        programme.trim(),
+                        gradYear.trim(),
                         selectedInterests.toList()
                     )
                 },

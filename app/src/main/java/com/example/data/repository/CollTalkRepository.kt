@@ -575,10 +575,10 @@ class CollTalkRepository(
             val now = FieldValue.serverTimestamp()
             val payload = mapOf<String, Any?>(
                 "authorId" to uid,
-                "authorName" to authorName.trim().take(80).ifEmpty { "Student Researcher" },
-                "authorHandle" to authorHandle.trim().take(50).ifEmpty { "student" },
-                "institution" to institution.trim().take(120).ifEmpty { "University of Delhi" },
-                "institutionId" to institutionId.ifBlank { "inst_du" },
+                "authorName" to authorName.trim().take(80).ifEmpty { "CollTalk Member" },
+                "authorHandle" to authorHandle.trim().take(50),
+                "institution" to institution.trim().take(120),
+                "institutionId" to institutionId.trim().take(64),
                 "category" to category.trim().take(40).ifEmpty { "Campus Life" },
                 "caption" to trimmed,
                 "mediaUrl" to mediaUrl?.take(1000)?.takeIf { it.isNotBlank() },
@@ -674,10 +674,10 @@ class CollTalkRepository(
             docPath = "users/$uid"
             val ref = userDocRef(uid)
             val snap = ref.get().await()
-            val safeName = displayName?.trim()?.take(100)?.takeIf { it.isNotBlank() } ?: "Student Researcher"
+            val safeName = displayName?.trim()?.take(100)?.takeIf { it.isNotBlank() } ?: ""
             val baseHandle = ConversationIdFactory.normalizeUsername(
                 email?.substringBefore("@").orEmpty()
-            ).takeIf { it.length >= 3 } ?: "student.${uid.take(6).lowercase()}"
+            ).takeIf { it.length >= 3 } ?: "user.${uid.take(6).lowercase()}"
 
             if (!snap.exists()) {
                 val claimedUsername = reserveUniqueUsername(uid, baseHandle)
@@ -689,19 +689,19 @@ class CollTalkRepository(
                     "role" to "College Student",
                     "requestedRole" to "College Student",
                     "approvedRole" to "Unassigned",
-                    "institution" to "University of Delhi",
-                    "institutionId" to "inst_du",
-                    "requestedInstitutionId" to "inst_du",
+                    "institution" to "",
+                    "institutionId" to "",
+                    "requestedInstitutionId" to "",
                     "verifiedInstitutionId" to "",
-                    "campus" to "North Campus",
-                    "faculty" to "Faculty of Technology",
-                    "department" to "Department of Computer Science & Engineering",
-                    "programme" to "B.Tech CSE",
-                    "graduationYear" to "2028",
-                    "bio" to "Computer Vision | AI | 3D Reconstruction",
-                    "githubUrl" to "https://github.com/$claimedUsername",
-                    "skills" to listOf("Python", "PyTorch", "OpenCV", "C++", "Kotlin"),
-                    "interests" to listOf("Computer Vision", "3D Reconstruction", "Robotics", "AI"),
+                    "campus" to "",
+                    "faculty" to "",
+                    "department" to "",
+                    "programme" to "",
+                    "graduationYear" to "",
+                    "bio" to "",
+                    "githubUrl" to "",
+                    "skills" to emptyList<String>(),
+                    "interests" to emptyList<String>(),
                     "verificationStatus" to "Unverified",
                     "approvedVerificationStatus" to "Unverified",
                     "themeMode" to "system",
@@ -711,25 +711,43 @@ class CollTalkRepository(
                     "hideMessagePreview" to false,
                     "ageConfirmed18Plus" to true,
                     "schoolBridgeApproved" to false,
-                    "tosAccepted" to true,
+                    "tosAccepted" to false,
                     "accountStatus" to "active",
                     "createdAt" to now,
                     "updatedAt" to now
                 )
                 ref.set(privatePayload).await()
-                syncPublicProfileFromMap(uid, safeName, claimedUsername, "University of Delhi", "inst_du", "Faculty of Technology", "Department of Computer Science & Engineering", "B.Tech CSE", "Computer Vision | AI | 3D Reconstruction", "", listOf("Python", "PyTorch", "OpenCV"), listOf("Computer Vision", "Robotics"))
+                syncPublicProfileFromMap(
+                    uid = uid,
+                    displayName = safeName,
+                    username = claimedUsername,
+                    institution = "",
+                    institutionId = "",
+                    faculty = "",
+                    department = "",
+                    programme = "",
+                    bio = "",
+                    profileImageUrl = "",
+                    skills = emptyList(),
+                    interests = emptyList()
+                )
             } else {
-                // Ensure publicProfiles/{uid} also exists for previously created accounts
+                // Idempotent repair: ensure publicProfiles/{uid} exists without overwriting existing user data
                 val pubSnap = publicProfileRef(uid).get().await()
                 if (!pubSnap.exists()) {
                     val existing = snap.toObject(UserProfileDoc::class.java)
                     if (existing != null) {
+                        val ensuredHandle = if (existing.username.length >= 3) {
+                            reserveUniqueUsername(uid, existing.username)
+                        } else {
+                            reserveUniqueUsername(uid, baseHandle)
+                        }
                         syncPublicProfileFromMap(
                             uid = uid,
                             displayName = existing.fullName,
-                            username = existing.username,
+                            username = ensuredHandle,
                             institution = existing.institution,
-                            institutionId = existing.institutionId.ifBlank { "inst_du" },
+                            institutionId = existing.institutionId,
                             faculty = existing.faculty,
                             department = existing.department,
                             programme = existing.programme,
@@ -741,11 +759,88 @@ class CollTalkRepository(
                     }
                 }
             }
+
+            // Idempotently initialize owner-scoped settings subcollections (never overwrite existing preferences)
+            ensureDefaultSettingsExist(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun ensureDefaultSettingsExist(uid: String) {
+        val settingsRef = userDocRef(uid).collection("settings")
+        val now = FieldValue.serverTimestamp()
+
+        val privacyRef = settingsRef.document("privacy")
+        if (!privacyRef.get().await().exists()) {
+            privacyRef.set(
+                mapOf(
+                    "lastSeenVisibility" to "connections",
+                    "profilePhotoVisibility" to "everyone",
+                    "readReceiptsEnabled" to true,
+                    "directMessagePolicy" to "everyone",
+                    "phoneDiscoveryEnabled" to false,
+                    "discoverableByUsername" to true,
+                    "updatedAt" to now
+                )
+            ).await()
+        }
+
+        val notificationsRef = settingsRef.document("notifications")
+        if (!notificationsRef.get().await().exists()) {
+            notificationsRef.set(
+                mapOf(
+                    "directMessages" to true,
+                    "groupMessages" to true,
+                    "officialNotices" to true,
+                    "careerAlerts" to true,
+                    "socialActivity" to true,
+                    "quietHoursEnabled" to false,
+                    "updatedAt" to now
+                )
+            ).await()
+        }
+
+        val preferencesRef = settingsRef.document("preferences")
+        if (!preferencesRef.get().await().exists()) {
+            preferencesRef.set(
+                mapOf(
+                    "themeMode" to "system",
+                    "language" to "en",
+                    "mediaAutoDownloadWifi" to true,
+                    "mediaAutoDownloadCellular" to false,
+                    "updatedAt" to now
+                )
+            ).await()
+        }
+    }
+
+    suspend fun verifyBackendConnection(): Result<BackendHealthSnapshot> {
+        val startMs = System.currentTimeMillis()
+        return try {
+            val uid = requireUserId()
+            val userSnap = userDocRef(uid).get().await()
+            val pubSnap = publicProfileRef(uid).get().await()
+            val privacySnap = userDocRef(uid).collection("settings").document("privacy").get().await()
+            val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            Result.success(
+                BackendHealthSnapshot(
+                    checkedAtMillis = System.currentTimeMillis(),
+                    firestoreReachable = true,
+                    userProfileExists = userSnap.exists(),
+                    publicProfileExists = pubSnap.exists(),
+                    settingsInitialized = privacySnap.exists(),
+                    latencyMs = elapsed,
+                    statusDetail = "Firestore reachable (${elapsed} ms)"
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -835,13 +930,13 @@ class CollTalkRepository(
             ref.set(
                 mapOf<String, Any?>(
                     "uid" to uid,
-                    "displayName" to displayName.trim().take(100).ifEmpty { "Student Researcher" },
+                    "displayName" to displayName.trim().take(100),
                     "username" to cleanHandle,
                     "usernameLower" to cleanHandle.lowercase(),
                     "profileImageUrl" to profileImageUrl.takeIf { it.isNotBlank() },
-                    "institution" to institution.trim().take(120).ifEmpty { "University of Delhi" },
-                    "institutionId" to institutionId.ifBlank { "inst_du" },
-                    "requestedInstitutionId" to institutionId.ifBlank { "inst_du" },
+                    "institution" to institution.trim().take(120),
+                    "institutionId" to institutionId.trim().take(64),
+                    "requestedInstitutionId" to institutionId.trim().take(64),
                     "verifiedInstitutionId" to "",
                     "faculty" to faculty.take(120),
                     "department" to department.take(120),
@@ -859,12 +954,12 @@ class CollTalkRepository(
         } else {
             ref.update(
                 mapOf<String, Any?>(
-                    "displayName" to displayName.trim().take(100).ifEmpty { "Student Researcher" },
+                    "displayName" to displayName.trim().take(100),
                     "username" to cleanHandle,
                     "usernameLower" to cleanHandle.lowercase(),
                     "profileImageUrl" to profileImageUrl.takeIf { it.isNotBlank() },
-                    "institution" to institution.trim().take(120).ifEmpty { "University of Delhi" },
-                    "institutionId" to institutionId.ifBlank { "inst_du" },
+                    "institution" to institution.trim().take(120),
+                    "institutionId" to institutionId.trim().take(64),
                     "faculty" to faculty.take(120),
                     "department" to department.take(120),
                     "programme" to programme.take(120),
@@ -912,11 +1007,11 @@ class CollTalkRepository(
             val reservedHandle = if (cleanUsername != null) reserveUniqueUsername(uid, cleanUsername) else null
 
             val rawUpdates = mutableMapOf<String, Any?>(
-                "fullName" to fullName?.trim()?.take(100)?.takeIf { it.isNotEmpty() },
+                "fullName" to fullName?.trim()?.take(100),
                 "username" to reservedHandle,
                 "role" to role,
                 "requestedRole" to role,
-                "institution" to institution?.trim()?.take(120)?.takeIf { it.isNotEmpty() },
+                "institution" to institution?.trim()?.take(120),
                 "campus" to campus?.trim()?.take(120),
                 "faculty" to faculty?.trim()?.take(120),
                 "department" to department?.trim()?.take(120),
@@ -940,11 +1035,11 @@ class CollTalkRepository(
 
             // Mirror public fields to publicProfiles/{uid}
             val pubUpdates = mutableMapOf<String, Any?>(
-                "displayName" to fullName?.trim()?.take(100)?.takeIf { it.isNotEmpty() },
+                "displayName" to fullName?.trim()?.take(100),
                 "username" to reservedHandle,
                 "usernameLower" to reservedHandle?.lowercase(),
                 "profileImageUrl" to profileImageUrl?.trim()?.take(500),
-                "institution" to institution?.trim()?.take(120)?.takeIf { it.isNotEmpty() },
+                "institution" to institution?.trim()?.take(120),
                 "faculty" to faculty?.trim()?.take(120),
                 "department" to department?.trim()?.take(120),
                 "programme" to programme?.trim()?.take(120),
@@ -1118,7 +1213,7 @@ class CollTalkRepository(
             FcmTokenManager.removeCurrentTokenOnLogout(context)
 
             // Clean up user-owned subcollections before removing profile & Auth account
-            val subcollections = listOf("deviceTokens", "blocks", "conversationIndex", "savedPosts", "records")
+            val subcollections = listOf("deviceTokens", "blocks", "conversationIndex", "savedPosts", "records", "settings")
             for (sub in subcollections) {
                 val snap = userDocRef(uid).collection(sub).limit(250).get().await()
                 if (!snap.isEmpty) {

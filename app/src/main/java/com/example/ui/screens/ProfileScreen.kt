@@ -29,7 +29,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.demo.DemoDataAdapter
 import com.example.data.model.ProjectItem
 import com.example.data.model.RecordTypes
 import com.example.data.model.VerificationTier
@@ -48,6 +47,7 @@ fun ProfileScreen(
     openSettingsInitially: Boolean = false,
     onSettingsConsumed: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
+    onOpenDiagnostics: (() -> Unit)? = null,
     onUpdateProfile: (
         fullName: String,
         username: String,
@@ -92,9 +92,9 @@ fun ProfileScreen(
     }
 
     val tabs = listOf("Posts", "Projects", "Achievements", "About")
-    val projectsCount = DemoDataAdapter.projects.size + 3
-    val contributionsCount = 42 + uiState.sharedPosts.count { it.authorId == uiState.currentUserId } + uiState.sharedConversations.size
-    val connectionsCount = 128
+    val projectsCount = uiState.realProjectsCount
+    val contributionsCount = uiState.realContributionsCount
+    val connectionsCount = uiState.realConnectionsCount
 
     LazyColumn(
         modifier = Modifier
@@ -169,7 +169,9 @@ fun ProfileScreen(
                     .mapNotNull { it.firstOrNull()?.uppercase() }
                     .take(2)
                     .joinToString("")
-                    .ifEmpty { "SR" }
+                    .ifEmpty {
+                        profile.username.firstOrNull()?.uppercase()?.toString() ?: "CT"
+                    }
 
                 Box(
                     modifier = Modifier
@@ -209,22 +211,34 @@ fun ProfileScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = profile.fullName,
+                        text = profile.fullName.ifBlank { "@${profile.username.ifBlank { "member" }}" },
                         style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     )
                     if (profile.verificationStatus == "Verified") {
                         VerifiedCheckBadge(VerificationTier.STUDENT, 15.dp)
                     }
                 }
-                Text(
-                    text = "${profile.role} · ${profile.institution}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.textSecondary
-                )
-                Text(
-                    text = "${profile.programme} · ${profile.department}",
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                val roleInstLine = listOf(
+                    profile.role.takeIf { it.isNotBlank() },
+                    profile.institution.takeIf { it.isNotBlank() }
+                ).filterNotNull().joinToString(" · ")
+                if (roleInstLine.isNotBlank()) {
+                    Text(
+                        text = roleInstLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.textSecondary
+                    )
+                }
+                val progDeptLine = listOf(
+                    profile.programme.takeIf { it.isNotBlank() },
+                    profile.department.takeIf { it.isNotBlank() }
+                ).filterNotNull().joinToString(" · ")
+                if (progDeptLine.isNotBlank()) {
+                    Text(
+                        text = progDeptLine,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
                 if (profile.bio.isNotBlank()) {
                     Text(
                         text = profile.bio,
@@ -332,10 +346,15 @@ fun ProfileScreen(
                         )
                     }
 
-                    // Reputation badges wrapped cleanly
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DemoDataAdapter.reputationBadges.take(2).forEach { badge ->
+                    if (uiState.reputationBadges.isEmpty()) {
+                        Text(
+                            text = "No verified academic badges yet. Publish projects, help peers, and complete institutional verification to build reputation.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.textSecondary
+                        )
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(uiState.reputationBadges) { badge ->
                                 Surface(shape = RoundedCornerShape(14.dp), color = ext.primarySoft) {
                                     Text(
                                         text = badge,
@@ -345,14 +364,6 @@ fun ProfileScreen(
                                     )
                                 }
                             }
-                        }
-                        Surface(shape = RoundedCornerShape(14.dp), color = ext.primarySoft) {
-                            Text(
-                                text = DemoDataAdapter.reputationBadges.last(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                            )
                         }
                     }
                 }
@@ -390,75 +401,98 @@ fun ProfileScreen(
         when (selectedTab) {
             0 -> {
                 val userPosts = uiState.exploreFeed.filter {
-                    it.authorHandle == profile.username || it.authorHandle == "student.research"
+                    profile.username.isNotBlank() && it.authorHandle == profile.username
                 }
-                items(userPosts) { post ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AcademicMediaVisual(
-                            visual = post.visual,
-                            contentDescription = post.caption,
-                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
+                if (userPosts.isEmpty()) {
+                    item {
+                        CollTalkEmptyState(
+                            icon = Icons.Outlined.Article,
+                            title = "No posts yet",
+                            subtitle = "Share your first project update or campus insight from Explore.",
+                            testTag = "profile_posts_empty_state"
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(post.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            Text(post.caption, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("${post.timeAgo} · ${post.likesCount} reactions", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
-                        }
                     }
-                    ThinHairlineDivider(Modifier.padding(horizontal = 16.dp))
+                } else {
+                    items(userPosts) { post ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AcademicMediaVisual(
+                                visual = post.visual,
+                                contentDescription = post.caption,
+                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(post.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(post.caption, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("${post.timeAgo} · ${post.likesCount} reactions", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                            }
+                        }
+                        ThinHairlineDivider(Modifier.padding(horizontal = 16.dp))
+                    }
                 }
             }
 
             1 -> {
-                // 2-Column Projects Portfolio matching mockup (TerraVue + Debris Detection!)
-                item {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        DemoDataAdapter.projects.chunked(2).forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                pair.forEach { proj ->
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable { onOpenProject(proj) }
-                                            .testTag("profile_project_${proj.id}"),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        AcademicMediaVisual(
-                                            visual = proj.visual,
-                                            contentDescription = proj.title,
+                if (uiState.projects.isEmpty()) {
+                    item {
+                        CollTalkEmptyState(
+                            icon = Icons.Outlined.Layers,
+                            title = "No projects yet",
+                            subtitle = "Add your academic projects, research repositories or hackathon builds.",
+                            actionLabel = "Edit Profile",
+                            onAction = { showEditSheet = true },
+                            testTag = "profile_projects_empty_state"
+                        )
+                    }
+                } else {
+                    item {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            uiState.projects.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    pair.forEach { proj ->
+                                        Column(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(1.25f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                        )
-                                        Text(
-                                            text = proj.title,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = proj.subtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = ext.textSecondary,
-                                            maxLines = 1
-                                        )
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { onOpenProject(proj) }
+                                                .testTag("profile_project_${proj.id}"),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            AcademicMediaVisual(
+                                                visual = proj.visual,
+                                                contentDescription = proj.title,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(1.25f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                            )
+                                            Text(
+                                                text = proj.title,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = proj.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ext.textSecondary,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
@@ -466,50 +500,78 @@ fun ProfileScreen(
             }
 
             2 -> {
-                items(DemoDataAdapter.achievements) { (title, tag, desc) ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(title, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            tag,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (tag.startsWith("Verified")) ext.tealAccent else ext.textSecondary
+                if (uiState.achievements.isEmpty()) {
+                    item {
+                        CollTalkEmptyState(
+                            icon = Icons.Outlined.EmojiEvents,
+                            title = "No achievements yet",
+                            subtitle = "Verified academic milestones, hackathon wins, and club leadership badges will appear here.",
+                            testTag = "profile_achievements_empty_state"
                         )
-                        Text(desc, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
                     }
-                    ThinHairlineDivider(Modifier.padding(horizontal = 16.dp))
+                } else {
+                    items(uiState.achievements) { (title, tag, desc) ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(title, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (tag.startsWith("Verified")) ext.tealAccent else ext.textSecondary
+                            )
+                            Text(desc, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
+                        }
+                        ThinHairlineDivider(Modifier.padding(horizontal = 16.dp))
+                    }
                 }
             }
 
             3 -> {
                 item {
+                    val hierarchy = listOf(
+                        profile.institution,
+                        profile.campus,
+                        profile.faculty,
+                        profile.department,
+                        profile.programme,
+                        profile.graduationYear.takeIf { it.isNotBlank() }?.let { "Batch $it" }
+                    ).filterNotNull().filter { it.isNotBlank() }.joinToString(" → ")
+
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("Academic Hierarchy", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "${profile.institution} → ${profile.campus} → ${profile.faculty} → ${profile.department} → ${profile.programme} (Batch ${profile.graduationYear})",
+                            hierarchy.ifBlank { "No academic details added yet. Tap Edit Profile to add your institution and programme." },
                             style = MaterialTheme.typography.bodySmall,
                             color = ext.textSecondary
                         )
                         Text("Technical Skills", style = MaterialTheme.typography.titleSmall)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(profile.skills) { sk ->
-                                Surface(shape = RoundedCornerShape(8.dp), color = ext.primarySoft) {
-                                    Text(sk, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                        if (profile.skills.isEmpty()) {
+                            Text("No skills added yet.", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
+                        } else {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(profile.skills) { sk ->
+                                    Surface(shape = RoundedCornerShape(8.dp), color = ext.primarySoft) {
+                                        Text(sk, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                                    }
                                 }
                             }
                         }
                         Text("Research Interests", style = MaterialTheme.typography.titleSmall)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(profile.interests) { interest ->
-                                Surface(shape = RoundedCornerShape(8.dp), color = ext.chipUnselected) {
-                                    Text(interest, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                        if (profile.interests.isEmpty()) {
+                            Text("No research interests selected yet.", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
+                        } else {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(profile.interests) { interest ->
+                                    Surface(shape = RoundedCornerShape(8.dp), color = ext.chipUnselected) {
+                                        Text(interest, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                                    }
                                 }
                             }
                         }
@@ -574,18 +636,26 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = ext.textSecondary
                 )
-                DemoDataAdapter.reputationDimensions.forEach { dim ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ext.secondaryBackground,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(dim.title, style = MaterialTheme.typography.titleSmall)
-                                Text("+${dim.points} pts", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (uiState.reputationDimensions.isEmpty()) {
+                    Text(
+                        "No reputation points recorded yet. Points are earned strictly from real verified contributions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.textSecondary
+                    )
+                } else {
+                    uiState.reputationDimensions.forEach { dim ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ext.secondaryBackground,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(dim.title, style = MaterialTheme.typography.titleSmall)
+                                    Text("+${dim.points} pts", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Text(dim.description, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
                             }
-                            Text(dim.description, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
                         }
                     }
                 }
@@ -635,7 +705,17 @@ fun ProfileScreen(
                     showSettingsSheet = false
                     showPortalPreviewDialog = true
                 }
-                SettingsRow(Icons.Outlined.CloudDone, "Backend Connectivity Status", "Shared Chats, Feed, Auth, Storage, FCM & Gemini AI wired") {}
+                if (onOpenDiagnostics != null) {
+                    SettingsRow(
+                        icon = Icons.Outlined.BugReport,
+                        title = "Development Diagnostics",
+                        subtitle = "Debug-only Firebase binding & live connectivity check",
+                        testTag = "settings_dev_diagnostics_row"
+                    ) {
+                        showSettingsSheet = false
+                        onOpenDiagnostics()
+                    }
+                }
 
                 ThinHairlineDivider()
 

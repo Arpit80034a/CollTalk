@@ -1,0 +1,1392 @@
+# COLLTALK — MASTER SOFTWARE REQUIREMENTS SPECIFICATION AND PRODUCTION ENGINEERING CONTRACT
+
+## 1. Project information
+
+Product name: CollTalk
+
+Repository:
+https://github.com/Arpit80034a/CollTalk.git
+
+Primary development branch: main
+
+Development environment: Google AI Studio
+
+Cloud build environment: GitHub Actions
+
+Application platform: Native Android
+
+Existing technology stack:
+
+- Kotlin
+- Jetpack Compose
+- Material 3
+- Gradle
+- Firebase Authentication
+- Cloud Firestore
+- Firebase Cloud Storage
+- Firebase Cloud Messaging
+- Firebase Cloud Functions
+- Firebase AI Logic
+
+Google Play developer account email:
+thebrilliantidiot1817@gmail.com
+
+A Google Play developer account already exists, according to the application owner. Do not instruct me to create another developer account unnecessarily. Verify the existing account's application registration, account verification and production access status when preparing the release.
+
+Do not embed my developer email into public-facing content or application configuration without a legitimate purpose and my approval.
+
+## 2. Current problem statement
+
+The current CollTalk APK has been downloaded and installed on a physical Android smartphone.
+
+The application opens successfully and displays the existing interface.
+
+However, the application is not yet functioning as a genuine social networking platform.
+
+Observed shortcomings include:
+
+- Demonstration conversations are displayed automatically.
+- Demonstration posts appear in Explore.
+- Demonstration institutional notices are displayed.
+- Demonstration internships and opportunities appear in Career Hub.
+- User accounts do not appear to be properly interconnected.
+- Real user discovery is insufficient.
+- New accounts cannot reliably discover existing users.
+- Real social connections are missing or incomplete.
+- Cross-device messaging has not been established.
+- Message delivery and read indicators are not reliable.
+- Phone number authentication is missing.
+- Contact discovery is missing.
+- Camera integration is unavailable or incomplete.
+- Voice message recording is unavailable.
+- Social media uploads are incomplete.
+- Profile functionality and visual design are inadequate.
+- Database synchronization is unreliable or unverified.
+- Multiple interface elements do not perform meaningful actions.
+
+The attached screenshots represent the current installed application.
+
+Use them as evidence of existing design and implementation.
+
+Do not treat screenshots as evidence that backend functionality works.
+
+## 3. Primary objective
+
+Transform the existing CollTalk prototype into a complete, persistent, secure, multi-user academic social networking application.
+
+The final application must provide real communication between independent users, persistent data, social networking, user-generated content, institutional communities and professional collaboration.
+
+Every user must have an independent account.
+
+Every user's data must originate from real authorized backend records.
+
+Every primary interaction must perform its intended operation.
+
+The application must work between smartphones connected to different networks.
+
+The application must not require my computer or Google AI Studio session to remain running.
+
+The final application must be suitable for public distribution through Google Play.
+
+Marketing, promotion and public launch must occur only after the engineering acceptance criteria have been satisfied.
+
+## 4. Mandatory development principles
+
+Do not recreate the application from scratch.
+
+Do not change the programming language or frontend framework unnecessarily.
+
+Preserve the existing CollTalk branding, CT logo, visual identity and five-section navigation.
+
+Preserve the existing themes:
+
+- System Default
+- Light Mode
+- Dark Mode
+
+Preserve the intended feature names.
+
+Replace mock implementations with real functionality.
+
+Never display simulated successful operations as actual successful backend transactions.
+
+Never mark an interface as complete merely because it renders correctly.
+
+Never mark a feature as complete because a button exists.
+
+Never mark a database integration as complete merely because a Firebase dependency exists.
+
+Never mark deployment as complete unless the corresponding backend resources are deployed and verified.
+
+Never mark messages as delivered or read without the appropriate acknowledgement.
+
+Never fabricate users, verification badges, social connections, internship opportunities, university announcements or profile statistics.
+
+Every implementation phase must include:
+
+- Requirements.
+- Data model.
+- Security rules.
+- Backend logic.
+- Android implementation.
+- Error handling.
+- Automated tests.
+- Actual build verification.
+- Manual acceptance tests.
+- Documentation.
+- Migration requirements.
+- Integration checks.
+
+## 5. Software Requirements Specification documentation
+
+Create and maintain the following files:
+
+docs/SRS.md
+
+docs/SYSTEM_ARCHITECTURE.md
+
+docs/DATABASE_SCHEMA.md
+
+docs/API_CONTRACTS.md
+
+docs/AUTHENTICATION.md
+
+docs/MESSAGING_PROTOCOL.md
+
+docs/MEDIA_ARCHITECTURE.md
+
+docs/SOCIAL_GRAPH.md
+
+docs/SECURITY_MODEL.md
+
+docs/FEATURE_REGISTRY.md
+
+docs/REQUIREMENTS_TRACEABILITY.md
+
+docs/TEST_PLAN.md
+
+docs/DATA_RETENTION.md
+
+docs/DEPLOYMENT_GUIDE.md
+
+docs/PLAY_STORE_RELEASE.md
+
+Update the existing:
+
+PRODUCTION_READINESS.md
+
+DEVICE_TEST_REPORT.md
+
+SECURITY_AUDIT.md
+
+CHANGELOG.md
+
+The SRS must use uniquely identified functional and non-functional requirements.
+
+Example:
+
+FR-AUTH-001 — Register using phone number.
+
+FR-AUTH-002 — Sign in using Google.
+
+FR-CHAT-001 — Create direct conversation.
+
+FR-CHAT-002 — Send text message.
+
+FR-CHAT-003 — Receive message on a separate device.
+
+FR-CHAT-004 — Record recipient delivery acknowledgement.
+
+FR-CHAT-005 — Record recipient read acknowledgement.
+
+FR-SOCIAL-001 — Create image post.
+
+FR-SOCIAL-002 — View another user's authorized post.
+
+NFR-SEC-001 — Prevent unauthorized access to private conversations.
+
+Each requirement must be linked to:
+
+- Implementation files.
+- Database entities.
+- Security requirements.
+- Automated test cases.
+- Manual acceptance test cases.
+- Current implementation status.
+
+## 6. Authoritative application architecture
+
+Retain the native Android application.
+
+Use a modular architecture with clear separation between:
+
+1. Presentation layer.
+2. Domain and business logic layer.
+3. Data access layer.
+4. Authentication and session layer.
+5. Backend services.
+6. Local persistence and offline synchronization.
+7. Security and authorization.
+8. Background processing.
+9. Monitoring and analytics.
+
+Recommended Android architecture:
+
+Jetpack Compose screens
+→ ViewModels
+→ Domain use cases
+→ Repository interfaces
+→ Firebase implementations
+→ Authoritative cloud services
+
+Use Kotlin Coroutines and Flow or StateFlow.
+
+Use lifecycle-aware collection.
+
+Use structured concurrency.
+
+Remove listeners when no longer needed.
+
+Use dependency injection through the existing architecture or a suitable consistent solution.
+
+Use DataStore for preferences.
+
+Use Room or an appropriate existing persistence mechanism where durable local queues, cached records or upload drafts require it.
+
+Do not create separate inconsistent databases for each screen.
+
+## 7. Environments
+
+Create clearly isolated environments.
+
+Development:
+
+- Firebase Emulator Suite.
+- Synthetic data.
+- Local automated tests.
+- Development-only demonstrations.
+
+Staging:
+
+- Real cloud Firebase project.
+- Private test accounts.
+- Real Android APK testing.
+- Controlled notification and storage usage.
+
+Production:
+
+- Dedicated production configuration.
+- Real user accounts.
+- Production security rules.
+- No demonstration data.
+- Production monitoring.
+- Appropriate billing and abuse controls.
+
+Use build variants or product flavors where appropriate.
+
+Recommended:
+
+devDebug
+
+stagingDebug
+
+productionRelease
+
+Ensure production and staging use separate configuration and credentials.
+
+Do not allow a debug build accidentally to modify production data.
+
+## 8. Canonical user identity
+
+Use Firebase Authentication UID as the single canonical user identifier.
+
+Do not create separate user identities based on:
+
+- Email address.
+- Phone number.
+- Username.
+- Display name.
+- Local database identifier.
+
+A user may authenticate using multiple linked providers, but all linked providers should correspond to the same canonical UID.
+
+Every shared database record must reference canonical UIDs.
+
+## 9. Global data model conventions
+
+Use consistent field names and data types throughout the project.
+
+All authoritative records should have:
+
+- id, where needed in the document representation.
+- createdAt: server timestamp.
+- updatedAt: server timestamp.
+- schemaVersion: integer, where appropriate.
+- status: validated enumeration, where appropriate.
+- createdBy: authenticated or trusted actor UID, where appropriate.
+
+Use server-generated timestamps for authoritative events.
+
+Use UTC timestamps in storage.
+
+Convert timestamps into local time only for display.
+
+Use UUIDs or supported automatically generated document identifiers.
+
+Use idempotency keys for retryable mutations.
+
+Do not place sensitive information in document identifiers.
+
+Do not store continuously growing lists of messages, followers, comments or memberships inside a single Firestore document.
+
+Use subcollections or relationship collections.
+
+Implement pagination.
+
+Define ownership, read permissions and mutation permissions for every entity.
+
+## 10. Canonical database schema
+
+The following schema is the proposed shared contract.
+
+Inspect the existing schema first.
+
+Preserve compatible existing collections.
+
+If existing collection names or structures differ, document an explicit migration rather than silently creating duplicate sources of truth.
+
+### A. Private user accounts
+
+users/{uid}
+
+Fields:
+
+- uid: String
+- email: String or null
+- phoneNumber: String or null
+- emailVerified: Boolean
+- phoneVerified: Boolean
+- accountStatus: Enum
+- onboardingCompleted: Boolean
+- ageEligibilityStatus: Enum
+- requestedInstitutionId: String or null
+- createdAt: Timestamp
+- updatedAt: Timestamp
+- lastLoginAt: Timestamp
+- schemaVersion: Integer
+
+Account status:
+
+- active
+- restricted
+- suspended
+- deletionPending
+- deleted
+
+Access:
+
+The authenticated owner can read permitted private account fields.
+
+Sensitive fields must be controlled through trusted operations.
+
+Other ordinary users cannot access this document.
+
+### B. Public user profiles
+
+publicProfiles/{uid}
+
+Fields:
+
+- uid: String
+- username: String
+- normalizedUsername: String
+- displayName: String
+- bio: String
+- avatarMediaId: String or null
+- coverMediaId: String or null
+- displayInstitutionId: String or null
+- departmentId: String or null
+- programmeId: String or null
+- graduationYear: Integer or null
+- publicSkills: List
+- publicInterests: List
+- approvedRoleBadges: List
+- discoverable: Boolean
+- profileVisibility: Enum
+- messagingPreference: Enum
+- createdAt: Timestamp
+- updatedAt: Timestamp
+
+Never include private email addresses, phone numbers or verification documents.
+
+Public profiles must remain subject to privacy, blocking and account status restrictions.
+
+### C. Usernames
+
+usernames/{normalizedUsername}
+
+Fields:
+
+- uid
+- normalizedUsername
+- reservedAt
+- status
+
+Use trusted transactional username reservation.
+
+One active username per account unless an approved migration is in progress.
+
+### D. User settings
+
+users/{uid}/settings/privacy
+
+users/{uid}/settings/notifications
+
+users/{uid}/settings/preferences
+
+Store:
+
+- Profile visibility.
+- Phone discovery permission.
+- Contact discovery permission.
+- Read receipts preference.
+- Last seen visibility.
+- Online status visibility.
+- Message request preference.
+- Story audience.
+- Notification preferences.
+- Content preferences.
+
+Theme and purely device-local preferences may remain in DataStore.
+
+### E. Device registrations
+
+users/{uid}/devices/{deviceId}
+
+Fields:
+
+- deviceId
+- fcmToken
+- platform
+- appVersion
+- lastActiveAt
+- notificationsEnabled
+- tokenUpdatedAt
+
+Do not expose device registration tokens to unrelated users.
+
+### F. Contact discovery
+
+Use a restricted backend-owned phone lookup index.
+
+Do not expose it through public Firestore queries.
+
+Use verified normalized E.164 phone numbers.
+
+If using server-keyed HMAC indexing, retain the key only in the trusted backend.
+
+Plain hashes of phone numbers are insufficient because phone number search spaces can be enumerated.
+
+Contact matching must require consent, authentication, rate limiting and appropriate discoverability settings.
+
+Avoid retaining uploaded address books.
+
+### G. Social graph
+
+follows/{edgeId}
+
+Fields:
+
+- followerUid
+- followingUid
+- status
+- createdAt
+- updatedAt
+
+Status:
+
+- requested
+- accepted
+- rejected
+
+connections/{connectionId}
+
+Fields:
+
+- userAUid
+- userBUid
+- requestedBy
+- status
+- createdAt
+- updatedAt
+
+Status:
+
+- pending
+- accepted
+- declined
+- removed
+
+blocks/{blockId}
+
+Fields:
+
+- blockerUid
+- blockedUid
+- createdAt
+
+Use canonical relationship identifiers or equivalent unique transactional constraints.
+
+Prevent duplicate relationships.
+
+Maintain queryable user-specific indexes where required.
+
+A follow relationship is not the same as an accepted connection.
+
+### H. Conversations
+
+conversations/{conversationId}
+
+Fields:
+
+- conversationId
+- conversationType
+- createdBy
+- title
+- avatarMediaId
+- institutionId
+- communityId
+- status
+- lastMessageId
+- lastMessageAt
+- createdAt
+- updatedAt
+
+Conversation type:
+
+- direct
+- group
+- channel
+- community
+
+For direct conversations, enforce exactly two intended participants and prevent duplicate active conversations between the same pair.
+
+### I. Conversation members
+
+conversations/{conversationId}/members/{uid}
+
+Fields:
+
+- uid
+- role
+- membershipStatus
+- joinedAt
+- removedAt
+- lastReadCursor
+- lastDeliveredCursor
+- notificationMode
+- updatedAt
+
+Roles:
+
+- owner
+- admin
+- moderator
+- publisher
+- member
+- subscriber
+
+Membership status:
+
+- invited
+- requested
+- active
+- removed
+- left
+- banned
+
+Use active membership documents as the authoritative authorization source.
+
+### J. User chat list
+
+users/{uid}/conversationIndex/{conversationId}
+
+Fields:
+
+- conversationId
+- conversationType
+- lastMessagePreview
+- lastMessageAt
+- unreadCount
+- pinned
+- archived
+- muted
+- folderIds
+- membershipStatus
+
+Maintain the index through trusted and consistent operations.
+
+Do not allow removed members to continue receiving message previews.
+
+### K. Messages
+
+conversations/{conversationId}/messages/{messageId}
+
+Fields:
+
+- messageId
+- clientMessageId
+- conversationId
+- senderUid
+- messageType
+- text
+- mediaIds
+- replyToMessageId
+- forwardedReference
+- sequence or stable ordering key
+- createdAt
+- editedAt
+- deletedAt
+- moderationStatus
+- schemaVersion
+
+Message types:
+
+- text
+- image
+- video
+- audio
+- document
+- contact
+- link
+- poll
+- event
+- opportunity
+- project
+- system
+
+Do not store senderUid as a client-trusted arbitrary identifier.
+
+Validate message type and content.
+
+Use message pagination.
+
+### L. Message receipts
+
+Use a scalable receipt model based on recipient acknowledgements and read/delivery cursors.
+
+Where per-message receipts are necessary:
+
+conversations/{conversationId}/messages/{messageId}/receipts/{recipientUid}
+
+Fields:
+
+- recipientUid
+- deliveredAt
+- readAt
+- updatedAt
+
+For high-volume groups and channels, use per-member cursor-based or aggregate receipt representations to avoid excessive write amplification.
+
+Never allow a sender to write another recipient's receipt.
+
+### M. Message reactions
+
+conversations/{conversationId}/messages/{messageId}/reactions/{uid}
+
+Fields:
+
+- uid
+- emoji
+- createdAt
+- updatedAt
+
+Only the reacting user or an appropriately authorized moderation process may modify their reaction.
+
+### N. Media records
+
+media/{mediaId}
+
+Fields:
+
+- mediaId
+- ownerUid
+- storagePath
+- mediaType
+- mimeType
+- sizeBytes
+- width
+- height
+- durationMillis
+- thumbnailPath
+- uploadStatus
+- processingStatus
+- moderationStatus
+- accessScope
+- parentEntityId
+- createdAt
+- updatedAt
+
+Upload statuses:
+
+- pending
+- uploading
+- uploaded
+- processing
+- ready
+- failed
+- deleted
+
+A media record is not ready merely because a local file was selected.
+
+### O. Posts
+
+posts/{postId}
+
+Fields:
+
+- postId
+- authorUid
+- contentType
+- caption
+- mediaIds
+- visibility
+- institutionId
+- communityId
+- categoryIds
+- moderationStatus
+- createdAt
+- updatedAt
+- publishedAt
+- reactionCount
+- commentCount
+- shareCount
+
+Post types:
+
+- text
+- image
+- carousel
+- video
+- question
+- poll
+- projectShowcase
+- achievement
+- researchUpdate
+
+Visibility:
+
+- public
+- followers
+- connections
+- institution
+- community
+- private
+
+If a visibility mode cannot be enforced correctly, disable it until implemented.
+
+### P. Comments
+
+posts/{postId}/comments/{commentId}
+
+Fields:
+
+- commentId
+- authorUid
+- text
+- parentCommentId
+- createdAt
+- updatedAt
+- moderationStatus
+
+### Q. Post reactions
+
+posts/{postId}/reactions/{uid}
+
+Fields:
+
+- uid
+- reactionType
+- createdAt
+- updatedAt
+
+Aggregate counts must not be arbitrary client-controlled values.
+
+### R. Saved content
+
+users/{uid}/savedContent/{savedId}
+
+Fields:
+
+- targetType
+- targetId
+- createdAt
+
+### S. Stories
+
+stories/{storyId}
+
+Fields:
+
+- storyId
+- authorUid
+- mediaId
+- caption
+- audience
+- createdAt
+- expiresAt
+- moderationStatus
+
+stories/{storyId}/viewers/{uid}
+
+Store actual viewer records subject to privacy settings.
+
+Enforce expiration in authorization and display logic.
+
+Database TTL cleanup alone does not guarantee immediate removal at expiry time.
+
+### T. Social feed
+
+Use an authorization-aware feed architecture.
+
+Possible structures:
+
+users/{uid}/feed/{feedItemId}
+
+Or a trusted paginated feed API.
+
+Feed references must point to authoritative posts.
+
+Recheck visibility, blocking and deletion when returning content.
+
+Do not rely on Firestore security rules to filter unauthorized query results automatically.
+
+Design the feed to handle pagination, content updates and revocation efficiently.
+
+### U. Institutions
+
+institutions/{institutionId}
+
+Fields:
+
+- institutionId
+- officialName
+- normalizedName
+- country
+- region
+- publicWebsite
+- approvedEmailDomains
+- logoMediaId
+- institutionStatus
+- verifiedAt
+- createdAt
+
+Subcollections:
+
+campuses
+
+faculties
+
+departments
+
+programmes
+
+batches
+
+### V. Verified institution membership
+
+institutions/{institutionId}/members/{uid}
+
+Fields:
+
+- uid
+- approvedInstitutionRole
+- departmentId
+- programmeId
+- batchId
+- verificationStatus
+- verifiedAt
+- verifiedBy
+- membershipStatus
+
+This record must be controlled through authorized operations.
+
+A profile's self-selected institution must not grant institutional permissions.
+
+### W. Verification requests
+
+verificationRequests/{requestId}
+
+Fields:
+
+- requestId
+- requesterUid
+- institutionId
+- requestedRole
+- verificationMethod
+- protectedEvidenceReferences
+- status
+- submittedAt
+- reviewedAt
+- reviewedBy
+- reviewReason
+
+Verification documents must remain private.
+
+### X. Communities
+
+communities/{communityId}
+
+communities/{communityId}/members/{uid}
+
+communities/{communityId}/channels/{channelId}
+
+communities/{communityId}/joinRequests/{requestId}
+
+Fields must support:
+
+- Ownership.
+- Approved administrator roles.
+- Institution association.
+- Visibility.
+- Membership eligibility.
+- Community rules.
+- Moderation.
+- Discussion spaces.
+- Official channels.
+- Events.
+- Shared resources.
+
+### Y. Official announcements
+
+officialAnnouncements/{announcementId}
+
+Fields:
+
+- announcementId
+- institutionId
+- publisherUid
+- publisherRole
+- title
+- body
+- category
+- audience
+- attachmentMediaIds
+- publicationStatus
+- createdAt
+- publishedAt
+- expiresAt
+
+Only an authorized publisher for the specific institution may publish.
+
+### Z. Academic and career entities
+
+Create consistent schemas for:
+
+clubs/{clubId}
+
+clubs/{clubId}/members/{uid}
+
+events/{eventId}
+
+events/{eventId}/registrations/{uid}
+
+academicResources/{resourceId}
+
+opportunities/{opportunityId}
+
+opportunities/{opportunityId}/applications/{applicationId}
+
+placementDrives/{driveId}
+
+placementDrives/{driveId}/applications/{applicationId}
+
+projects/{projectId}
+
+projects/{projectId}/members/{uid}
+
+projects/{projectId}/applications/{applicationId}
+
+projects/{projectId}/milestones/{milestoneId}
+
+mentorshipRequests/{requestId}
+
+mentorshipSessions/{sessionId}
+
+organizations/{organizationId}
+
+sponsors/{sponsorId}
+
+sponsorshipProposals/{proposalId}
+
+achievements/{achievementId}
+
+reputationEvents/{eventId}
+
+anonymousQuestions/{questionId}
+
+Each workflow must define:
+
+- Owner.
+- Authorized participants.
+- Read audience.
+- Allowed state transitions.
+- Server-controlled fields.
+- Creation and modification permissions.
+- Deletion and retention policies.
+- Notification events.
+- Required indexes.
+- Acceptance tests.
+
+### AA. Notifications
+
+users/{uid}/notifications/{notificationId}
+
+Fields:
+
+- notificationId
+- recipientUid
+- actorUid
+- eventType
+- targetType
+- targetId
+- title
+- body
+- readAt
+- createdAt
+
+Use trusted backend notification generation.
+
+### AB. Reports and moderation
+
+reports/{reportId}
+
+moderationActions/{actionId}
+
+accountRestrictions/{restrictionId}
+
+auditLogs/{auditId}
+
+Restrict these records to authorized moderation workflows.
+
+Avoid exposing reporter identities.
+
+### AC. Backend reliability
+
+backendEvents/{eventId}
+
+idempotencyRecords/{requestId}
+
+backgroundJobs/{jobId}
+
+deletionRequests/{requestId}
+
+Use these only as appropriate for trusted backend operations.
+
+Do not allow ordinary users to read or modify global operational records.
+
+## 11. Shared backend API contract
+
+Define the following logical operations.
+
+Implement them using Firebase callable functions, authorized direct Firestore operations or another documented supported approach.
+
+Authentication and accounts:
+
+- initializeAccount
+- updateProfile
+- reserveUsername
+- changeUsername
+- discoverUser
+- matchContacts
+- updatePrivacy
+- registerDevice
+- revokeDevice
+- requestAccountDeletion
+
+Messaging:
+
+- createDirectConversation
+- createGroup
+- createChannel
+- inviteMember
+- approveJoinRequest
+- removeMember
+- sendMessage
+- acknowledgeDelivery
+- acknowledgeRead
+- editMessage
+- deleteMessage
+- reactToMessage
+- updateConversationPreferences
+
+Media:
+
+- initializeMediaUpload
+- finalizeMediaUpload
+- authorizeMediaAccess
+- cancelUpload
+- deleteMedia
+
+Social:
+
+- requestConnection
+- respondToConnection
+- followUser
+- unfollowUser
+- blockUser
+- unblockUser
+- createPost
+- publishPost
+- updatePost
+- deletePost
+- getFeed
+- searchContent
+- createComment
+- reactToPost
+- createStory
+- reportContent
+
+Institutional:
+
+- requestInstitutionVerification
+- approveVerification
+- revokeVerification
+- createOfficialAnnouncement
+- publishAnnouncement
+- createCommunity
+- requestCommunityMembership
+- createEvent
+- registerForEvent
+
+Career:
+
+- publishOpportunity
+- applyForOpportunity
+- createProject
+- applyForProject
+- respondToProjectApplication
+- requestMentorship
+- respondToMentorship
+- submitSponsorshipProposal
+
+For every API operation, document:
+
+- Operation name.
+- Request fields.
+- Response fields.
+- Authentication requirements.
+- Required permissions.
+- Validation rules.
+- Idempotency behaviour.
+- Possible error codes.
+- Side effects.
+- Database changes.
+- Notification effects.
+- Automated tests.
+
+Never trust a client-provided role, verification status or ownership claim.
+
+## 12. Common error handling contract
+
+Use consistent application errors.
+
+Examples:
+
+- AUTH_REQUIRED
+- PERMISSION_DENIED
+- USER_NOT_FOUND
+- INVALID_INPUT
+- USER_BLOCKED
+- RESOURCE_NOT_FOUND
+- ALREADY_EXISTS
+- RATE_LIMITED
+- NETWORK_UNAVAILABLE
+- UPLOAD_FAILED
+- MEDIA_PROCESSING_FAILED
+- SESSION_EXPIRED
+- ACCOUNT_RESTRICTED
+- FEATURE_UNAVAILABLE
+- INTERNAL_ERROR
+
+Map errors into understandable user-facing messages.
+
+Do not show raw stack traces or private backend configuration to ordinary users.
+
+Do not silently replace failed queries with demonstration content.
+
+## 13. Fresh user experience
+
+A newly registered account must start with genuine initial data.
+
+Default personal conversations: zero.
+
+Default personal messages: zero.
+
+Default authored posts: zero.
+
+Default projects: zero.
+
+Default contributions: zero.
+
+Default connections: zero.
+
+Default saved content: zero.
+
+Default unread notifications: zero, except genuinely generated onboarding notifications.
+
+Default reputation badges: none unless genuinely earned.
+
+Default verification: unverified until approved.
+
+The user may discover existing real public content and eligible communities.
+
+A new account does not necessarily require the global Explore feed to be empty if authentic public content exists.
+
+However, fictional conversations, profile statistics and opportunities must never be inserted to make the application appear populated.
+
+Use meaningful empty states:
+
+Chats:
+
+"No conversations yet. Find people or start a new chat."
+
+Explore:
+
+"No posts available yet. Create your first post or discover people."
+
+Campus:
+
+"Select and verify your institution to discover your campus."
+
+Career Hub:
+
+"No matching opportunities yet. Explore available listings."
+
+Profile:
+
+"Build your academic profile by adding skills, projects and achievements."
+
+Do not automatically join users to official groups without the defined membership policy.
+
+## 14. Non-functional requirements
+
+NFR-PERF-001:
+
+Use paginated queries and lazy-loading interfaces.
+
+NFR-PERF-002:
+
+Define and measure startup performance on representative Android devices.
+
+NFR-PERF-003:
+
+Target responsive local interaction and timely real-time updates under documented test network conditions.
+
+NFR-REL-001:
+
+Prevent duplicate messages during retries.
+
+NFR-REL-002:
+
+Handle temporary network loss without losing locally acknowledged drafts or queued operations.
+
+NFR-REL-003:
+
+Recover safely after interrupted uploads.
+
+NFR-SEC-001:
+
+Enforce authorization in trusted backend operations and security rules.
+
+NFR-SEC-002:
+
+Prevent cross-account and cross-institution data leakage.
+
+NFR-SEC-003:
+
+Never embed service-account private keys or private AI credentials in the Android application.
+
+NFR-PRIV-001:
+
+Collect only data required for enabled functionality.
+
+NFR-PRIV-002:
+
+Obtain appropriate permission and consent for contact discovery, microphone, camera and media access.
+
+NFR-UX-001:
+
+Maintain consistent System Default, Light and Dark themes.
+
+NFR-UX-002:
+
+Every actionable UI element must perform its intended operation or clearly indicate unavailability.
+
+NFR-ACC-001:
+
+Support readable typography, accessible touch targets, screen-reader labels and appropriate contrast.
+
+NFR-MAINT-001:
+
+Maintain requirements traceability and modular source structure.
+
+NFR-SCALE-001:
+
+Avoid unbounded Firestore documents, unbounded listeners and unnecessarily expensive global queries.
+
+NFR-OPS-001:
+
+Implement monitoring, cost controls, backup and recovery procedures.
+
+NFR-TEST-001:
+
+Every critical release requirement must have automated and physical-device acceptance coverage.
+
+Performance targets must be measured rather than presented as already achieved.
+
+## 15. Development completion gates
+
+Each development phase must satisfy the following before it is considered complete:
+
+Gate A: Requirements approved and documented.
+
+Gate B: Data schema and API contract established.
+
+Gate C: Backend functionality implemented.
+
+Gate D: Security rules and authorization implemented.
+
+Gate E: Android screens connected to actual backend state.
+
+Gate F: Automated tests executed.
+
+Gate G: Cloud APK build successful.
+
+Gate H: Physical-device tests completed where applicable.
+
+Gate I: Documentation and checklist updated.
+
+Do not advance to a dependent phase if the preceding phase's critical interfaces are undefined or broken.
+
+## 16. Final instruction
+
+Create the permanent SRS and architecture documentation first.
+
+Audit the actual existing repository.
+
+Reconcile the proposed schema with the existing implementation.
+
+Identify necessary migrations.
+
+Do not delete existing user data blindly.
+
+Do not begin with additional visual redesign.
+
+Do not attempt to implement the entire social networking ecosystem in one uncontrolled code-generation operation.
+
+The following implementation prompts will be supplied sequentially.
+
+All subsequent implementation must follow this common SRS, database schema, API contract and security architecture.
+
+The final objective is a fully functional CollTalk platform, not another demonstration application.

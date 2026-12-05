@@ -7,6 +7,12 @@ enum class DataOrigin {
     DEMO_DATA
 }
 
+/** Static production navigation taxonomy (non-demo UI labels). */
+object CollTalkTaxonomy {
+    val defaultFolders = listOf("All", "Unread", "Personal", "Campus", "Communities", "Channels")
+    val exploreCategories = listOf("For You", "My Campus", "Projects", "Research", "Clubs", "Events", "Achievements")
+}
+
 enum class MainTab(val label: String) {
     CHATS("Chats"),
     EXPLORE("Explore"),
@@ -63,7 +69,7 @@ data class ConversationItem(
     val typingIndicator: String? = null,
     val pinnedMessage: String? = null,
     val folderTags: List<String> = emptyList(),
-    val origin: DataOrigin = DataOrigin.DEMO_DATA
+    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD
 )
 
 data class UiChatMessage(
@@ -82,7 +88,7 @@ data class UiChatMessage(
     val attachmentRefId: String = "",
     val replyToText: String = "",
     val reaction: String = "",
-    val origin: DataOrigin = DataOrigin.DEMO_DATA
+    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD
 )
 
 data class ExploreItem(
@@ -102,7 +108,7 @@ data class ExploreItem(
     val skills: List<String> = emptyList(),
     val linkedProjectId: String? = null,
     val linkedEventId: String? = null,
-    val origin: DataOrigin = DataOrigin.DEMO_DATA
+    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD
 )
 
 data class StoryItem(
@@ -201,7 +207,7 @@ data class AnonymousQuestionItem(
     val timeAgo: String,
     val answers: List<Pair<String, String>>,
     val helpfulCount: Int,
-    val origin: DataOrigin = DataOrigin.DEMO_DATA
+    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD
 )
 
 data class UniversityBridgeItem(

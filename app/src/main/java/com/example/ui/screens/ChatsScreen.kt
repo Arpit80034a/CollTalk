@@ -283,34 +283,18 @@ fun ChatsScreen(
 
                 if (activeChats.isEmpty()) {
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(40.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.MarkChatRead,
-                                    contentDescription = null,
-                                    tint = ext.textSecondary,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Text(
-                                    text = "No conversations in $selectedFolder",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Start a new message or switch chat folders.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ext.textSecondary
-                                )
-                            }
-                        }
+                        CollTalkEmptyState(
+                            icon = Icons.Outlined.Forum,
+                            title = if (selectedFolder == "All") "No conversations yet" else "No conversations in $selectedFolder",
+                            subtitle = if (selectedFolder == "All") {
+                                "Start a chat with classmates, research teams or campus communities."
+                            } else {
+                                "Switch folders or start a new conversation."
+                            },
+                            actionLabel = "Start Chat",
+                            onAction = { showComposeSheet = true },
+                            testTag = "chats_empty_state"
+                        )
                     }
                 } else {
                     items(activeChats, key = { it.id }) { chat ->
@@ -321,24 +305,6 @@ fun ChatsScreen(
                             onLongClick = { actionTargetChat = chat }
                         )
                         ThinHairlineDivider(modifier = Modifier.padding(start = 76.dp))
-                    }
-                }
-
-                // Clear distinction between live cloud messages & demo campus conversations
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Messages you send sync to Cloud Firestore",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.textSecondary
-                        )
-                        DataOriginBadge(origin = DataOrigin.CONNECTED_CLOUD)
                     }
                 }
             }
@@ -637,7 +603,7 @@ private fun CompactChatRow(
             avatarTag = conversation.avatarTag,
             tintBgHex = conversation.avatarColorHex,
             size = 48.dp,
-            showOnlineDot = conversation.kind == ChatKind.PERSONAL && !conversation.archived
+            showOnlineDot = false
         )
 
         Column(

@@ -24,7 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.demo.DemoDataAdapter
+import com.example.data.model.CollTalkTaxonomy
 import com.example.data.model.ExploreItem
 import com.example.data.model.StoryItem
 import com.example.ui.components.*
@@ -53,12 +53,14 @@ fun ExploreScreen(
     var activeStory by remember { mutableStateOf<StoryItem?>(null) }
     var showCreatePostSheet by remember { mutableStateOf(false) }
 
-    val filteredItems = remember(uiState.exploreFeed, selectedCategory) {
+    val filteredItems = remember(uiState.exploreFeed, selectedCategory, uiState.profile.institution) {
         if (selectedCategory == "For You") uiState.exploreFeed
         else uiState.exploreFeed.filter {
             it.category.equals(selectedCategory, ignoreCase = true) ||
-                (selectedCategory == "My Campus" && it.institution.contains("Delhi", ignoreCase = true))
-        }.ifEmpty { uiState.exploreFeed }
+                (selectedCategory == "My Campus" &&
+                    uiState.profile.institution.isNotBlank() &&
+                    it.institution.contains(uiState.profile.institution, ignoreCase = true))
+        }
     }
 
     Column(
@@ -122,7 +124,7 @@ fun ExploreScreen(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(DemoDataAdapter.exploreCategories) { category ->
+            items(CollTalkTaxonomy.exploreCategories) { category ->
                 CollTalkFilterChip(
                     label = category,
                     selected = selectedCategory == category,
@@ -169,7 +171,21 @@ fun ExploreScreen(
             }
         }
 
-        if (isGridMode) {
+        if (filteredItems.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CollTalkEmptyState(
+                    icon = Icons.Outlined.Explore,
+                    title = "Nothing to explore yet",
+                    subtitle = "Follow peers, join campus communities or share your first post.",
+                    actionLabel = "Create Post",
+                    onAction = { showCreatePostSheet = true },
+                    testTag = "explore_empty_state"
+                )
+            }
+        } else if (isGridMode) {
             // Instagram-style edge-to-edge 3-column media discovery grid
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -240,51 +256,52 @@ fun ExploreScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
-                // Stories Row
-                item {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        items(DemoDataAdapter.stories) { story ->
-                            val seen = story.id in uiState.seenStories
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(68.dp)
-                                    .clickable {
-                                        onMarkStorySeen(story.id)
-                                        activeStory = story
-                                    }
-                            ) {
-                                Box(
+                if (uiState.stories.isNotEmpty()) {
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(uiState.stories) { story ->
+                                val seen = story.id in uiState.seenStories
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .size(62.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = 2.dp,
-                                            color = if (seen) ext.divider else MaterialTheme.colorScheme.primary,
-                                            shape = CircleShape
-                                        )
-                                        .padding(3.dp)
+                                        .width(68.dp)
+                                        .clickable {
+                                            onMarkStorySeen(story.id)
+                                            activeStory = story
+                                        }
                                 ) {
-                                    AcademicMediaVisual(
-                                        visual = story.visual,
-                                        contentDescription = story.authorName,
-                                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(62.dp)
+                                            .clip(CircleShape)
+                                            .border(
+                                                width = 2.dp,
+                                                color = if (seen) ext.divider else MaterialTheme.colorScheme.primary,
+                                                shape = CircleShape
+                                            )
+                                            .padding(3.dp)
+                                    ) {
+                                        AcademicMediaVisual(
+                                            visual = story.visual,
+                                            contentDescription = story.authorName,
+                                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = story.authorName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = story.authorName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
+                        ThinHairlineDivider()
                     }
-                    ThinHairlineDivider()
                 }
 
                 items(filteredItems, key = { "feed_${it.id}" }) { post ->
@@ -502,8 +519,8 @@ fun ExploreScreen(
         var category by remember { mutableStateOf("Projects") }
         var caption by remember { mutableStateOf("") }
         var repoLink by remember { mutableStateOf("") }
-        var skills by remember { mutableStateOf("Python, Computer Vision") }
-        var mediaKey by remember { mutableStateOf("terravue") }
+        var skills by remember { mutableStateOf("") }
+        var mediaKey by remember { mutableStateOf("hackathon") }
 
         ModalBottomSheet(onDismissRequest = { showCreatePostSheet = false }) {
             Column(

@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,11 +22,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.demo.DemoDataAdapter
 import com.example.data.model.CampusEventItem
 import com.example.data.model.OfficialNoticeItem
 import com.example.data.model.VerificationTier
 import com.example.ui.components.AcademicMediaVisual
+import com.example.ui.components.CollTalkEmptyState
 import com.example.ui.components.VerifiedCheckBadge
 import com.example.ui.theme.CampusBannerEnd
 import com.example.ui.theme.CampusBannerStart
@@ -56,8 +55,16 @@ fun CampusScreen(
     onOpenEventDetail: (CampusEventItem) -> Unit
 ) {
     val ext = LocalCollTalkColors.current
-    var selectedCampusLabel by remember { mutableStateOf(uiState.profile.faculty.ifBlank { "Faculty of Technology" }) }
-    var showCampusPicker by remember { mutableStateOf(false) }
+    val isVerifiedInst = uiState.profile.approvedVerificationStatus == "Verified" &&
+        uiState.profile.verifiedInstitutionId.isNotBlank()
+    val institutionTitle = uiState.profile.institution.ifBlank { "No institution linked yet" }
+    val facultySubtitle = uiState.profile.faculty.ifBlank {
+        if (isVerifiedInst) "Verified Campus Member" else "Verification status: ${uiState.profile.verificationStatus}"
+    }
+    val programmeLine = listOf(
+        uiState.profile.programme.takeIf { it.isNotBlank() },
+        uiState.profile.graduationYear.takeIf { it.isNotBlank() }?.let { "Batch $it" }
+    ).filterNotNull().joinToString(" · ")
 
     val shortcuts = listOf(
         Triple(CampusSubModule.OFFICIAL_NEWS, "Official News", Icons.Outlined.Campaign),
@@ -112,7 +119,7 @@ fun CampusScreen(
             }
         }
 
-        // Verified University Institutional Banner (matches mockup!)
+        // Institutional Identity Banner
         item {
             Box(
                 modifier = Modifier
@@ -120,7 +127,6 @@ fun CampusScreen(
                     .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Brush.linearGradient(listOf(CampusBannerStart, CampusBannerEnd)))
-                    .clickable { showCampusPicker = true }
                     .padding(16.dp)
                     .testTag("campus_university_banner")
             ) {
@@ -138,7 +144,7 @@ fun CampusScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.School,
-                            contentDescription = "University emblem",
+                            contentDescription = "Institution emblem",
                             tint = CampusBannerEnd,
                             modifier = Modifier.size(28.dp)
                         )
@@ -149,49 +155,33 @@ fun CampusScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = uiState.profile.institution.ifBlank { "University of Delhi" },
+                                text = institutionTitle,
                                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Icon(
-                                imageVector = Icons.Outlined.CheckCircle,
-                                contentDescription = "Verified Institution",
-                                tint = Color.White.copy(alpha = 0.9f),
-                                modifier = Modifier.size(16.dp)
-                            )
+                            if (isVerifiedInst) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = "Verified Institution",
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                         Text(
-                            text = selectedCampusLabel,
+                            text = facultySubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.9f)
                         )
-                        Text(
-                            text = "${uiState.profile.programme} · Batch ${uiState.profile.graduationYear}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f)
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Select campus",
-                        tint = Color.White.copy(alpha = 0.85f)
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = showCampusPicker,
-                    onDismissRequest = { showCampusPicker = false }
-                ) {
-                    listOf("Faculty of Technology", "North Campus", "South Campus", "Department of CSE").forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(option) },
-                            onClick = {
-                                selectedCampusLabel = option
-                                showCampusPicker = false
-                            }
-                        )
+                        if (programmeLine.isNotBlank()) {
+                            Text(
+                                text = programmeLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                        }
                     }
                 }
             }
@@ -216,7 +206,7 @@ fun CampusScreen(
                                 icon = icon,
                                 onClick = {
                                     if (module == CampusSubModule.SCHOOL_BRIDGE && !com.example.data.FeatureFlags.schoolBridgeEnabled) {
-                                        showCampusPicker = false
+                                        // Gated off until legal & minor-safety verification completes
                                     } else {
                                         onOpenModule(module)
                                     }
@@ -256,16 +246,27 @@ fun CampusScreen(
             }
         }
 
-        items(DemoDataAdapter.officialNotices.take(2).size) { idx ->
-            val notice = DemoDataAdapter.officialNotices[idx]
-            val isSaved = notice.id in uiState.savedTargetIds
-            OfficialNoticeRowCard(
-                notice = notice,
-                isSaved = isSaved,
-                onClick = { onOpenNoticeDetail(notice) },
-                onToggleSave = { onToggleSaveNotice(notice) },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            )
+        if (uiState.officialNotices.isEmpty()) {
+            item {
+                CollTalkEmptyState(
+                    icon = Icons.Outlined.Campaign,
+                    title = "No official notices yet",
+                    subtitle = "Official announcements from your verified institution will appear here.",
+                    testTag = "campus_notices_empty_state"
+                )
+            }
+        } else {
+            items(uiState.officialNotices.take(2).size) { idx ->
+                val notice = uiState.officialNotices[idx]
+                val isSaved = notice.id in uiState.savedTargetIds
+                OfficialNoticeRowCard(
+                    notice = notice,
+                    isSaved = isSaved,
+                    onClick = { onOpenNoticeDetail(notice) },
+                    onToggleSave = { onToggleSaveNotice(notice) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
         }
 
         // Upcoming Events Section
@@ -292,55 +293,57 @@ fun CampusScreen(
                 )
             }
 
-            val featured = DemoDataAdapter.campusEvents.first()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenEventDetail(featured) }
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .testTag("campus_featured_event_row"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                AcademicMediaVisual(
-                    visual = featured.visual,
-                    contentDescription = featured.title,
-                    modifier = Modifier
-                        .size(width = 104.dp, height = 78.dp)
-                        .clip(RoundedCornerShape(12.dp))
+            val featured = uiState.campusEvents.firstOrNull()
+            if (featured == null) {
+                CollTalkEmptyState(
+                    icon = Icons.Outlined.CalendarToday,
+                    title = "No upcoming events yet",
+                    subtitle = "Verified campus workshops, hackathons, and club events will appear here.",
+                    testTag = "campus_events_empty_state"
                 )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenEventDetail(featured) }
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("campus_featured_event_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = featured.title,
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    AcademicMediaVisual(
+                        visual = featured.visual,
+                        contentDescription = featured.title,
+                        modifier = Modifier
+                            .size(width = 104.dp, height = 78.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
-                    Text(
-                        text = "${featured.category} · ${featured.organizer}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ext.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "View Event",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = featured.title,
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${featured.category} · ${featured.organizer}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "View Event",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
                 }
             }
-
-            Text(
-                text = "Demonstration institutional directory · Not officially affiliated with University of Delhi.",
-                style = MaterialTheme.typography.labelSmall,
-                color = ext.textSecondary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-            )
         }
     }
 }

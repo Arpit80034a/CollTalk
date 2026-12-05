@@ -1323,3 +1323,109 @@ test("R6. Excessive username reservation is blocked (max 1 active handle per use
   await assertSucceeds(swapBatch.commit());
 });
 
+test("R7. Fresh clean account creation (blank institution) and owner-only users/{uid}/settings/{privacy,notifications,preferences} succeed while cross-user access fails", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 4000);
+
+  await seedUsername(aliceDb, ALICE_UID, "fresh.alice", now);
+
+  // Clean fresh account with empty fullName/institution/skills/interests and onboardingCompleted=false
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(
+      validPrivateProfile(ALICE_UID, now, {
+        fullName: "",
+        username: "fresh.alice",
+        institution: "",
+        institutionId: "",
+        requestedInstitutionId: "",
+        campus: "",
+        faculty: "",
+        department: "",
+        programme: "",
+        graduationYear: "",
+        bio: "",
+        githubUrl: "",
+        skills: [],
+        interests: [],
+        onboardingCompleted: false,
+        tosAccepted: false,
+      })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(
+      validPublicProfile(ALICE_UID, now, {
+        displayName: "",
+        username: "fresh.alice",
+        usernameLower: "fresh.alice",
+        institution: "",
+        institutionId: "",
+        requestedInstitutionId: "",
+        faculty: "",
+        department: "",
+        programme: "",
+        bio: "",
+        skills: [],
+        interests: [],
+      })
+    )
+  );
+
+  // Owner initializes privacy, notifications, and preferences settings
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("privacy").set({
+      lastSeenVisibility: "connections",
+      profilePhotoVisibility: "everyone",
+      readReceiptsEnabled: true,
+      directMessagePolicy: "everyone",
+      phoneDiscoveryEnabled: false,
+      discoverableByUsername: true,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("notifications").set({
+      directMessages: true,
+      groupMessages: true,
+      officialNotices: true,
+      careerAlerts: true,
+      socialActivity: true,
+      quietHoursEnabled: false,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").set({
+      themeMode: "system",
+      language: "en",
+      mediaAutoDownloadWifi: true,
+      mediaAutoDownloadCellular: false,
+      updatedAt: now,
+    })
+  );
+
+  // Invalid setting doc ID or arbitrary extra field fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("adminOverride").set({
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("privacy").set({
+      isAdmin: true,
+      updatedAt: now,
+    })
+  );
+
+  // Cross-user read/write on settings fails
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("privacy").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("privacy").set({
+      readReceiptsEnabled: false,
+      updatedAt: now,
+    })
+  );
+});
+
+

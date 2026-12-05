@@ -21,9 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.demo.DemoDataAdapter
 import com.example.data.model.AppNotificationItem
 import com.example.data.model.PublicProfileDoc
+import com.example.ui.components.CollTalkEmptyState
 import com.example.ui.components.CollTalkFilterChip
 import com.example.ui.components.ThinHairlineDivider
 import com.example.ui.theme.LocalCollTalkColors
@@ -45,7 +45,6 @@ fun UniversalSearchScreen(
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("All") }
     val filters = listOf("All", "People", "Chats", "Projects", "Opportunities", "Official News", "Alumni")
-    val trending = listOf("Computer vision research", "TerraVue", "Robotics", "Internship", "Exam Schedule")
 
     Column(
         modifier = Modifier
@@ -97,24 +96,11 @@ fun UniversalSearchScreen(
         ) {
             if (query.isBlank()) {
                 item {
-                    Text("Trending Academic Searches", style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        trending.forEach { topic ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { query = topic }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Outlined.TrendingUp, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                Text(topic, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
+                    CollTalkEmptyState(
+                        icon = Icons.Outlined.Search,
+                        title = "Search CollTalk",
+                        subtitle = "Search real CollTalk members by name or @username, your synced conversations, and verified listings."
+                    )
                 }
             } else {
                 val q = query.trim()
@@ -132,27 +118,31 @@ fun UniversalSearchScreen(
                     uiState.conversations.filter { it.name.contains(q, true) || it.lastPreview.contains(q, true) }
                 } else emptyList()
                 val projHits = if (filter == "All" || filter == "Projects") {
-                    DemoDataAdapter.projects.filter {
+                    uiState.projects.filter {
                         it.title.contains(q, true) || it.description.contains(q, true) || it.skills.any { s -> s.contains(q, true) }
                     }
                 } else emptyList()
                 val oppHits = if (filter == "All" || filter == "Opportunities") {
-                    DemoDataAdapter.opportunities.filter {
+                    uiState.opportunities.filter {
                         it.title.contains(q, true) || it.description.contains(q, true) || it.skills.any { s -> s.contains(q, true) }
                     }
                 } else emptyList()
                 val noticeHits = if (filter == "All" || filter == "Official News") {
-                    DemoDataAdapter.officialNotices.filter { it.headline.contains(q, true) || it.summary.contains(q, true) }
+                    uiState.officialNotices.filter { it.headline.contains(q, true) || it.summary.contains(q, true) }
                 } else emptyList()
                 val alumniHits = if (filter == "All" || filter == "Alumni") {
-                    DemoDataAdapter.alumniDirectory.filter {
+                    uiState.alumniDirectory.filter {
                         it.name.contains(q, true) || it.role.contains(q, true) || it.skills.any { s -> s.contains(q, true) }
                     }
                 } else emptyList()
 
                 if (peopleHits.isEmpty() && chatHits.isEmpty() && projHits.isEmpty() && oppHits.isEmpty() && noticeHits.isEmpty() && alumniHits.isEmpty()) {
                     item {
-                        Text("No matches found for \"$q\". Try searching a @username, \"Computer Vision\", \"TerraVue\", or \"Robotics\".", style = MaterialTheme.typography.bodyMedium, color = ext.textSecondary)
+                        CollTalkEmptyState(
+                            icon = Icons.Outlined.SearchOff,
+                            title = "No results found",
+                            subtitle = "No connected CollTalk records matched \"$q\". Try searching a @username, department, or skill."
+                        )
                     }
                 }
 
@@ -160,7 +150,7 @@ fun UniversalSearchScreen(
                     SearchHitRow(
                         type = "CollTalk Member · Tap to Message",
                         title = "${person.displayName} (@${person.username})",
-                        subtitle = "${person.institution} · ${person.programme}"
+                        subtitle = listOf(person.institution, person.programme).filter { it.isNotBlank() }.joinToString(" · ")
                     ) { onStartDirectChat(person) }
                 }
                 items(chatHits) { c ->
@@ -170,13 +160,13 @@ fun UniversalSearchScreen(
                     SearchHitRow("Project Marketplace", p.title, p.category) { onOpenProject(p.id) }
                 }
                 items(oppHits) { o ->
-                    SearchHitRow("Career Opportunity (Demo)", o.title, "${o.organization} · ${o.mode}") { onOpenOpportunity(o.id) }
+                    SearchHitRow("Career Opportunity", o.title, "${o.organization} · ${o.mode}") { onOpenOpportunity(o.id) }
                 }
                 items(noticeHits) { n ->
                     SearchHitRow("Official News", n.headline, n.publisher) { onOpenNotice(n.id) }
                 }
                 items(alumniHits) { a ->
-                    SearchHitRow("Verified Alumni", a.name, "${a.role} · ${a.company}") { onOpenChat("conv_alumni") }
+                    SearchHitRow("Verified Alumni", a.name, "${a.role} · ${a.company}") { onBack() }
                 }
             }
         }
@@ -223,8 +213,10 @@ fun NotificationsScreen(
                         }
                     },
                     actions = {
-                        TextButton(onClick = onMarkAllRead) {
-                            Text("Mark all read")
+                        if (notifications.isNotEmpty()) {
+                            TextButton(onClick = onMarkAllRead) {
+                                Text("Mark all read")
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
@@ -238,7 +230,18 @@ fun NotificationsScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(vertical = 8.dp)
         ) {
-            items(notifications, key = { it.id }) { item ->
+            if (notifications.isEmpty()) {
+                item {
+                    Box(modifier = Modifier.padding(16.dp)) {
+                        CollTalkEmptyState(
+                            icon = Icons.Outlined.NotificationsNone,
+                            title = "No notifications yet",
+                            subtitle = "Message alerts, replies, and verified institutional updates will appear here."
+                        )
+                    }
+                }
+            } else {
+                items(notifications, key = { it.id }) { item ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -273,6 +276,7 @@ fun NotificationsScreen(
                     }
                 }
                 ThinHairlineDivider()
+                }
             }
         }
     }

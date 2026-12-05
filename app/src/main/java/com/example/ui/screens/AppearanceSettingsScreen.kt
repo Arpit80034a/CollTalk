@@ -383,11 +383,11 @@ private fun LiveChatsThemePreviewCard() {
                 }
             }
 
-            // Sample rows matching preview design
+            // Neutral generic rows for live light/dark appearance preview
             val rows = listOf(
-                Triple(Icons.Outlined.Groups, "Computer Vision Community", "A new research project has been shared." to "Now"),
-                Triple(Icons.Outlined.Layers, "TerraVue Research Team", "Let's discuss the latest updates." to "12:30"),
-                Triple(Icons.Outlined.School, "Official Placement Cell", "New opportunity available." to "11:45")
+                Triple(Icons.Outlined.Groups, "Campus Study Group", "Theme contrast and typography preview." to "Now"),
+                Triple(Icons.Outlined.Layers, "Project Workspace", "Surface and accent hierarchy preview." to "12:30"),
+                Triple(Icons.Outlined.School, "Official Announcements", "Divider and icon legibility preview." to "11:45")
             )
             rows.forEachIndexed { idx, (icon, title, subtitleAndTime) ->
                 Row(

@@ -29,13 +29,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
-import com.example.data.demo.DemoDataAdapter
+import com.example.data.FeatureFlags
 import com.example.data.firebase.FcmTokenManager
 import com.example.data.firebase.authStateFlow
 import com.example.data.firebase.signOutUser
 import com.example.data.model.*
 import com.example.data.repository.AiAssistantRepository
 import com.example.data.repository.CollTalkRepository
+import com.example.ui.components.CollTalkErrorRetryBanner
 import com.example.ui.components.CollTalkLogoMark
 import com.example.ui.components.CollTalkWordmark
 import com.example.ui.components.ThinHairlineDivider
@@ -71,6 +72,7 @@ sealed interface ActiveOverlay {
     data object UniversalSearch : ActiveOverlay
     data object Notifications : ActiveOverlay
     data object AppearanceSettings : ActiveOverlay
+    data object DevDiagnostics : ActiveOverlay
 }
 
 @Composable
@@ -229,7 +231,7 @@ private fun CollTalkMainShell(
     // Default screen after login is strictly Chats
     var currentTab by remember { mutableStateOf(MainTab.CHATS) }
     var activeOverlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
-    var splitSelectedChatId by remember { mutableStateOf("conv_terravue") }
+    var splitSelectedChatId by remember { mutableStateOf<String?>(null) }
     var openProfileSettings by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.snackbarMessage) {
@@ -237,14 +239,6 @@ private fun CollTalkMainShell(
         if (msg != null) {
             snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
             collTalkViewModel.clearSnackbar()
-        }
-    }
-
-    LaunchedEffect(uiState.errorMessage) {
-        val err = uiState.errorMessage
-        if (err != null) {
-            snackbarHostState.showSnackbar(message = err, duration = SnackbarDuration.Long)
-            collTalkViewModel.clearError()
         }
     }
 
@@ -264,7 +258,7 @@ private fun CollTalkMainShell(
     }
 
     fun openProjectById(projectId: String) {
-        val proj = DemoDataAdapter.projects.find { it.id == projectId } ?: DemoDataAdapter.projects.first()
+        val proj = uiState.projects.find { it.id == projectId }
         activeOverlay = ActiveOverlay.CareerModule(
             module = CareerSubModule.PROJECT_MARKETPLACE,
             project = proj
@@ -272,7 +266,7 @@ private fun CollTalkMainShell(
     }
 
     fun openOpportunityById(oppId: String) {
-        val opp = DemoDataAdapter.opportunities.find { it.id == oppId } ?: DemoDataAdapter.opportunities.first()
+        val opp = uiState.opportunities.find { it.id == oppId }
         activeOverlay = ActiveOverlay.CareerModule(
             module = CareerSubModule.OPPORTUNITY_ENGINE,
             opportunity = opp
@@ -280,7 +274,7 @@ private fun CollTalkMainShell(
     }
 
     fun openEventById(eventId: String) {
-        val ev = DemoDataAdapter.campusEvents.find { it.id == eventId } ?: DemoDataAdapter.campusEvents.first()
+        val ev = uiState.campusEvents.find { it.id == eventId }
         activeOverlay = ActiveOverlay.CampusModule(
             module = CampusSubModule.EVENT_HUB,
             event = ev
@@ -288,7 +282,7 @@ private fun CollTalkMainShell(
     }
 
     fun openNoticeById(noticeId: String) {
-        val notice = DemoDataAdapter.officialNotices.find { it.id == noticeId } ?: DemoDataAdapter.officialNotices.first()
+        val notice = uiState.officialNotices.find { it.id == noticeId }
         activeOverlay = ActiveOverlay.CampusModule(
             module = CampusSubModule.OFFICIAL_NEWS,
             notice = notice
@@ -428,16 +422,18 @@ private fun CollTalkMainShell(
                                 },
                                 onOpenChatById = { openConversation(it, isExpanded) },
                                 onShareToChat = { title, subtitle, type, refId ->
-                                    val targetConvId = uiState.sharedConversations.firstOrNull()?.conversationId ?: "conv_terravue"
-                                    collTalkViewModel.sendChatMessage(
-                                        conversationId = targetConvId,
-                                        text = "Shared $title from Career Hub",
-                                        attachmentType = type,
-                                        attachmentTitle = title,
-                                        attachmentSubtitle = subtitle,
-                                        attachmentRefId = refId
-                                    )
-                                    openConversation(targetConvId, isExpanded)
+                                    val targetConvId = uiState.sharedConversations.firstOrNull()?.conversationId
+                                    if (targetConvId != null) {
+                                        collTalkViewModel.sendChatMessage(
+                                            conversationId = targetConvId,
+                                            text = "Shared $title from Career Hub",
+                                            attachmentType = type,
+                                            attachmentTitle = title,
+                                            attachmentSubtitle = subtitle,
+                                            attachmentRefId = refId
+                                        )
+                                        openConversation(targetConvId, isExpanded)
+                                    }
                                 }
                             )
                         }
@@ -493,6 +489,19 @@ private fun CollTalkMainShell(
                                 onSelectMode = onSelectThemeMode,
                                 onBack = { activeOverlay = ActiveOverlay.None }
                             )
+                        }
+
+                        ActiveOverlay.DevDiagnostics -> {
+                            if (FeatureFlags.diagnosticsEnabled) {
+                                DevelopmentDiagnosticsScreen(
+                                    health = uiState.backendHealth,
+                                    isChecking = uiState.isCheckingHealth,
+                                    onRunHealthCheck = { collTalkViewModel.runBackendHealthCheck() },
+                                    onBack = { activeOverlay = ActiveOverlay.None }
+                                )
+                            } else {
+                                activeOverlay = ActiveOverlay.None
+                            }
                         }
 
                         ActiveOverlay.None -> {
@@ -704,6 +713,9 @@ private fun CollTalkMainShell(
                                         openSettingsInitially = openProfileSettings,
                                         onSettingsConsumed = { openProfileSettings = false },
                                         onOpenAppearance = { activeOverlay = ActiveOverlay.AppearanceSettings },
+                                        onOpenDiagnostics = if (FeatureFlags.diagnosticsEnabled) {
+                                            { activeOverlay = ActiveOverlay.DevDiagnostics }
+                                        } else null,
                                         onUpdateProfile = { fullName, username, institution, programme, bio, github, skills ->
                                             collTalkViewModel.updateProfileDetails(
                                                 fullName = fullName,
@@ -745,6 +757,23 @@ private fun CollTalkMainShell(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Global non-blocking Error & Retry banner for failed backend queries (never falls back to demo data)
+                    val bannerMessage = uiState.errorMessage
+                    if (bannerMessage != null && activeOverlay == ActiveOverlay.None) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 8.dp)
+                        ) {
+                            CollTalkErrorRetryBanner(
+                                message = bannerMessage,
+                                retryable = uiState.errorState?.retryable ?: true,
+                                onRetry = { collTalkViewModel.retrySync() },
+                                onDismiss = { collTalkViewModel.clearError() }
+                            )
                         }
                     }
                 }

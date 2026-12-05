@@ -22,7 +22,7 @@ data class AiAssistantUiState(
         AiChatMessage(
             id = "ai_welcome",
             fromUser = false,
-            text = "Hi! I'm your CollTalk AI Academic Assistant, powered live by Gemini via Firebase AI Logic.\n\nAsk me for research roadmaps, Computer Vision / TerraVue architecture feedback, internship prep, or summaries of campus notices."
+            text = "Hi! I'm your CollTalk AI Academic Assistant, powered live by Gemini via Firebase AI Logic.\n\nAsk me for study plans, research roadmaps, project architecture feedback, or internship preparation tips."
         )
     ),
     val isGenerating: Boolean = false
@@ -38,10 +38,10 @@ class AiAssistantViewModel(
     private val history = mutableListOf<Content>()
 
     val suggestedPrompts = listOf(
-        "Create a 6-week roadmap for Computer Vision & 3D Reconstruction",
-        "How should I prepare my TerraVue portfolio for research internships?",
-        "Summarize what to double-check before End Semester exams",
-        "Suggest hackathon project ideas combining Robotics and Edge AI"
+        "Create a 6-week roadmap for Computer Vision & Machine Learning",
+        "How should I structure my academic project portfolio for research internships?",
+        "Build a revision checklist for upcoming semester exams",
+        "Suggest collaborative hackathon project ideas for campus teams"
     )
 
     fun sendPrompt(prompt: String, contextSummary: String = "") {

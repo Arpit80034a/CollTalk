@@ -23,8 +23,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.demo.DemoDataAdapter
 import com.example.data.model.OpportunityItem
+import com.example.ui.components.CollTalkEmptyState
 import com.example.ui.components.CollTalkSearchBarPill
 import com.example.ui.theme.LocalCollTalkColors
 import com.example.ui.viewmodel.CollTalkUiState
@@ -61,9 +61,11 @@ fun CareerHubScreen(
         Triple(CareerSubModule.SPONSOR_MARKETPLACE, "Sponsor\nMarketplace", Icons.Outlined.Apartment)
     )
 
-    val recommended = remember(modeFilter) {
-        if (modeFilter == "All") DemoDataAdapter.opportunities
-        else DemoDataAdapter.opportunities.filter { it.mode.equals(modeFilter, ignoreCase = true) || it.category.contains(modeFilter, ignoreCase = true) }
+    val recommended = remember(modeFilter, uiState.opportunities) {
+        if (modeFilter == "All") uiState.opportunities
+        else uiState.opportunities.filter {
+            it.mode.equals(modeFilter, ignoreCase = true) || it.category.contains(modeFilter, ignoreCase = true)
+        }
     }
 
     LazyColumn(
@@ -181,26 +183,28 @@ fun CareerHubScreen(
             }
         }
 
-        items(recommended, key = { it.id }) { opp ->
-            val saved = opp.id in uiState.savedTargetIds
-            val applied = opp.id in uiState.appliedOpportunityIds
-            OpportunityCardItem(
-                opportunity = opp,
-                isSaved = saved,
-                isApplied = applied,
-                onViewOpportunity = { onOpenOpportunityDetail(opp) },
-                onToggleSave = { onToggleSaveOpportunity(opp) },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            )
-        }
-
-        item {
-            Text(
-                text = "Illustrative opportunities · Demonstration data",
-                style = MaterialTheme.typography.bodySmall,
-                color = ext.textSecondary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-            )
+        if (recommended.isEmpty()) {
+            item {
+                CollTalkEmptyState(
+                    icon = Icons.Outlined.WorkOutline,
+                    title = "No opportunities available yet",
+                    subtitle = "Verified internships, placements and research openings will appear here.",
+                    testTag = "career_empty_state"
+                )
+            }
+        } else {
+            items(recommended, key = { it.id }) { opp ->
+                val saved = opp.id in uiState.savedTargetIds
+                val applied = opp.id in uiState.appliedOpportunityIds
+                OpportunityCardItem(
+                    opportunity = opp,
+                    isSaved = saved,
+                    isApplied = applied,
+                    onViewOpportunity = { onOpenOpportunityDetail(opp) },
+                    onToggleSave = { onToggleSaveOpportunity(opp) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }
@@ -351,7 +355,7 @@ fun OpportunityCardItem(
                 modifier = Modifier.fillMaxWidth().height(44.dp)
             ) {
                 Text(
-                    text = if (isApplied) "Applied (Demo) · View Details" else "View Opportunity",
+                    text = if (isApplied) "Applied · View Details" else "View Opportunity",
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White
                 )

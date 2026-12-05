@@ -251,13 +251,13 @@ service cloud.firestore {
     // =========================================================================
     function isValidPrivateUserCreate(data, userId) {
       return data.userId == userId &&
-        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.fullName is string && data.fullName.size() <= 100 &&
         data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
         data.username.matches('^[a-z0-9._]{3,40}$') &&
         data.role is string && isValidRequestedRole(data.role) &&
         (!('requestedRole' in data) || isValidRequestedRole(data.requestedRole)) &&
         (!('approvedRole' in data) || data.approvedRole == 'Unassigned') &&
-        data.institution is string && data.institution.size() >= 1 && data.institution.size() <= 120 &&
+        data.institution is string && data.institution.size() <= 120 &&
         (!('institutionId' in data) || (data.institutionId is string && data.institutionId.size() <= 64)) &&
         (!('requestedInstitutionId' in data) || (data.requestedInstitutionId is string && data.requestedInstitutionId.size() <= 64)) &&
         (!('verifiedInstitutionId' in data) || data.verifiedInstitutionId == '') &&
@@ -290,7 +290,7 @@ service cloud.firestore {
       return data.userId == userId &&
         data.userId == prev.userId &&
         data.createdAt == prev.createdAt &&
-        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.fullName is string && data.fullName.size() <= 100 &&
         data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
         data.username.matches('^[a-z0-9._]{3,40}$') &&
         data.role is string && isValidRequestedRole(data.role) &&
@@ -305,7 +305,7 @@ service cloud.firestore {
         data.get('verifiedInstitutionId', '') == prev.get('verifiedInstitutionId', '') &&
         data.get('schoolBridgeApproved', false) == prev.get('schoolBridgeApproved', false) &&
         data.get('accountStatus', 'active') == prev.get('accountStatus', 'active') &&
-        data.institution is string && data.institution.size() >= 1 && data.institution.size() <= 120 &&
+        data.institution is string && data.institution.size() <= 120 &&
         (!('institutionId' in data) || (data.institutionId is string && data.institutionId.size() <= 64)) &&
         (!('requestedInstitutionId' in data) || (data.requestedInstitutionId is string && data.requestedInstitutionId.size() <= 64)) &&
         (!('campus' in data) || (data.campus is string && data.campus.size() <= 120)) &&
@@ -471,6 +471,33 @@ service cloud.firestore {
         allow get, list: if isOwner(userId);
         allow write: if false;
       }
+
+      // Owner-scoped privacy, notification, and app preferences documents
+      match /settings/{settingId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+          settingId in ['privacy', 'notifications', 'preferences'] &&
+          incoming().keys().hasAll(['updatedAt']) &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          (
+            (settingId == 'privacy' &&
+              incoming().keys().hasOnly([
+                'lastSeenVisibility', 'profilePhotoVisibility', 'readReceiptsEnabled',
+                'directMessagePolicy', 'phoneDiscoveryEnabled', 'discoverableByUsername', 'updatedAt'
+              ])) ||
+            (settingId == 'notifications' &&
+              incoming().keys().hasOnly([
+                'directMessages', 'groupMessages', 'officialNotices',
+                'careerAlerts', 'socialActivity', 'quietHoursEnabled', 'updatedAt'
+              ])) ||
+            (settingId == 'preferences' &&
+              incoming().keys().hasOnly([
+                'themeMode', 'language', 'mediaAutoDownloadWifi',
+                'mediaAutoDownloadCellular', 'updatedAt'
+              ]))
+          );
+        allow delete: if isOwner(userId);
+      }
     }
 
     // =========================================================================
@@ -508,13 +535,13 @@ service cloud.firestore {
           'accountStatus', 'updatedAt'
         ]) &&
         incoming().uid == profileUid &&
-        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 100 &&
+        incoming().displayName is string && incoming().displayName.size() <= 100 &&
         incoming().username is string && incoming().username.size() >= 3 && incoming().username.size() <= 40 &&
         incoming().usernameLower is string && incoming().usernameLower.matches('^[a-z0-9._]{3,40}$') &&
         // Username consistency: caller MUST own the reservation in usernames/{usernameLower}
         exists(/databases/$(database)/documents/usernames/$(incoming().usernameLower)) &&
         get(/databases/$(database)/documents/usernames/$(incoming().usernameLower)).data.uid == profileUid &&
-        incoming().institution is string && incoming().institution.size() >= 1 && incoming().institution.size() <= 120 &&
+        incoming().institution is string && incoming().institution.size() <= 120 &&
         (!('verifiedInstitutionId' in incoming()) || incoming().verifiedInstitutionId == '') &&
         incoming().approvedVerificationStatus == 'Unverified' &&
         (!('accountStatus' in incoming()) || incoming().accountStatus == 'active') &&
@@ -535,7 +562,7 @@ service cloud.firestore {
           'department', 'programme', 'bio', 'skills', 'interests',
           'messagingAvailability', 'discoverable', 'updatedAt'
         ]) &&
-        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 100 &&
+        incoming().displayName is string && incoming().displayName.size() <= 100 &&
         incoming().usernameLower is string && incoming().usernameLower.matches('^[a-z0-9._]{3,40}$') &&
         (
           incoming().usernameLower == existing().usernameLower ||
