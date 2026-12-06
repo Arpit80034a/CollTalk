@@ -54,7 +54,14 @@ fun ContactsAndDiscoveryScreen(
     onLookupUsername: (String) -> Unit,
     onSearchPeople: (query: String, institution: String, skill: String, interest: String) -> Unit,
     onMatchContacts: (List<String>) -> Unit,
-    onResolveProfileLink: (String) -> Unit
+    onResolveProfileLink: (String) -> Unit,
+    onFollowUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onUnfollowUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onSendConnectionRequest: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onAcceptConnectionRequest: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onRemoveConnection: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onBlockUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onViewProfile: (PublicProfileDoc) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -272,7 +279,32 @@ fun ContactsAndDiscoveryScreen(
                     uiState.contactMatches.forEach { matched ->
                         DiscoverablePersonRow(
                             profile = matched,
-                            onMessage = { onStartDirectChat(matched) }
+                            isFollowing = matched.uid in uiState.followingUids,
+                            isFollowPending = matched.uid in uiState.pendingOutgoingFollowUids,
+                            isConnected = matched.uid in uiState.acceptedConnectionUids,
+                            isIncomingConnection = matched.uid in uiState.incomingConnectionRequestUids,
+                            isOutgoingConnection = matched.uid in uiState.pendingOutgoingConnectionUids,
+                            onViewProfile = { onViewProfile(matched) },
+                            onMessage = { onStartDirectChat(matched) },
+                            onFollowToggle = {
+                                val label = matched.displayName.ifBlank { "@${matched.username}" }
+                                if (matched.uid in uiState.followingUids || matched.uid in uiState.pendingOutgoingFollowUids) {
+                                    onUnfollowUser(matched.uid, label)
+                                } else {
+                                    onFollowUser(matched.uid, label)
+                                }
+                            },
+                            onConnectionAction = {
+                                val label = matched.displayName.ifBlank { "@${matched.username}" }
+                                when {
+                                    matched.uid in uiState.incomingConnectionRequestUids -> onAcceptConnectionRequest(matched.uid, label)
+                                    matched.uid in uiState.acceptedConnectionUids || matched.uid in uiState.pendingOutgoingConnectionUids -> onRemoveConnection(matched.uid, label)
+                                    else -> onSendConnectionRequest(matched.uid, label)
+                                }
+                            },
+                            onBlock = {
+                                onBlockUser(matched.uid, matched.displayName.ifBlank { "@${matched.username}" })
+                            }
                         )
                     }
                 }
@@ -405,7 +437,32 @@ fun ContactsAndDiscoveryScreen(
                 items(uiState.peopleSearchResults, key = { it.uid }) { person ->
                     DiscoverablePersonRow(
                         profile = person,
-                        onMessage = { onStartDirectChat(person) }
+                        isFollowing = person.uid in uiState.followingUids,
+                        isFollowPending = person.uid in uiState.pendingOutgoingFollowUids,
+                        isConnected = person.uid in uiState.acceptedConnectionUids,
+                        isIncomingConnection = person.uid in uiState.incomingConnectionRequestUids,
+                        isOutgoingConnection = person.uid in uiState.pendingOutgoingConnectionUids,
+                        onViewProfile = { onViewProfile(person) },
+                        onMessage = { onStartDirectChat(person) },
+                        onFollowToggle = {
+                            val label = person.displayName.ifBlank { "@${person.username}" }
+                            if (person.uid in uiState.followingUids || person.uid in uiState.pendingOutgoingFollowUids) {
+                                onUnfollowUser(person.uid, label)
+                            } else {
+                                onFollowUser(person.uid, label)
+                            }
+                        },
+                        onConnectionAction = {
+                            val label = person.displayName.ifBlank { "@${person.username}" }
+                            when {
+                                person.uid in uiState.incomingConnectionRequestUids -> onAcceptConnectionRequest(person.uid, label)
+                                person.uid in uiState.acceptedConnectionUids || person.uid in uiState.pendingOutgoingConnectionUids -> onRemoveConnection(person.uid, label)
+                                else -> onSendConnectionRequest(person.uid, label)
+                            }
+                        },
+                        onBlock = {
+                            onBlockUser(person.uid, person.displayName.ifBlank { "@${person.username}" })
+                        }
                     )
                 }
             }
@@ -590,70 +647,180 @@ private fun DiscoveryCard(
 @Composable
 private fun DiscoverablePersonRow(
     profile: PublicProfileDoc,
-    onMessage: () -> Unit
+    isFollowing: Boolean = false,
+    isFollowPending: Boolean = false,
+    isConnected: Boolean = false,
+    isIncomingConnection: Boolean = false,
+    isOutgoingConnection: Boolean = false,
+    onViewProfile: () -> Unit = {},
+    onMessage: () -> Unit,
+    onFollowToggle: () -> Unit = {},
+    onConnectionAction: () -> Unit = {},
+    onBlock: () -> Unit = {}
 ) {
     val ext = LocalCollTalkColors.current
+    var showOverflow by remember { mutableStateOf(false) }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onMessage),
+            .clickable(onClick = onViewProfile)
+            .testTag("discoverable_person_${profile.uid}"),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
         border = BorderStroke(1.dp, ext.divider)
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = (profile.displayName.firstOrNull() ?: profile.username.firstOrNull() ?: 'C').uppercase(),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = profile.displayName.ifBlank { "@${profile.username}" },
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (profile.approvedVerificationStatus == "Verified") {
-                        Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = "Verified",
-                            tint = BrandSecondaryTeal,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = "@${profile.username}" + if (profile.institution.isNotBlank()) " · ${profile.institution}" else "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.textSecondary
-                )
-                if (profile.skills.isNotEmpty()) {
-                    Text(
-                        text = profile.skills.take(3).joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
+                        text = (profile.displayName.firstOrNull() ?: profile.username.firstOrNull() ?: 'C').uppercase(),
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = profile.displayName.ifBlank { "@${profile.username}" },
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (profile.approvedVerificationStatus == "Verified") {
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = "Verified",
+                                tint = BrandSecondaryTeal,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "@${profile.username}" + if (profile.institution.isNotBlank()) " · ${profile.institution}" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.textSecondary
+                    )
+                    if (profile.skills.isNotEmpty()) {
+                        Text(
+                            text = profile.skills.take(3).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Box {
+                    IconButton(
+                        onClick = { showOverflow = true },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "More actions",
+                            tint = ext.textSecondary
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflow,
+                        onDismissRequest = { showOverflow = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Block user") },
+                            leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
+                            onClick = {
+                                showOverflow = false
+                                onBlock()
+                            }
+                        )
+                    }
+                }
             }
-            FilledTonalButton(
-                onClick = onMessage,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Message")
+                val followLabel = when {
+                    isFollowing -> "Following"
+                    isFollowPending -> "Requested"
+                    else -> "Follow"
+                }
+                if (isFollowing || isFollowPending) {
+                    OutlinedButton(
+                        onClick = onFollowToggle,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("follow_button_${profile.uid}"),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(followLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                } else {
+                    Button(
+                        onClick = onFollowToggle,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("follow_button_${profile.uid}"),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(followLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                }
+
+                val connLabel = when {
+                    isIncomingConnection -> "Accept"
+                    isConnected -> "Connected"
+                    isOutgoingConnection -> "Pending"
+                    else -> "Connect"
+                }
+                if (isIncomingConnection) {
+                    Button(
+                        onClick = onConnectionAction,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("connect_button_${profile.uid}"),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(connLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onConnectionAction,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("connect_button_${profile.uid}"),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(connLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = onMessage,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("message_button_${profile.uid}"),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text("Message", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
             }
         }
     }
 }
+

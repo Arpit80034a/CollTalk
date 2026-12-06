@@ -170,23 +170,68 @@ interface MessagingDao {
     suspend fun clearAllCachedConversations()
 }
 
+/**
+ * Local Room-backed draft for CollTalk Content Creator Studio.
+ * Scoped strictly to [ownerUid] and purged on logout / account switch.
+ */
+@Entity(tableName = "post_drafts")
+data class PostDraftEntity(
+    @PrimaryKey val draftId: String,
+    val ownerUid: String,
+    val contentType: String = "text",
+    val caption: String = "",
+    val category: String = "Campus Life",
+    val topicsCsv: String = "",
+    val skillsCsv: String = "",
+    val repoLink: String = "",
+    val visibility: String = "public",
+    val communityId: String = "",
+    val mediaUrisEncoded: String = "",
+    val mediaMimeTypesEncoded: String = "",
+    val pollOptionsEncoded: String = "",
+    val status: String = "DRAFT", // DRAFT | PUBLISHING | FAILED
+    val errorMessage: String = "",
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface PostDraftDao {
+    @Query("SELECT * FROM post_drafts WHERE ownerUid = :ownerUid ORDER BY updatedAtMs DESC")
+    fun observeDrafts(ownerUid: String): Flow<List<PostDraftEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDraft(draft: PostDraftEntity)
+
+    @Query("DELETE FROM post_drafts WHERE draftId = :draftId AND ownerUid = :ownerUid")
+    suspend fun deleteDraft(ownerUid: String, draftId: String)
+
+    @Query("DELETE FROM post_drafts WHERE ownerUid != :activeUid")
+    suspend fun purgeDraftsForOtherUsers(activeUid: String)
+
+    @Query("DELETE FROM post_drafts")
+    suspend fun clearAllDrafts()
+}
+
 @Database(
     entities = [
         OutgoingMessageEntity::class,
         CachedMessageEntity::class,
-        CachedConversationEntity::class
+        CachedConversationEntity::class,
+        PostDraftEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class MessagingLocalDb : RoomDatabase() {
     abstract fun messagingDao(): MessagingDao
+    abstract fun postDraftDao(): PostDraftDao
 
     suspend fun purgeAllUserData() {
         val dao = messagingDao()
         dao.clearAllOutbox()
         dao.clearAllCachedMessages()
         dao.clearAllCachedConversations()
+        postDraftDao().clearAllDrafts()
     }
 
     suspend fun purgeOtherAccounts(activeUid: String) {
@@ -194,6 +239,7 @@ abstract class MessagingLocalDb : RoomDatabase() {
         dao.purgeOutboxForOtherUsers(activeUid)
         dao.purgeMessagesForOtherUsers(activeUid)
         dao.purgeConversationsForOtherUsers(activeUid)
+        postDraftDao().purgeDraftsForOtherUsers(activeUid)
     }
 
     companion object {

@@ -77,6 +77,11 @@ sealed interface ActiveOverlay {
     data object AccountSecurity : ActiveOverlay
     data object Notifications : ActiveOverlay
     data object AppearanceSettings : ActiveOverlay
+    data object EditProfile : ActiveOverlay
+    data object PrivacySettings : ActiveOverlay
+    data class OtherUserProfile(val targetUid: String) : ActiveOverlay
+    data object InstitutionDirectory : ActiveOverlay
+    data object InstitutionAdmin : ActiveOverlay
     data object DevDiagnostics : ActiveOverlay
 }
 
@@ -362,9 +367,14 @@ private fun CollTalkMainShell(
             val handle = pendingProfileDeepLinkHandle
             if (!handle.isNullOrBlank()) {
                 onDeepLinkConsumed()
-                collTalkViewModel.resolveProfileLinkOrHandle(handle) { peer ->
-                    collTalkViewModel.startDirectChatWithUser(peer) { convId ->
-                        openConversation(convId, isExpanded)
+                val myHandle = uiState.profile.username.trim().lowercase()
+                if (myHandle.isNotBlank() && handle.trim().removePrefix("@").lowercase() == myHandle) {
+                    currentTab = MainTab.PROFILE
+                    activeOverlay = ActiveOverlay.None
+                } else {
+                    collTalkViewModel.resolveProfileLinkOrHandle(handle) { peer ->
+                        collTalkViewModel.loadOtherUserProfile(peer.uid)
+                        activeOverlay = ActiveOverlay.OtherUserProfile(peer.uid)
                     }
                 }
             }
@@ -481,21 +491,163 @@ private fun CollTalkMainShell(
                             CampusModuleScreen(
                                 module = overlay.module,
                                 uiState = uiState,
-                                initialNotice = overlay.notice,
-                                initialEvent = overlay.event,
                                 onBack = { activeOverlay = ActiveOverlay.None },
-                                onToggleSave = { id, title, subtitle, category ->
-                                    collTalkViewModel.toggleSaved(id, title, subtitle, category)
+                                onOpenNoticeDetail = { _ -> },
+                                onToggleSaveNotice = { notice ->
+                                    collTalkViewModel.toggleSaved(
+                                        targetId = notice.id,
+                                        title = notice.headline,
+                                        subtitle = notice.publisher,
+                                        category = "Official News",
+                                    )
                                 },
-                                onToggleCommunity = { collTalkViewModel.toggleCommunityMembership(it) },
-                                onOpenChatById = { openConversation(it, isExpanded) },
-                                onRegisterEvent = { ev, team -> collTalkViewModel.registerForEvent(ev, team) },
-                                onPostAnonymousQuestion = { cat, title, body ->
-                                    collTalkViewModel.postAnonymousQuestion(cat, title, body)
+                                onOpenAdminConsole = { activeOverlay = ActiveOverlay.InstitutionAdmin },
+                                onOpenLinkedConversation = { convId -> openConversation(convId, isExpanded) },
+                                onOpenUserProfile = { targetUid ->
+                                    activeOverlay = ActiveOverlay.OtherUserProfile(targetUid)
                                 },
-                                onReportContent = { target ->
-                                    collTalkViewModel.submitReport(target, "Flagged from Campus module", "community")
-                                }
+                                onStartDirectMessage = { targetUid ->
+                                    val peer = uiState.approvedFacultyProfiles.firstOrNull { it.uid == targetUid }
+                                        ?: uiState.discoverableUsers.firstOrNull { it.uid == targetUid }
+                                    if (peer != null) {
+                                        collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                                            openConversation(convId, isExpanded)
+                                        }
+                                    }
+                                },
+                                onRequestFacultyGuidance = { facultyUid, facultyName, topic ->
+                                    collTalkViewModel.submitGuidanceOrMentorshipRequest(
+                                        targetUid = facultyUid,
+                                        targetName = facultyName,
+                                        requestType = "guidance",
+                                        topic = topic,
+                                        message = topic,
+                                    )
+                                },
+                                onCreateCommunity = { name, desc, cat, dept, policy ->
+                                    collTalkViewModel.createCampusCommunity(name, desc, cat, dept, policy)
+                                },
+                                onJoinCommunity = { collTalkViewModel.joinCampusCommunity(it) },
+                                onRequestJoinCommunity = { id, note -> collTalkViewModel.requestJoinCampusCommunity(id, note) },
+                                onLeaveCommunity = { collTalkViewModel.leaveCampusCommunity(it) },
+                                onCreateClub = { name, desc, cat, coord, rec, recNote ->
+                                    collTalkViewModel.createOrProposeCampusClub(name, desc, cat, coord, rec, recNote)
+                                },
+                                onJoinClub = { collTalkViewModel.joinCampusClub(it) },
+                                onApplyToClub = { id, stmt -> collTalkViewModel.applyToCampusClub(id, stmt) },
+                                onCreateEvent = { title, desc, cat, venue, date, time, elig, vis ->
+                                    collTalkViewModel.createCampusEvent(title, desc, cat, venue, date, time, elig, vis)
+                                },
+                                onRegisterEvent = { collTalkViewModel.registerForCampusEvent(it) },
+                                onCancelEventRegistration = { collTalkViewModel.cancelCampusEventRegistration(it) },
+                                onUpdateOrCancelEvent = { id, status, note ->
+                                    collTalkViewModel.updateOrCancelCampusEvent(id, status, note)
+                                },
+                                onLoadEventRegistrations = { collTalkViewModel.loadCampusEventRegistrations(it) },
+                                onMarkAttendance = { eid, ruid, attended ->
+                                    collTalkViewModel.markCampusEventAttendance(eid, ruid, attended)
+                                },
+                                onUploadAcademicResource = { title, desc, subj, dept, prog, sem, type, vis, uri ->
+                                    collTalkViewModel.uploadCampusAcademicResource(
+                                        context = context,
+                                        title = title,
+                                        description = desc,
+                                        subject = subj,
+                                        department = dept,
+                                        programme = prog,
+                                        semester = sem,
+                                        resourceType = type,
+                                        visibility = vis,
+                                        fileUri = uri,
+                                    )
+                                },
+                                onOpenProtectedResource = { path, fileName, mime ->
+                                    collTalkViewModel.openProtectedCampusFile(context, path, fileName, mime)
+                                },
+                                onReportCampusContent = { type, targetId, reason ->
+                                    collTalkViewModel.reportCampusContent(type, targetId, reason)
+                                },
+                                onSubmitAnonymousQuestion = { cat, title, q ->
+                                    collTalkViewModel.submitSharedAnonymousQuestion(cat, title, q)
+                                },
+                                onLoadAnonymousAnswers = { collTalkViewModel.loadSharedAnonymousAnswers(it) },
+                                onSubmitAnonymousAnswer = { qId, body ->
+                                    collTalkViewModel.submitSharedAnonymousAnswer(qId, body)
+                                },
+                            )
+                        }
+
+                        ActiveOverlay.InstitutionDirectory -> {
+                            InstitutionDiscoveryAndVerificationScreen(
+                                uiState = uiState,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onSelectInstitutionForHierarchy = { collTalkViewModel.selectInstitutionForHierarchy(it) },
+                                onSaveSelectedInstitution = { collTalkViewModel.saveSelectedInstitutionPreference(it) },
+                                onSubmitInstitutionAdditionRequest = { country, instName, city, domain, website, notes ->
+                                    collTalkViewModel.submitInstitutionAdditionRequest(country, instName, city, domain, website, notes)
+                                },
+                                onSubmitVerificationRequest = { instId, instName, role, method, email, enrId, dept, prog, batch, docUri, note ->
+                                    collTalkViewModel.submitInstitutionalVerificationRequest(
+                                        context = context,
+                                        institutionId = instId,
+                                        institutionName = instName,
+                                        requestedRole = role,
+                                        verificationMethod = method,
+                                        institutionalEmail = email,
+                                        enrollmentId = enrId,
+                                        department = dept,
+                                        programme = prog,
+                                        academicBatch = batch,
+                                        documentUri = docUri,
+                                        note = note,
+                                    )
+                                },
+                                onInstantEmailVerify = { instId, role ->
+                                    collTalkViewModel.verifyInstitutionalEmailInstant(instId, role)
+                                },
+                            )
+                        }
+
+                        ActiveOverlay.InstitutionAdmin -> {
+                            InstitutionAdminScreen(
+                                uiState = uiState,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onCreateHierarchyNode = { sub, name, code ->
+                                    collTalkViewModel.createInstitutionHierarchyNode(sub, name, code)
+                                },
+                                onReviewVerification = { targetUid, reqId, decision, role, reason ->
+                                    collTalkViewModel.reviewVerificationAsInstitutionAdmin(targetUid, reqId, decision, role, reason)
+                                },
+                                onRevokeMember = { targetUid, reason ->
+                                    collTalkViewModel.revokeInstitutionMember(targetUid, reason)
+                                },
+                                onPublishAnnouncement = { head, body, cat, aud, prio, vis, pinned, expDays, uri ->
+                                    collTalkViewModel.publishOfficialCampusAnnouncement(
+                                        context = context,
+                                        headline = head,
+                                        body = body,
+                                        category = cat,
+                                        audience = aud,
+                                        priority = prio,
+                                        visibility = vis,
+                                        pinned = pinned,
+                                        expiryDays = expDays,
+                                        attachmentUri = uri,
+                                    )
+                                },
+                                onTogglePinAnnouncement = { id, pinned ->
+                                    collTalkViewModel.toggleOfficialAnnouncementPin(id, pinned)
+                                },
+                                onDeleteAnnouncement = { collTalkViewModel.deleteOfficialCampusAnnouncement(it) },
+                                onCreateOfficialChannel = { title, desc ->
+                                    collTalkViewModel.createOfficialInstitutionChannel(title, desc)
+                                },
+                                onApproveOrRejectClub = { id, approve ->
+                                    collTalkViewModel.approveOrRejectCampusClub(id, approve)
+                                },
+                                onResolveReport = { id, status, note ->
+                                    collTalkViewModel.resolveInstitutionReport(id, status, note)
+                                },
                             )
                         }
 
@@ -549,14 +701,29 @@ private fun CollTalkMainShell(
                             UniversalSearchScreen(
                                 uiState = uiState,
                                 onBack = { activeOverlay = ActiveOverlay.None },
+                                onRunUniversalSearch = { query, category ->
+                                    collTalkViewModel.runUniversalSearch(query, category)
+                                },
                                 onOpenChat = { openConversation(it, isExpanded) },
                                 onStartDirectChat = { peer ->
                                     collTalkViewModel.startDirectChatWithUser(peer) { convId ->
                                         openConversation(convId, isExpanded)
                                     }
                                 },
+                                onFollowUser = { uid, name -> collTalkViewModel.followUser(uid, name) },
+                                onUnfollowUser = { uid, name -> collTalkViewModel.unfollowUser(uid, name) },
+                                onConnectUser = { uid, name -> collTalkViewModel.sendConnectionRequest(uid, name) },
                                 onOpenContactsDiscovery = { activeOverlay = ActiveOverlay.ContactsAndDiscovery },
+                                onOpenPost = { postId ->
+                                    collTalkViewModel.selectPostForDetail(postId)
+                                    currentTab = MainTab.EXPLORE
+                                    activeOverlay = ActiveOverlay.None
+                                },
+                                onOpenCommunity = {
+                                    activeOverlay = ActiveOverlay.CampusModule(module = CampusSubModule.COMMUNITIES)
+                                },
                                 onOpenProject = { openProjectById(it) },
+                                onOpenEvent = { openEventById(it) },
                                 onOpenOpportunity = { openOpportunityById(it) },
                                 onOpenNotice = { openNoticeById(it) }
                             )
@@ -584,10 +751,19 @@ private fun CollTalkMainShell(
                                 },
                                 onResolveProfileLink = { raw ->
                                     collTalkViewModel.resolveProfileLinkOrHandle(raw) { peer ->
-                                        collTalkViewModel.startDirectChatWithUser(peer) { convId ->
-                                            openConversation(convId, isExpanded)
-                                        }
+                                        collTalkViewModel.loadOtherUserProfile(peer.uid)
+                                        activeOverlay = ActiveOverlay.OtherUserProfile(peer.uid)
                                     }
+                                },
+                                onFollowUser = { uid, name -> collTalkViewModel.followUser(uid, name) },
+                                onUnfollowUser = { uid, name -> collTalkViewModel.unfollowUser(uid, name) },
+                                onSendConnectionRequest = { uid, name -> collTalkViewModel.sendConnectionRequest(uid, name) },
+                                onAcceptConnectionRequest = { uid, name -> collTalkViewModel.acceptConnectionRequest(uid, name) },
+                                onRemoveConnection = { uid, name -> collTalkViewModel.removeConnection(uid, name) },
+                                onBlockUser = { uid, name -> collTalkViewModel.blockUser(uid, name) },
+                                onViewProfile = { peer ->
+                                    collTalkViewModel.loadOtherUserProfile(peer.uid)
+                                    activeOverlay = ActiveOverlay.OtherUserProfile(peer.uid)
                                 }
                             )
                         }
@@ -618,16 +794,22 @@ private fun CollTalkMainShell(
 
                         ActiveOverlay.Notifications -> {
                             NotificationsScreen(
-                                notifications = uiState.notifications,
+                                notifications = uiState.liveNotifications,
                                 onBack = { activeOverlay = ActiveOverlay.None },
                                 onMarkAllRead = { collTalkViewModel.markAllNotificationsRead() },
                                 onOpenNotification = { item ->
                                     collTalkViewModel.markNotificationRead(item.id)
                                     when {
-                                        item.targetId?.startsWith("conv_") == true -> openConversation(item.targetId, isExpanded)
+                                        item.targetId?.startsWith("conv_") == true ||
+                                            item.targetId?.startsWith("dm_") == true -> openConversation(item.targetId, isExpanded)
                                         item.targetId?.startsWith("notice_") == true -> openNoticeById(item.targetId)
                                         item.targetId?.startsWith("opp_") == true -> openOpportunityById(item.targetId)
                                         item.targetId?.startsWith("event_") == true -> openEventById(item.targetId)
+                                        item.targetTab == MainTab.EXPLORE && !item.targetId.isNullOrBlank() -> {
+                                            collTalkViewModel.selectPostForDetail(item.targetId)
+                                            currentTab = MainTab.EXPLORE
+                                            activeOverlay = ActiveOverlay.None
+                                        }
                                         else -> {
                                             currentTab = item.targetTab
                                             activeOverlay = ActiveOverlay.None
@@ -642,6 +824,123 @@ private fun CollTalkMainShell(
                                 selectedMode = currentThemeMode,
                                 onSelectMode = onSelectThemeMode,
                                 onBack = { activeOverlay = ActiveOverlay.None }
+                            )
+                        }
+
+                        ActiveOverlay.EditProfile -> {
+                            ProfileEditorScreen(
+                                profile = uiState.profile,
+                                usernameAvailability = uiState.usernameAvailability,
+                                isUploadingPhoto = uiState.uploadProgress != null,
+                                onCheckUsername = { collTalkViewModel.checkUsernameAvailability(it) },
+                                onUploadAvatarFile = { file -> collTalkViewModel.uploadCroppedProfilePhoto(file, isCover = false) },
+                                onUploadCoverFile = { file -> collTalkViewModel.uploadCroppedProfilePhoto(file, isCover = true) },
+                                onSaveProfile = { fullName, username, pronouns, bio, inst, campus, fac, dept, prog, gradYr, skills, acadInt, resInt, links, mentorAvail, guideTopics ->
+                                    collTalkViewModel.saveFullProfile(
+                                        fullName = fullName,
+                                        username = username,
+                                        pronouns = pronouns,
+                                        bio = bio,
+                                        institution = inst,
+                                        campus = campus,
+                                        faculty = fac,
+                                        department = dept,
+                                        programme = prog,
+                                        graduationYear = gradYr,
+                                        skills = skills,
+                                        academicInterests = acadInt,
+                                        researchInterests = resInt,
+                                        portfolioLinks = links,
+                                        mentorshipAvailable = mentorAvail,
+                                        guidanceTopics = guideTopics,
+                                        onSuccess = { activeOverlay = ActiveOverlay.None }
+                                    )
+                                },
+                                onBack = { activeOverlay = ActiveOverlay.None }
+                            )
+                        }
+
+                        ActiveOverlay.PrivacySettings -> {
+                            ProfilePrivacySettingsScreen(
+                                settings = uiState.privacySettings,
+                                hasVerifiedPhone = !Firebase.auth.currentUser?.phoneNumber.isNullOrBlank(),
+                                onSaveSettings = { updated ->
+                                    collTalkViewModel.saveFullPrivacySettings(updated) {
+                                        activeOverlay = ActiveOverlay.None
+                                    }
+                                },
+                                onBack = { activeOverlay = ActiveOverlay.None }
+                            )
+                        }
+
+                        is ActiveOverlay.OtherUserProfile -> {
+                            val targetUid = overlay.targetUid
+                            val isFollowing = targetUid in uiState.followingUids
+                            val isFollowPending = uiState.followingEdges.any { it.followingUid == targetUid && it.status == "pending" }
+                            val isConnected = targetUid in uiState.acceptedConnectionUids
+                            val isConnOutgoing = uiState.connectionEdges.any {
+                                it.status == "pending" && it.requesterUid == uiState.currentUserId &&
+                                    (it.userAUid == targetUid || it.userBUid == targetUid)
+                            }
+                            val isConnIncoming = targetUid in uiState.incomingConnectionRequestUids
+                            val isBlocked = targetUid in uiState.blockedUserIds
+
+                            OtherUserProfileScreen(
+                                bundle = uiState.activeOtherProfileBundle,
+                                isLoading = uiState.isLoadingOtherProfile,
+                                errorMessage = uiState.otherProfileError,
+                                isFollowing = isFollowing,
+                                isFollowPending = isFollowPending,
+                                isConnected = isConnected,
+                                isConnectionPendingOutgoing = isConnOutgoing,
+                                isConnectionPendingIncoming = isConnIncoming,
+                                isBlocked = isBlocked,
+                                storageRepository = collTalkViewModel.storageRepo,
+                                onBack = { activeOverlay = ActiveOverlay.None },
+                                onFollowToggle = { peer ->
+                                    if (isFollowing || isFollowPending) {
+                                        collTalkViewModel.unfollowUser(peer.uid, peer.displayName)
+                                    } else {
+                                        collTalkViewModel.followUser(
+                                            targetUid = peer.uid,
+                                            displayName = peer.displayName,
+                                            requireApproval = peer.followRequestPolicy == "approval_required"
+                                        )
+                                    }
+                                },
+                                onConnectAction = { peer ->
+                                    if (isConnected) {
+                                        collTalkViewModel.removeConnection(peer.uid, peer.displayName)
+                                    } else {
+                                        collTalkViewModel.sendConnectionRequest(peer.uid, peer.displayName)
+                                    }
+                                },
+                                onAcceptConnection = { peer ->
+                                    collTalkViewModel.acceptConnectionRequest(peer.uid, peer.displayName)
+                                },
+                                onMessageUser = { peer ->
+                                    collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                                        openConversation(convId, isExpanded)
+                                    }
+                                },
+                                onSubmitGuidanceOrMentorship = { uid, name, reqType, topic, msg ->
+                                    collTalkViewModel.submitGuidanceOrMentorshipRequest(uid, name, reqType, topic, msg)
+                                },
+                                onReportUser = { uid, name, reason ->
+                                    collTalkViewModel.submitReport(
+                                        targetTitle = "${name.ifBlank { uid }} ($uid)",
+                                        reason = reason,
+                                        targetType = "user"
+                                    )
+                                },
+                                onToggleBlockUser = { uid, name, currentlyBlocked ->
+                                    if (currentlyBlocked) {
+                                        collTalkViewModel.unblockUser(uid)
+                                    } else {
+                                        collTalkViewModel.blockUser(uid, name)
+                                        activeOverlay = ActiveOverlay.None
+                                    }
+                                }
                             )
                         }
 
@@ -823,33 +1122,104 @@ private fun CollTalkMainShell(
                                 MainTab.EXPLORE -> {
                                     ExploreScreen(
                                         uiState = uiState,
+                                        storageRepository = collTalkViewModel.storageRepo,
                                         onOpenSearch = { activeOverlay = ActiveOverlay.UniversalSearch },
                                         onOpenNotifications = { activeOverlay = ActiveOverlay.Notifications },
-                                        onToggleLike = { collTalkViewModel.toggleLikePost(it) },
-                                        onAddComment = { id, text -> collTalkViewModel.addCommentToPost(id, text) },
+                                        onOpenFindPeople = { activeOverlay = ActiveOverlay.ContactsAndDiscovery },
+                                        onOpenCommunities = {
+                                            activeOverlay = ActiveOverlay.CampusModule(module = CampusSubModule.COMMUNITIES)
+                                        },
+                                        onSelectMode = { collTalkViewModel.setExploreMode(it) },
+                                        onToggleMyCampus = { collTalkViewModel.setExploreMyCampusOnly(it) },
+                                        onSelectTopic = { collTalkViewModel.setExploreTopicFilter(it) },
+                                        onToggleChronological = { collTalkViewModel.setExploreChronological(it) },
+                                        onRefreshFeed = {
+                                            collTalkViewModel.refreshExploreFeed(reset = true)
+                                            collTalkViewModel.refreshStories()
+                                        },
+                                        onLoadMoreFeed = { collTalkViewModel.refreshExploreFeed(reset = false) },
+                                        onSelectPostForDetail = { collTalkViewModel.selectPostForDetail(it) },
+                                        onSelectStoryForViewers = { collTalkViewModel.selectStoryForViewers(it) },
+                                        onReactToPost = { postId, reaction ->
+                                            collTalkViewModel.reactToPost(postId, reaction)
+                                        },
+                                        onAddThreadedComment = { postId, text, parentId, replyToName ->
+                                            collTalkViewModel.addThreadedCommentToPost(postId, text, parentId, replyToName)
+                                        },
+                                        onVotePoll = { postId, optionIndex ->
+                                            collTalkViewModel.voteOnPostPoll(postId, optionIndex)
+                                        },
                                         onToggleSave = { post ->
                                             collTalkViewModel.toggleSaved(
                                                 targetId = post.id,
                                                 title = post.caption.take(48),
                                                 subtitle = "${post.authorName} · ${post.category}",
-                                                category = "Explore"
+                                                category = post.category.ifBlank { "Explore" }
                                             )
                                         },
-                                        onCreatePost = { category, caption, mediaKey, repoLink, skills ->
-                                            collTalkViewModel.createSocialPost(
-                                                category = category,
+                                        onShareToConversation = { post, convId ->
+                                            collTalkViewModel.sharePostToConversation(post, convId)
+                                            openConversation(convId, isExpanded)
+                                        },
+                                        onEditPost = { postId, caption, category, visibility, skillsCsv, topicsCsv, repoLink ->
+                                            collTalkViewModel.editSocialPost(
+                                                postId = postId,
                                                 caption = caption,
-                                                mediaKey = mediaKey,
+                                                category = category,
+                                                visibility = visibility,
+                                                skillsCsv = skillsCsv,
+                                                topicsCsv = topicsCsv,
+                                                repoLink = repoLink
+                                            )
+                                        },
+                                        onDeletePost = { collTalkViewModel.deleteSocialPost(it) },
+                                        onHideOrNotInterested = { postId, reason ->
+                                            collTalkViewModel.hideOrNotInterestedPost(postId, reason)
+                                        },
+                                        onMuteTopic = { collTalkViewModel.muteExploreTopic(it) },
+                                        onReportPost = { title ->
+                                            collTalkViewModel.submitReport(title, "Reported from Explore feed", "post")
+                                        },
+                                        onFollowAuthor = { uid, name -> collTalkViewModel.followUser(uid, name) },
+                                        onUnfollowAuthor = { uid, name -> collTalkViewModel.unfollowUser(uid, name) },
+                                        onSaveDraft = { draftId, type, caption, category, topicsCsv, skillsCsv, repoLink, visibility, communityId, uris, pollOptions ->
+                                            collTalkViewModel.savePostDraft(
+                                                draftId = draftId,
+                                                contentType = type,
+                                                caption = caption,
+                                                category = category,
+                                                topicsCsv = topicsCsv,
+                                                skillsCsv = skillsCsv,
                                                 repoLink = repoLink,
-                                                skillsText = skills
+                                                visibility = visibility,
+                                                communityId = communityId,
+                                                mediaUris = uris,
+                                                pollOptions = pollOptions
+                                            )
+                                        },
+                                        onDeleteDraft = { collTalkViewModel.deletePostDraft(it) },
+                                        onClearPublishError = { collTalkViewModel.clearPublishError() },
+                                        onPublishContent = { type, caption, category, visibility, communityId, skillsCsv, topicsCsv, repoLink, pollOptions, mediaUris, draftIdToClear, onPublished ->
+                                            collTalkViewModel.publishContentViaPipeline(
+                                                context = context,
+                                                contentType = type,
+                                                caption = caption,
+                                                category = category,
+                                                visibility = visibility,
+                                                communityId = communityId,
+                                                skillsCsv = skillsCsv,
+                                                topicsCsv = topicsCsv,
+                                                repoLink = repoLink,
+                                                pollOptions = pollOptions,
+                                                mediaUris = mediaUris,
+                                                draftIdToClear = draftIdToClear,
+                                                onPublished = onPublished
                                             )
                                         },
                                         onMarkStorySeen = { collTalkViewModel.markStorySeen(it) },
+                                        onDeleteStory = { collTalkViewModel.deleteStory(it) },
                                         onOpenProject = { openProjectById(it) },
-                                        onOpenEvent = { openEventById(it) },
-                                        onReportPost = { title ->
-                                            collTalkViewModel.submitReport(title, "Reported from Explore feed", "post")
-                                        }
+                                        onOpenEvent = { openEventById(it) }
                                     )
                                 }
 
@@ -880,6 +1250,12 @@ private fun CollTalkMainShell(
                                                 module = CampusSubModule.EVENT_HUB,
                                                 event = event
                                             )
+                                        },
+                                        onOpenInstitutionDirectory = {
+                                            activeOverlay = ActiveOverlay.InstitutionDirectory
+                                        },
+                                        onOpenInstitutionAdmin = {
+                                            activeOverlay = ActiveOverlay.InstitutionAdmin
                                         }
                                     )
                                 }
@@ -912,40 +1288,47 @@ private fun CollTalkMainShell(
                                 MainTab.PROFILE -> {
                                     ProfileScreen(
                                         uiState = uiState,
+                                        storageRepository = collTalkViewModel.storageRepo,
                                         currentThemeMode = currentThemeMode,
                                         openSettingsInitially = openProfileSettings,
                                         onSettingsConsumed = { openProfileSettings = false },
+                                        onOpenEditProfile = { activeOverlay = ActiveOverlay.EditProfile },
+                                        onOpenPrivacySettings = { activeOverlay = ActiveOverlay.PrivacySettings },
                                         onOpenAppearance = { activeOverlay = ActiveOverlay.AppearanceSettings },
                                         onOpenAccountSecurity = { activeOverlay = ActiveOverlay.AccountSecurity },
                                         onOpenContactsDiscovery = { activeOverlay = ActiveOverlay.ContactsAndDiscovery },
                                         onOpenDiagnostics = if (FeatureFlags.diagnosticsEnabled) {
                                             { activeOverlay = ActiveOverlay.DevDiagnostics }
                                         } else null,
-                                        onUpdateProfile = { fullName, username, institution, programme, bio, github, skills ->
-                                            collTalkViewModel.updateProfileDetails(
-                                                fullName = fullName,
-                                                username = username,
-                                                institution = institution,
-                                                programme = programme,
-                                                bio = bio,
-                                                githubUrl = github,
-                                                skillsCsv = skills
+                                        onOpenOtherUserProfile = { targetUid ->
+                                            collTalkViewModel.loadOtherUserProfile(targetUid)
+                                            activeOverlay = ActiveOverlay.OtherUserProfile(targetUid)
+                                        },
+                                        onUploadPortfolioMedia = { uri, vis, cb ->
+                                            collTalkViewModel.uploadPortfolioAttachment(context, uri, vis, cb)
+                                        },
+                                        onSavePortfolioItem = { existingId, type, title, desc, org, start, end, ongoing, mediaUrls, mediaPaths, links, vis, reqVerify ->
+                                            collTalkViewModel.upsertPortfolioItem(
+                                                existingId = existingId,
+                                                type = type,
+                                                title = title,
+                                                description = desc,
+                                                organization = org,
+                                                startDate = start,
+                                                endDate = end,
+                                                ongoing = ongoing,
+                                                mediaUrls = mediaUrls,
+                                                mediaStoragePaths = mediaPaths,
+                                                externalLinks = links,
+                                                visibility = vis,
+                                                requestVerification = reqVerify
                                             )
                                         },
-                                        onUploadProfilePhoto = { uri ->
-                                            collTalkViewModel.uploadProfilePhoto(context, uri)
-                                        },
-                                        onChangeThemeMode = { modeKey ->
-                                            onSelectThemeMode(ThemeMode.fromStorageKey(modeKey))
+                                        onDeletePortfolioItem = { itemId ->
+                                            collTalkViewModel.deletePortfolioItem(itemId)
                                         },
                                         onSubmitVerification = { email, enrollId ->
                                             collTalkViewModel.submitVerificationRequest(email, enrollId)
-                                        },
-                                        onOpenProject = { proj ->
-                                            activeOverlay = ActiveOverlay.CareerModule(
-                                                module = CareerSubModule.PROJECT_MARKETPLACE,
-                                                project = proj
-                                            )
                                         },
                                         onOpenAiAssistant = { activeOverlay = ActiveOverlay.AiAssistant },
                                         onSignOut = {
@@ -959,7 +1342,13 @@ private fun CollTalkMainShell(
                                             collTalkViewModel.deleteAccount(context) {
                                                 signOutUser(credentialManager = credentialManager, scope = scope)
                                             }
-                                        }
+                                        },
+                                        onApproveFollowRequest = { uid, name -> collTalkViewModel.approveFollowRequest(uid, name) },
+                                        onDeclineFollowRequest = { uid -> collTalkViewModel.declineFollowRequest(uid) },
+                                        onUnfollowUser = { uid, name -> collTalkViewModel.unfollowUser(uid, name) },
+                                        onAcceptConnectionRequest = { uid, name -> collTalkViewModel.acceptConnectionRequest(uid, name) },
+                                        onDeclineConnectionRequest = { uid -> collTalkViewModel.declineConnectionRequest(uid) },
+                                        onRemoveConnection = { uid, name -> collTalkViewModel.removeConnection(uid, name) }
                                     )
                                 }
                             }

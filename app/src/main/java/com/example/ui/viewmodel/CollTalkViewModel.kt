@@ -13,9 +13,15 @@ import com.example.data.local.CachedConversationEntity
 import com.example.data.local.CachedMessageEntity
 import com.example.data.local.MessagingLocalDb
 import com.example.data.local.OutgoingMessageEntity
+import com.example.data.local.PostDraftEntity
 import com.example.data.model.*
+import com.example.data.repository.CampusEcosystemRepository
 import com.example.data.repository.CollTalkRepository
+import com.example.data.repository.PostPublishRequest
+import com.example.data.repository.ProfilePortfolioRepository
+import com.example.data.repository.SocialNetworkRepository
 import com.example.data.repository.StorageRepository
+import com.example.data.repository.StoryPublishRequest
 import com.example.media.RecordedVoiceNote
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.storage.UploadTask
@@ -95,8 +101,84 @@ data class CollTalkUiState(
     val localComments: Map<String, List<Pair<String, String>>> = emptyMap(),
     val localNotificationsRead: Set<String> = emptySet(),
     val seenStories: Set<String> = emptySet(),
-    val lastReadTimestampsByConv: Map<String, Long> = emptyMap()
+    val lastReadTimestampsByConv: Map<String, Long> = emptyMap(),
+    // --- Phase 4 Social Network, Explore, Stories, Drafts & Universal Search ---
+    val followingEdges: List<FollowEdgeDoc> = emptyList(),
+    val followerEdges: List<FollowEdgeDoc> = emptyList(),
+    val connectionEdges: List<ConnectionEdgeDoc> = emptyList(),
+    val hiddenContentDocs: List<HiddenContentDoc> = emptyList(),
+    val socialNotifications: List<SocialNotificationDoc> = emptyList(),
+    val postDrafts: List<PostDraftEntity> = emptyList(),
+    val authorizedFeedPosts: List<SharedPostDoc> = emptyList(),
+    val authorizedStories: List<StoryDoc> = emptyList(),
+    val activePostIdForDetail: String? = null,
+    val activePostComments: List<PostCommentDoc> = emptyList(),
+    val activePostPollVotes: List<PostPollVoteDoc> = emptyList(),
+    val activeStoryIdForViewers: String? = null,
+    val activeStoryViewers: List<StoryViewerDoc> = emptyList(),
+    val userReactionsByPost: Map<String, String> = emptyMap(),
+    val exploreMode: ExploreFeedMode = ExploreFeedMode.FOR_YOU,
+    val exploreMyCampusOnly: Boolean = false,
+    val exploreTopicFilter: String = "All",
+    val exploreChronological: Boolean = false,
+    val isFeedLoading: Boolean = false,
+    val isFeedRefreshing: Boolean = false,
+    val feedNextCursor: String? = null,
+    val hasMoreFeed: Boolean = false,
+    val feedError: String? = null,
+    val isPublishingPost: Boolean = false,
+    val publishStepLabel: String = "",
+    val publishProgress: Float = 0f,
+    val publishError: String? = null,
+    val universalSearchResult: UniversalSearchResult = UniversalSearchResult(),
+    val isSearchingUniversal: Boolean = false,
+    val universalSearchError: String? = null,
+    // --- Phase 5 Advanced Profiles, Academic Portfolio & Contribution-Based Reputation ---
+    val myPortfolioItems: List<PortfolioItemDoc> = emptyList(),
+    val myReputationSummary: ReputationSummaryDoc = ReputationSummaryDoc(),
+    val myReputationEvents: List<ReputationEventDoc> = emptyList(),
+    val activeOtherProfileBundle: AuthorizedProfileBundle? = null,
+    val isLoadingOtherProfile: Boolean = false,
+    val otherProfileError: String? = null,
+    // --- Phase 6 Verified Campus & Institutional Ecosystem ---
+    val institutions: List<InstitutionDoc> = emptyList(),
+    val selectedHierarchyInstitutionId: String = "",
+    val institutionCampuses: List<InstitutionHierarchyNodeDoc> = emptyList(),
+    val institutionFaculties: List<InstitutionHierarchyNodeDoc> = emptyList(),
+    val institutionDepartments: List<InstitutionHierarchyNodeDoc> = emptyList(),
+    val institutionProgrammes: List<InstitutionHierarchyNodeDoc> = emptyList(),
+    val institutionBatches: List<InstitutionHierarchyNodeDoc> = emptyList(),
+    val myVerificationRequests: List<VerificationRequestDoc> = emptyList(),
+    val officialAnnouncementDocs: List<OfficialAnnouncementDoc> = emptyList(),
+    val campusCommunities: List<CommunityDoc> = emptyList(),
+    val campusClubs: List<ClubDoc> = emptyList(),
+    val campusEventDocs: List<EventDoc> = emptyList(),
+    val activeEventRegistrations: List<EventRegistrationDoc> = emptyList(),
+    val academicResourceDocs: List<AcademicResourceDoc> = emptyList(),
+    val sharedAnonymousQuestions: List<AnonymousQuestionDoc> = emptyList(),
+    val anonymousAnswersByQuestion: Map<String, List<AnonymousAnswerDoc>> = emptyMap(),
+    val approvedFacultyProfiles: List<PublicProfileDoc> = emptyList(),
+    val institutionVerificationRequests: List<VerificationRequestDoc> = emptyList(),
+    val institutionMembers: List<InstitutionMemberDoc> = emptyList(),
+    val institutionReports: List<InstitutionReportDoc> = emptyList()
 ) {
+    val currentUid: String get() = currentUserId
+
+    val isOfficialPublisher: Boolean
+        get() = CampusDomainEngine.canPublishOfficial(
+            approvedVerificationStatus = profile.approvedVerificationStatus,
+            verifiedInstitutionId = profile.verifiedInstitutionId,
+            targetInstitutionId = profile.verifiedInstitutionId,
+            approvedRole = profile.approvedRole,
+        )
+
+    val isInstitutionAdmin: Boolean
+        get() = CampusDomainEngine.canAccessInstitutionAdmin(
+            approvedVerificationStatus = profile.approvedVerificationStatus,
+            verifiedInstitutionId = profile.verifiedInstitutionId,
+            targetInstitutionId = profile.verifiedInstitutionId,
+            approvedRole = profile.approvedRole,
+        )
     val customFolders: List<String>
         get() = records.filter { it.recordType == RecordTypes.CUSTOM_FOLDER }.map { it.title }
 
@@ -329,42 +411,277 @@ data class CollTalkUiState(
             )
         }
 
+    // Authoritative Phase 4 social relationship sets
+    val followingUids: Set<String>
+        get() = followingEdges.filter { it.status == "active" }.map { it.followingUid }.toSet()
+
+    val pendingOutgoingFollowUids: Set<String>
+        get() = followingEdges.filter { it.status == "pending" }.map { it.followingUid }.toSet()
+
+    val followerUids: Set<String>
+        get() = followerEdges.filter { it.status == "active" }.map { it.followerUid }.toSet()
+
+    val incomingFollowRequestUids: Set<String>
+        get() = followerEdges.filter { it.status == "pending" }.map { it.followerUid }.toSet()
+
+    val acceptedConnectionUids: Set<String>
+        get() = connectionEdges
+            .filter { it.status == "accepted" }
+            .mapNotNull { edge -> edge.participantIds.firstOrNull { it != currentUserId } }
+            .toSet()
+
+    val incomingConnectionRequestUids: Set<String>
+        get() = connectionEdges
+            .filter { it.status == "pending" && it.requesterUid != currentUserId }
+            .mapNotNull { edge -> edge.participantIds.firstOrNull { it != currentUserId } }
+            .toSet()
+
+    val pendingOutgoingConnectionUids: Set<String>
+        get() = connectionEdges
+            .filter { it.status == "pending" && it.requesterUid == currentUserId }
+            .mapNotNull { edge -> edge.participantIds.firstOrNull { it != currentUserId } }
+            .toSet()
+
+    val hiddenPostIds: Set<String>
+        get() = hiddenContentDocs
+            .filter { it.targetType in listOf("post", "video") }
+            .map { it.targetId }
+            .toSet()
+
+    val mutedTopics: Set<String>
+        get() = hiddenContentDocs
+            .filter { it.targetType == "topic" }
+            .map { it.targetId }
+            .toSet()
+
     val exploreFeed: List<ExploreItem>
-        get() = sharedPosts
-            .filter { it.authorId !in blockedUserIds }
-            .map { post ->
+        get() {
+            val combinedPosts = (authorizedFeedPosts + sharedPosts)
+                .associateBy { it.id }
+                .values
+                .filter { it.moderationStatus == "active" && it.authorId !in blockedUserIds && it.id !in hiddenPostIds }
+
+            if (combinedPosts.isEmpty()) return emptyList()
+
+            val savedCategories = records
+                .filter { it.recordType == RecordTypes.SAVED }
+                .map { it.category }
+                .filter { it.isNotBlank() }
+                .toSet()
+
+            val criteria = RecommendationCriteria(
+                viewerUid = currentUserId,
+                viewerInstitution = profile.institution,
+                viewerInstitutionId = profile.verifiedInstitutionId.ifBlank { profile.institutionId },
+                interests = profile.interests.toSet(),
+                skills = profile.skills.toSet(),
+                followedUids = followingUids,
+                acceptedConnectionUids = acceptedConnectionUids,
+                memberCommunityIds = joinedCommunityIds,
+                savedCategories = savedCategories,
+                blockedUids = blockedUserIds,
+                hiddenPostIds = hiddenPostIds,
+                mutedTopics = mutedTopics
+            )
+
+            val rankables = combinedPosts.map { post ->
+                RankablePost(
+                    id = post.id,
+                    authorId = post.authorId,
+                    authorName = post.authorName,
+                    institution = post.institution,
+                    institutionId = post.institutionId,
+                    communityId = post.communityId,
+                    category = post.category,
+                    topics = post.topics,
+                    skills = post.skills,
+                    visibility = post.visibility,
+                    createdAtMs = post.createdAt?.toDate()?.time ?: 0L,
+                    reactionCount = post.reactionCount.toInt(),
+                    commentCount = post.commentCount.toInt()
+                )
+            }
+
+            val effectiveMode = if (exploreMode == ExploreFeedMode.SHORT_VIDEO) "discover" else exploreMode.wireValue
+            val ranked = SocialRecommendationEngine.rankAndExplain(
+                posts = rankables,
+                criteria = criteria,
+                mode = effectiveMode,
+                myCampusOnly = exploreMyCampusOnly,
+                topicFilter = exploreTopicFilter,
+                chronological = exploreChronological
+            )
+            val postById = combinedPosts.associateBy { it.id }
+            val usersByUid = discoverableUsers.associateBy { it.uid }
+
+            return ranked.mapNotNull { result ->
+                val post = postById[result.postId] ?: return@mapNotNull null
+                if (exploreMode == ExploreFeedMode.SHORT_VIDEO &&
+                    post.mediaType != "video" &&
+                    post.contentType != "video"
+                ) {
+                    return@mapNotNull null
+                }
+
+                val isDetailPost = activePostIdForDetail == post.id
+                val detailedComments = if (isDetailPost) {
+                    activePostComments.map { c ->
+                        UiPostComment(
+                            id = c.id,
+                            authorId = c.authorId,
+                            authorName = c.authorName.ifBlank { "Member" },
+                            text = c.text,
+                            timeAgo = formatShortTime(c.createdAt?.toDate()),
+                            parentCommentId = c.parentCommentId,
+                            replyToAuthorName = c.replyToAuthorName,
+                            createdAtMs = c.createdAt?.toDate()?.time ?: 0L
+                        )
+                    }
+                } else emptyList()
+
+                val pollVoteCounts = if (isDetailPost) {
+                    activePostPollVotes.groupingBy { it.optionIndex }.eachCount()
+                } else emptyMap()
+                val userVoteIdx = if (isDetailPost) {
+                    activePostPollVotes.firstOrNull { it.voterUid == currentUserId || it.id == currentUserId }?.optionIndex
+                } else null
+
+                val urls = post.mediaUrls.ifEmpty { listOfNotNull(post.mediaUrl.takeIf { it.isNotBlank() }) }
+                val paths = post.mediaStoragePaths.ifEmpty { listOfNotNull(post.mediaStoragePath.takeIf { it.isNotBlank() }) }
+                val badge = when {
+                    post.mediaType == "video" || post.contentType == "video" -> "VIDEO"
+                    post.pollOptions.size >= 2 || post.contentType == "poll" -> "POLL"
+                    post.contentType == "question" -> "QUESTION"
+                    urls.size > 1 || paths.size > 1 || post.mediaType == "multi_image" -> "MULTI"
+                    post.category == "Projects" || post.contentType == "project" -> "PROJECT"
+                    post.contentType == "research" -> "RESEARCH"
+                    post.contentType == "achievement" -> "ACHIEVEMENT"
+                    else -> ""
+                }
+                val authorProfile = usersByUid[post.authorId]
+                val verification = when {
+                    authorProfile?.approvedVerificationStatus == "Verified" -> VerificationTier.STUDENT
+                    else -> VerificationTier.NONE
+                }
+                val userReaction = userReactionsByPost[post.id] ?: if (post.id in localLikes) "like" else null
+                val reason = post.recommendationReason.ifBlank { result.explanation }
+
                 ExploreItem(
                     id = post.id,
-                    authorName = post.authorName.ifBlank { "CollTalk Member" },
-                    authorHandle = post.authorHandle.ifBlank { "member" },
-                    institution = post.institution.ifBlank { "CollTalk Network" },
-                    verification = VerificationTier.NONE,
+                    authorName = post.authorName.ifBlank { authorProfile?.displayName?.ifBlank { "CollTalk Member" } ?: "CollTalk Member" },
+                    authorHandle = post.authorHandle.ifBlank { authorProfile?.username.orEmpty() },
+                    institution = post.institution.ifBlank { authorProfile?.institution.orEmpty() },
+                    verification = verification,
                     category = post.category,
                     caption = post.caption,
                     timeAgo = formatShortTime(post.createdAt?.toDate()),
                     visual = mapMediaKey(post.mediaKey),
-                    mediaBadge = if (post.category == "Projects") "PROJECT" else "",
-                    likesCount = post.reactionCount.toInt() + if (post.id in localLikes) 1 else 0,
-                    comments = localComments[post.id].orEmpty(),
+                    mediaBadge = badge,
+                    likesCount = post.reactionCount.toInt(),
+                    comments = detailedComments.map { it.authorName to it.text }.ifEmpty { localComments[post.id].orEmpty() },
                     repoLink = post.repoLink,
                     skills = post.skills,
-                    origin = DataOrigin.CONNECTED_CLOUD
+                    linkedProjectId = post.linkedProjectId.takeIf { it.isNotBlank() },
+                    linkedEventId = post.linkedEventId.takeIf { it.isNotBlank() },
+                    origin = DataOrigin.CONNECTED_CLOUD,
+                    authorId = post.authorId,
+                    institutionId = post.institutionId,
+                    communityId = post.communityId,
+                    contentType = post.contentType,
+                    visibility = post.visibility,
+                    mediaType = post.mediaType,
+                    mediaUrls = urls,
+                    mediaStoragePaths = paths,
+                    thumbnailUrl = post.thumbnailUrl,
+                    thumbnailStoragePath = post.thumbnailStoragePath,
+                    topics = post.topics,
+                    pollOptions = post.pollOptions,
+                    pollVoteCounts = pollVoteCounts,
+                    userPollVoteIndex = userVoteIdx,
+                    userReactionType = userReaction,
+                    recommendationReason = reason,
+                    commentCount = maxOf(post.commentCount.toInt(), detailedComments.size),
+                    createdAtMs = post.createdAt?.toDate()?.time ?: 0L,
+                    detailedComments = detailedComments
+                )
+            }
+        }
+
+    val activeStories: List<StoryItem>
+        get() {
+            val nowMs = System.currentTimeMillis()
+            return authorizedStories
+                .filter { story ->
+                    story.authorId !in blockedUserIds &&
+                        StoryExpiryPolicy.isStoryActive(story.expiresAt?.toDate()?.time ?: 0L, nowMs)
+                }
+                .map { doc ->
+                    val expiresMs = doc.expiresAt?.toDate()?.time ?: 0L
+                    StoryItem(
+                        id = doc.id,
+                        authorName = doc.authorName.ifBlank { "CollTalk Member" },
+                        clubOrDept = doc.institution.ifBlank { "CollTalk" },
+                        caption = doc.caption,
+                        timeAgo = StoryExpiryPolicy.remainingTimeLabel(expiresMs, nowMs),
+                        visual = MediaVisualType.PHOTO_HACKATHON,
+                        seen = doc.id in seenStories,
+                        authorId = doc.authorId,
+                        mediaUrl = doc.mediaUrl,
+                        mediaStoragePath = doc.mediaStoragePath,
+                        thumbnailUrl = doc.thumbnailUrl,
+                        thumbnailStoragePath = doc.thumbnailStoragePath,
+                        mediaType = doc.mediaType,
+                        visibility = doc.visibility,
+                        expiresAtMs = expiresMs,
+                        createdAtMs = doc.createdAt?.toDate()?.time ?: 0L,
+                        viewersCount = if (activeStoryIdForViewers == doc.id) activeStoryViewers.size else 0
+                    )
+                }
+        }
+
+    val liveNotifications: List<AppNotificationItem>
+        get() = socialNotifications
+            .filter { it.actorUid !in blockedUserIds }
+            .map { doc ->
+                val targetTab = when (doc.targetType) {
+                    "post", "story" -> MainTab.EXPLORE
+                    "user", "follow", "connection" -> MainTab.PROFILE
+                    "conversation" -> MainTab.CHATS
+                    else -> MainTab.EXPLORE
+                }
+                AppNotificationItem(
+                    id = doc.id,
+                    category = doc.category.ifBlank { "Social" },
+                    title = doc.title.ifBlank { "CollTalk Activity" },
+                    body = doc.body,
+                    timeAgo = formatShortTime(doc.createdAt?.toDate()),
+                    unread = !doc.read && doc.id !in localNotificationsRead,
+                    targetTab = targetTab,
+                    targetId = doc.targetId.takeIf { it.isNotBlank() }
                 )
             }
 
     val unreadNotificationCount: Int
-        get() = notifications.count { it.unread && it.id !in localNotificationsRead }
+        get() = liveNotifications.count { it.unread }
 
     val realProjectsCount: Int
-        get() = projects.count { it.ownerName == profile.fullName && profile.fullName.isNotBlank() } +
-            records.count { it.recordType == RecordTypes.PROJECT_APPLICATION }
+        get() = myPortfolioItems.count { PortfolioItemType.fromWireKey(it.itemType).isProjectMetric } +
+            projects.count { it.ownerName == profile.fullName && profile.fullName.isNotBlank() }
 
     val realContributionsCount: Int
-        get() = sharedPosts.count { it.authorId == currentUserId } +
-            records.count { it.recordType == RecordTypes.ANONYMOUS_QUESTION }
+        get() = myReputationSummary.contributionCount
+
+    val realPostsCount: Int
+        get() = (authorizedFeedPosts + sharedPosts).distinctBy { it.id }.count { it.authorId == currentUserId }
+
+    val realFollowersCount: Int
+        get() = followerUids.size
+
+    val realFollowingCount: Int
+        get() = followingUids.size
 
     val realConnectionsCount: Int
-        get() = sharedConversations.count { it.type == "direct" }
+        get() = acceptedConnectionUids.size
 }
 
 private fun formatShortTime(date: Date?): String {
@@ -388,14 +705,28 @@ class CollTalkViewModel(
     private val userDisplayName: String?,
     private val userEmail: String?,
     private val storageRepository: StorageRepository = StorageRepository(),
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val socialRepository: SocialNetworkRepository? = appContext?.let {
+        SocialNetworkRepository(it, storageRepository)
+    },
+    private val profilePortfolioRepository: ProfilePortfolioRepository? = appContext?.let {
+        ProfilePortfolioRepository(it)
+    },
+    private val campusRepository: CampusEcosystemRepository? = appContext?.let {
+        CampusEcosystemRepository(it)
+    }
 ) : ViewModel() {
+
+    val storageRepo: StorageRepository get() = storageRepository
 
     private val localDb: MessagingLocalDb? = appContext?.let { MessagingLocalDb.getInstance(it) }
     private val messagingDao = localDb?.messagingDao()
+    private val postDraftDao = localDb?.postDraftDao()
 
     private val _localState = MutableStateFlow(CollTalkUiState(currentUserId = currentUserId))
     private val _activeConversationId = MutableStateFlow<String?>(null)
+    private val _activePostIdForDetail = MutableStateFlow<String?>(null)
+    private val _activeStoryIdForViewers = MutableStateFlow<String?>(null)
     private val _syncGeneration = MutableStateFlow(0)
 
     private val activeUploadTasks = mutableMapOf<String, UploadTask>()
@@ -558,12 +889,84 @@ class CollTalkViewModel(
         repository.observeRegisteredDevices(currentUserId)
     }
 
+    private val followingFlow: Flow<List<FollowEdgeDoc>> = _syncGeneration.flatMapLatest {
+        socialRepository?.observeFollowingEdges(currentUserId) ?: flowOf(emptyList())
+    }
+
+    private val followersFlow: Flow<List<FollowEdgeDoc>> = _syncGeneration.flatMapLatest {
+        socialRepository?.observeFollowerEdges(currentUserId) ?: flowOf(emptyList())
+    }
+
+    private val connectionsFlow: Flow<List<ConnectionEdgeDoc>> = _syncGeneration.flatMapLatest {
+        socialRepository?.observeConnections(currentUserId) ?: flowOf(emptyList())
+    }
+
+    private val hiddenContentFlow: Flow<List<HiddenContentDoc>> = _syncGeneration.flatMapLatest {
+        socialRepository?.observeHiddenContent(currentUserId) ?: flowOf(emptyList())
+    }
+
+    private val socialNotificationsFlow: Flow<List<SocialNotificationDoc>> = _syncGeneration.flatMapLatest {
+        socialRepository?.observeUserNotifications(currentUserId) ?: flowOf(emptyList())
+    }
+
+    private val postDraftsFlow: Flow<List<PostDraftEntity>> = _syncGeneration.flatMapLatest {
+        postDraftDao?.observeDrafts(currentUserId)?.catch { emit(emptyList()) } ?: flowOf(emptyList())
+    }
+
+    private val activePostCommentsFlow: Flow<List<PostCommentDoc>> = _activePostIdForDetail
+        .flatMapLatest { postId ->
+            if (postId.isNullOrBlank() || socialRepository == null) {
+                flowOf(emptyList())
+            } else {
+                socialRepository.observePostComments(postId)
+            }
+        }
+
+    private val activePostPollVotesFlow: Flow<List<PostPollVoteDoc>> = _activePostIdForDetail
+        .flatMapLatest { postId ->
+            if (postId.isNullOrBlank() || socialRepository == null) {
+                flowOf(emptyList())
+            } else {
+                socialRepository.observePostPollVotes(postId)
+            }
+        }
+
+    private val activeStoryViewersFlow: Flow<List<StoryViewerDoc>> = _activeStoryIdForViewers
+        .flatMapLatest { storyId ->
+            if (storyId.isNullOrBlank() || socialRepository == null) {
+                flowOf(emptyList())
+            } else {
+                socialRepository.observeStoryViewers(storyId)
+            }
+        }
+
+    private val socialGraphFlow = combine(
+        followingFlow,
+        followersFlow,
+        connectionsFlow,
+        hiddenContentFlow,
+        socialNotificationsFlow
+    ) { following, followers, connections, hidden, notifs ->
+        SocialGraphBundle(following, followers, connections, hidden, notifs)
+    }
+
+    private val socialDetailFlow = combine(
+        postDraftsFlow,
+        activePostCommentsFlow,
+        activePostPollVotesFlow,
+        activeStoryViewersFlow
+    ) { drafts, comments, pollVotes, viewers ->
+        SocialDetailBundle(drafts, comments, pollVotes, viewers)
+    }
+
     private val secondaryAccountFlow = combine(
         recordsFlow,
         privacySettingsFlow,
-        registeredDevicesFlow
-    ) { records, privacy, devices ->
-        SecondaryAccountBundle(records, privacy, devices)
+        registeredDevicesFlow,
+        socialGraphFlow,
+        socialDetailFlow
+    ) { records, privacy, devices, socialGraph, socialDetail ->
+        SecondaryAccountBundle(records, privacy, devices, socialGraph, socialDetail)
     }
 
     private val activeConversationMetaFlow = combine(
@@ -594,12 +997,34 @@ class CollTalkViewModel(
         ActiveRealtimeBundle(msgs, receipts, meta)
     }
 
+    private val myPortfolioFlow: Flow<List<PortfolioItemDoc>> = _syncGeneration.flatMapLatest {
+        profilePortfolioRepository?.observeMyPortfolioItems(currentUserId) ?: flowOf(emptyList())
+    }
+
+    private val myReputationSummaryFlow: Flow<ReputationSummaryDoc> = _syncGeneration.flatMapLatest {
+        profilePortfolioRepository?.observeMyReputationSummary(currentUserId)
+            ?: flowOf(ReputationSummaryDoc(id = currentUserId, userId = currentUserId))
+    }
+
+    private val myReputationEventsFlow: Flow<List<ReputationEventDoc>> = _syncGeneration.flatMapLatest {
+        profilePortfolioRepository?.observeMyReputationEvents(currentUserId) ?: flowOf(emptyList())
+    }
+
+    private val profilePortfolioFlow = combine(
+        myPortfolioFlow,
+        myReputationSummaryFlow,
+        myReputationEventsFlow
+    ) { items, repSummary, repEvents ->
+        ProfilePortfolioBundle(items, repSummary, repEvents)
+    }
+
     val uiState: StateFlow<CollTalkUiState> = combine(
         primaryCloudFlow,
         activeRealtimeFlow,
         secondaryAccountFlow,
+        profilePortfolioFlow,
         _localState
-    ) { primary, realtime, secondary, local ->
+    ) { primary, realtime, secondary, portfolioBundle, local ->
         val resolvedProfile = primary.profile ?: local.profile.copy(
             userId = currentUserId,
             fullName = userDisplayName?.trim()?.takeIf { it.isNotBlank() } ?: local.profile.fullName
@@ -622,7 +1047,21 @@ class CollTalkViewModel(
             sharedPosts = primary.posts,
             records = secondary.records,
             privacySettings = secondary.privacy,
-            registeredDevices = secondary.devices
+            registeredDevices = secondary.devices,
+            followingEdges = secondary.socialGraph.following,
+            followerEdges = secondary.socialGraph.followers,
+            connectionEdges = secondary.socialGraph.connections,
+            hiddenContentDocs = secondary.socialGraph.hidden,
+            socialNotifications = secondary.socialGraph.notifications,
+            postDrafts = secondary.socialDetail.drafts,
+            activePostIdForDetail = _activePostIdForDetail.value,
+            activePostComments = secondary.socialDetail.comments,
+            activePostPollVotes = secondary.socialDetail.pollVotes,
+            activeStoryIdForViewers = _activeStoryIdForViewers.value,
+            activeStoryViewers = secondary.socialDetail.storyViewers,
+            myPortfolioItems = portfolioBundle.items,
+            myReputationSummary = portfolioBundle.reputationSummary,
+            myReputationEvents = portfolioBundle.reputationEvents
         )
     }.stateIn(
         scope = viewModelScope,
@@ -637,6 +1076,9 @@ class CollTalkViewModel(
         observeBackgroundDeliveryAndCache()
         observeActiveReadCursorAndCache()
         startTypingFreshnessTicker()
+        refreshExploreFeed(reset = true)
+        refreshStories()
+        observePhase6CampusEcosystem()
     }
 
     private fun purgeOtherAccountCaches() {
@@ -817,8 +1259,9 @@ class CollTalkViewModel(
 
     fun setAppForegroundPresence(online: Boolean) {
         viewModelScope.launch {
-            val visible = uiState.value.privacySettings.lastSeenVisibility != "nobody"
-            repository.updatePresence(online = online, visible = visible)
+            val privacy = uiState.value.privacySettings
+            val visible = privacy.onlineStatusVisible && privacy.lastSeenVisibility != "nobody"
+            repository.updatePresence(online = online && privacy.onlineStatusVisible, visible = visible)
             if (online) {
                 flushPendingOutbox()
             }
@@ -1786,12 +2229,252 @@ class CollTalkViewModel(
                 onProgress = { p -> _localState.update { it.copy(uploadProgress = p) } }
             ).onSuccess { result ->
                 _localState.update { it.copy(uploadProgress = null) }
-                repository.updateProfile(profileImageUrl = result.downloadUrl)
+                repository.updateProfile(
+                    profileImageUrl = result.downloadUrl,
+                    profileImageStoragePath = result.storagePath
+                )
                 showToast("Profile photo updated")
             }.onFailure { err ->
                 _localState.update { it.copy(uploadProgress = null) }
                 val mapped = CollTalkError.fromThrowable(err, "photo upload")
                 showToast(mapped.userMessage)
+            }
+        }
+    }
+
+    fun uploadCroppedProfilePhoto(file: File, isCover: Boolean) {
+        viewModelScope.launch {
+            _localState.update { it.copy(uploadProgress = 0.05f) }
+            storageRepository.uploadProfileLocalFile(
+                file = file,
+                kind = if (isCover) "cover" else "avatar",
+                onProgress = { p -> _localState.update { it.copy(uploadProgress = p) } }
+            ).onSuccess { result ->
+                _localState.update { it.copy(uploadProgress = null) }
+                if (isCover) {
+                    repository.updateProfile(
+                        coverImageUrl = result.downloadUrl,
+                        coverImageStoragePath = result.storagePath
+                    )
+                    showToast("Cover image updated")
+                } else {
+                    repository.updateProfile(
+                        profileImageUrl = result.downloadUrl,
+                        profileImageStoragePath = result.storagePath
+                    )
+                    showToast("Profile photo updated")
+                }
+            }.onFailure { err ->
+                _localState.update { it.copy(uploadProgress = null) }
+                showToast(CollTalkError.fromThrowable(err, "image upload").userMessage)
+            }
+        }
+    }
+
+    fun saveFullProfile(
+        fullName: String,
+        username: String,
+        pronouns: String,
+        bio: String,
+        institution: String,
+        campus: String,
+        faculty: String,
+        department: String,
+        programme: String,
+        graduationYear: String,
+        skills: List<String>,
+        academicInterests: List<String>,
+        researchInterests: List<String>,
+        portfolioLinks: List<PortfolioLinkDoc>,
+        mentorshipAvailable: Boolean,
+        guidanceTopics: List<String>,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val currentHandle = uiState.value.profile.username.trim().lowercase()
+            val desiredHandle = ConversationIdFactory.normalizeUsername(username)
+            if (desiredHandle.length >= 3 && desiredHandle != currentHandle) {
+                val handleRes = repository.changeUsernameAtomic(desiredHandle)
+                if (handleRes.isFailure) {
+                    showToast(handleRes.exceptionOrNull()?.message ?: "Username could not be changed.")
+                    return@launch
+                }
+            }
+            val githubFallback = portfolioLinks.firstOrNull {
+                it.label.contains("github", ignoreCase = true) || it.url.contains("github.com", ignoreCase = true)
+            }?.url ?: uiState.value.profile.githubUrl
+
+            repository.updateProfile(
+                fullName = fullName,
+                pronouns = pronouns,
+                bio = bio,
+                institution = institution,
+                campus = campus,
+                faculty = faculty,
+                department = department,
+                programme = programme,
+                graduationYear = graduationYear,
+                githubUrl = githubFallback,
+                skills = skills,
+                interests = academicInterests,
+                academicInterests = academicInterests,
+                researchInterests = researchInterests,
+                portfolioLinks = portfolioLinks,
+                mentorshipAvailable = mentorshipAvailable,
+                guidanceTopics = guidanceTopics
+            ).onSuccess {
+                showToast("Profile saved and synced")
+                onSuccess()
+            }.onFailure { err ->
+                showToast(CollTalkError.fromThrowable(err, "profile update").userMessage)
+            }
+        }
+    }
+
+    fun saveFullPrivacySettings(settings: UserPrivacySettingsDoc, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.updateFullPrivacySettings(settings)
+                .onSuccess {
+                    showToast("Privacy controls saved")
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    showToast(CollTalkError.fromThrowable(err, "privacy settings").userMessage)
+                }
+        }
+    }
+
+    fun uploadPortfolioAttachment(
+        context: Context,
+        uri: Uri,
+        visibility: String,
+        onComplete: (String?, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val tempItemId = "item_${System.currentTimeMillis()}"
+            storageRepository.uploadPortfolioMedia(
+                context = context,
+                itemId = tempItemId,
+                uri = uri,
+                visibility = visibility
+            ).onSuccess { res ->
+                onComplete(res.downloadUrl, res.storagePath)
+                showToast("Attachment uploaded")
+            }.onFailure { err ->
+                onComplete(null, null)
+                showToast(CollTalkError.fromThrowable(err, "portfolio upload").userMessage)
+            }
+        }
+    }
+
+    fun upsertPortfolioItem(
+        existingId: String?,
+        type: PortfolioItemType,
+        title: String,
+        description: String,
+        organization: String,
+        startDate: String,
+        endDate: String,
+        ongoing: Boolean,
+        mediaUrls: List<String>,
+        mediaStoragePaths: List<String>,
+        externalLinks: List<String>,
+        visibility: String,
+        requestVerification: Boolean
+    ) {
+        viewModelScope.launch {
+            val repo = profilePortfolioRepository ?: return@launch
+            val instId = uiState.value.profile.verifiedInstitutionId.ifBlank { uiState.value.profile.institutionId }
+            repo.upsertPortfolioItem(
+                existingItemId = existingId,
+                itemType = type,
+                title = title,
+                description = description,
+                organization = organization,
+                institutionId = instId,
+                startDate = startDate,
+                endDate = endDate,
+                ongoing = ongoing,
+                mediaUrls = mediaUrls,
+                mediaStoragePaths = mediaStoragePaths,
+                externalLinks = externalLinks,
+                visibility = visibility,
+                requestVerification = requestVerification
+            ).onSuccess {
+                showToast(if (existingId == null) "Portfolio entry added" else "Portfolio entry updated")
+            }.onFailure { err ->
+                showToast(err.message ?: "Could not save portfolio entry")
+            }
+        }
+    }
+
+    fun deletePortfolioItem(itemId: String) {
+        viewModelScope.launch {
+            val repo = profilePortfolioRepository ?: return@launch
+            repo.deletePortfolioItem(itemId)
+                .onSuccess { showToast("Portfolio entry deleted") }
+                .onFailure { err -> showToast(CollTalkError.fromThrowable(err, "delete portfolio").userMessage) }
+        }
+    }
+
+    fun loadOtherUserProfile(targetUid: String) {
+        viewModelScope.launch {
+            _localState.update {
+                it.copy(
+                    isLoadingOtherProfile = true,
+                    otherProfileError = null,
+                    activeOtherProfileBundle = null
+                )
+            }
+            val repo = profilePortfolioRepository
+            if (repo == null) {
+                _localState.update {
+                    it.copy(isLoadingOtherProfile = false, otherProfileError = "Profile service unavailable.")
+                }
+                return@launch
+            }
+            repo.loadAuthorizedProfileBundle(targetUid)
+                .onSuccess { bundle ->
+                    _localState.update {
+                        it.copy(
+                            isLoadingOtherProfile = false,
+                            activeOtherProfileBundle = bundle,
+                            otherProfileError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(
+                            isLoadingOtherProfile = false,
+                            activeOtherProfileBundle = null,
+                            otherProfileError = err.message ?: "This profile is private or unavailable."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun submitGuidanceOrMentorshipRequest(
+        targetUid: String,
+        targetName: String,
+        requestType: String,
+        topic: String,
+        message: String
+    ) {
+        viewModelScope.launch {
+            val repo = profilePortfolioRepository ?: return@launch
+            repo.submitGuidanceOrMentorshipRequest(
+                mentorUid = targetUid,
+                mentorName = targetName,
+                requestType = requestType,
+                topic = topic,
+                message = message
+            ).onSuccess {
+                val label = if (requestType == "mentorship") "Mentorship" else "Guidance"
+                showToast("$label request sent to ${targetName.ifBlank { "member" }}")
+            }.onFailure { err ->
+                showToast(err.message ?: "Could not send request")
             }
         }
     }
@@ -2409,17 +3092,1234 @@ class CollTalkViewModel(
 
     fun markStorySeen(storyId: String) {
         _localState.update { it.copy(seenStories = it.seenStories + storyId) }
+        val viewerName = uiState.value.profile.fullName.ifBlank { "@${uiState.value.profile.username}" }
+        viewModelScope.launch {
+            socialRepository?.recordStoryView(storyId, viewerName)
+        }
+    }
+
+    fun selectStoryForViewers(storyId: String?) {
+        _activeStoryIdForViewers.value = storyId
+    }
+
+    fun deleteStory(storyId: String) {
+        viewModelScope.launch {
+            val res = socialRepository?.deleteStory(storyId) ?: return@launch
+            res.onSuccess {
+                _localState.update { state ->
+                    state.copy(authorizedStories = state.authorizedStories.filterNot { it.id == storyId })
+                }
+                showToast("Story deleted")
+            }.onFailure { err ->
+                showToast(CollTalkError.fromThrowable(err, "deleting story").userMessage)
+            }
+        }
     }
 
     fun markAllNotificationsRead() {
+        val current = uiState.value.liveNotifications
         _localState.update { state ->
-            state.copy(localNotificationsRead = state.notifications.map { n -> n.id }.toSet())
+            state.copy(localNotificationsRead = current.map { n -> n.id }.toSet())
+        }
+        viewModelScope.launch {
+            current.filter { it.unread }.forEach { item ->
+                socialRepository?.markNotificationRead(item.id)
+            }
         }
         showToast("All notifications marked as read")
     }
 
     fun markNotificationRead(id: String) {
         _localState.update { it.copy(localNotificationsRead = it.localNotificationsRead + id) }
+        viewModelScope.launch {
+            socialRepository?.markNotificationRead(id)
+        }
+    }
+
+    // =========================================================================
+    // PHASE 4: SOCIAL GRAPH (FOLLOW, FOLLOW REQUESTS, CONNECTIONS)
+    // =========================================================================
+
+    fun followUser(targetUid: String, displayName: String, requireApproval: Boolean = false) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.followUser(targetUid, requireApproval)
+                .onSuccess {
+                    showToast(
+                        if (requireApproval) "Follow request sent to $displayName"
+                        else "Following $displayName"
+                    )
+                    refreshExploreFeed(reset = true)
+                }
+                .onFailure { err ->
+                    showToast(CollTalkError.fromThrowable(err, "following user").userMessage)
+                }
+        }
+    }
+
+    fun unfollowUser(targetUid: String, displayName: String) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.unfollowUser(targetUid)
+                .onSuccess {
+                    showToast("Unfollowed $displayName")
+                    refreshExploreFeed(reset = true)
+                }
+                .onFailure { err ->
+                    showToast(CollTalkError.fromThrowable(err, "unfollowing user").userMessage)
+                }
+        }
+    }
+
+    fun approveFollowRequest(followerUid: String, displayName: String) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.approveFollowRequest(followerUid)
+                .onSuccess { showToast("Approved follow request from $displayName") }
+                .onFailure { err -> showToast(CollTalkError.fromThrowable(err, "approving follow").userMessage) }
+        }
+    }
+
+    fun declineFollowRequest(followerUid: String) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.declineFollowRequest(followerUid)
+                .onSuccess { showToast("Declined follow request") }
+                .onFailure { err -> showToast(CollTalkError.fromThrowable(err, "declining follow").userMessage) }
+        }
+    }
+
+    fun sendConnectionRequest(targetUid: String, displayName: String) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.sendConnectionRequest(targetUid)
+                .onSuccess { showToast("Connection request sent to $displayName") }
+                .onFailure { err -> showToast(CollTalkError.fromThrowable(err, "connection request").userMessage) }
+        }
+    }
+
+    fun acceptConnectionRequest(peerUid: String, displayName: String) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.acceptConnectionRequest(peerUid)
+                .onSuccess {
+                    showToast("Connected with $displayName")
+                    refreshExploreFeed(reset = true)
+                }
+                .onFailure { err -> showToast(CollTalkError.fromThrowable(err, "accepting connection").userMessage) }
+        }
+    }
+
+    fun declineConnectionRequest(peerUid: String) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.declineConnectionRequest(peerUid)
+                .onSuccess { showToast("Connection request declined") }
+                .onFailure { err -> showToast(CollTalkError.fromThrowable(err, "declining connection").userMessage) }
+        }
+    }
+
+    fun removeConnection(peerUid: String, displayName: String) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.removeConnection(peerUid)
+                .onSuccess {
+                    showToast("Removed connection with $displayName")
+                    refreshExploreFeed(reset = true)
+                }
+                .onFailure { err -> showToast(CollTalkError.fromThrowable(err, "removing connection").userMessage) }
+        }
+    }
+
+    // =========================================================================
+    // PHASE 4: EXPLORE FEED CONTROLS, PAGINATION & STORIES
+    // =========================================================================
+
+    fun setExploreMode(mode: ExploreFeedMode) {
+        _localState.update { it.copy(exploreMode = mode) }
+        refreshExploreFeed(reset = true)
+    }
+
+    fun setExploreMyCampusOnly(enabled: Boolean) {
+        _localState.update { it.copy(exploreMyCampusOnly = enabled) }
+        refreshExploreFeed(reset = true)
+    }
+
+    fun setExploreTopicFilter(topic: String) {
+        _localState.update { it.copy(exploreTopicFilter = topic) }
+        refreshExploreFeed(reset = true)
+    }
+
+    fun setExploreChronological(chronological: Boolean) {
+        _localState.update { it.copy(exploreChronological = chronological) }
+        refreshExploreFeed(reset = true)
+    }
+
+    fun refreshExploreFeed(reset: Boolean = true) {
+        val repo = socialRepository ?: return
+        val current = _localState.value
+        val cursor = if (reset) null else current.feedNextCursor
+        if (!reset && (current.isFeedLoading || !current.hasMoreFeed || cursor.isNullOrBlank())) return
+
+        viewModelScope.launch {
+            _localState.update {
+                it.copy(
+                    isFeedLoading = true,
+                    isFeedRefreshing = reset,
+                    feedError = null
+                )
+            }
+            val modeWire = if (current.exploreMode == ExploreFeedMode.SHORT_VIDEO) "discover" else current.exploreMode.wireValue
+            val sortMode = if (current.exploreChronological) "chronological" else "recommended"
+            repo.fetchAuthorizedFeed(
+                mode = modeWire,
+                myCampusOnly = current.exploreMyCampusOnly,
+                topicFilter = if (current.exploreTopicFilter == "All") "" else current.exploreTopicFilter,
+                sortMode = sortMode,
+                cursor = cursor,
+                limit = 20
+            ).onSuccess { page ->
+                _localState.update { state ->
+                    val merged = if (reset) {
+                        page.posts
+                    } else {
+                        (state.authorizedFeedPosts + page.posts).distinctBy { it.id }
+                    }
+                    state.copy(
+                        authorizedFeedPosts = merged,
+                        feedNextCursor = page.nextCursor,
+                        hasMoreFeed = page.hasMore,
+                        isFeedLoading = false,
+                        isFeedRefreshing = false,
+                        feedError = null
+                    )
+                }
+            }.onFailure { err ->
+                val mapped = CollTalkError.fromThrowable(err, "loading Explore feed")
+                _localState.update {
+                    it.copy(
+                        isFeedLoading = false,
+                        isFeedRefreshing = false,
+                        feedError = mapped.userMessage
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshStories() {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.fetchAuthorizedStories(blockedUids = uiState.value.blockedUserIds)
+                .onSuccess { list ->
+                    _localState.update { it.copy(authorizedStories = list) }
+                }
+        }
+    }
+
+    // =========================================================================
+    // PHASE 4: DRAFTS & 12-STEP POST / STORY PUBLISHING PIPELINE
+    // =========================================================================
+
+    fun savePostDraft(
+        draftId: String = "draft_${System.currentTimeMillis()}",
+        contentType: SocialContentType,
+        caption: String,
+        category: String,
+        topicsCsv: String,
+        skillsCsv: String,
+        repoLink: String,
+        visibility: String,
+        communityId: String,
+        mediaUris: List<Uri>,
+        pollOptions: List<String>
+    ) {
+        val dao = postDraftDao ?: return
+        viewModelScope.launch {
+            dao.upsertDraft(
+                PostDraftEntity(
+                    draftId = draftId,
+                    ownerUid = currentUserId,
+                    contentType = contentType.wireValue,
+                    caption = caption.trim(),
+                    category = category,
+                    topicsCsv = topicsCsv.trim(),
+                    skillsCsv = skillsCsv.trim(),
+                    repoLink = repoLink.trim(),
+                    visibility = visibility,
+                    communityId = communityId,
+                    mediaUrisEncoded = mediaUris.joinToString("\n") { it.toString() },
+                    pollOptionsEncoded = pollOptions.filter { it.isNotBlank() }.joinToString("\n"),
+                    status = "DRAFT",
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+            showToast("Draft saved locally")
+        }
+    }
+
+    fun deletePostDraft(draftId: String) {
+        val dao = postDraftDao ?: return
+        viewModelScope.launch {
+            dao.deleteDraft(currentUserId, draftId)
+            showToast("Draft deleted")
+        }
+    }
+
+    fun clearPublishError() {
+        _localState.update { it.copy(publishError = null) }
+    }
+
+    fun publishContentViaPipeline(
+        context: Context,
+        contentType: SocialContentType,
+        caption: String,
+        category: String,
+        visibility: String,
+        communityId: String,
+        skillsCsv: String,
+        topicsCsv: String,
+        repoLink: String,
+        pollOptions: List<String>,
+        mediaUris: List<Uri>,
+        draftIdToClear: String? = null,
+        onPublished: () -> Unit = {}
+    ) {
+        val repo = socialRepository ?: return
+        val prof = uiState.value.profile
+        val authorName = prof.fullName.ifBlank { "@${prof.username}" }
+        val institutionId = prof.verifiedInstitutionId.ifBlank { prof.institutionId }
+
+        viewModelScope.launch {
+            _localState.update {
+                it.copy(
+                    isPublishingPost = true,
+                    publishStepLabel = "Preparing upload...",
+                    publishProgress = 0.05f,
+                    publishError = null
+                )
+            }
+
+            if (contentType == SocialContentType.STORY) {
+                val uri = mediaUris.firstOrNull()
+                if (uri == null) {
+                    _localState.update {
+                        it.copy(
+                            isPublishingPost = false,
+                            publishStepLabel = "",
+                            publishProgress = 0f,
+                            publishError = "Select or capture a photo or short video for your story."
+                        )
+                    }
+                    return@launch
+                }
+                repo.publishStoryWithPipeline(
+                    context = context,
+                    request = StoryPublishRequest(
+                        caption = caption,
+                        visibility = visibility,
+                        communityId = communityId,
+                        mediaUri = uri,
+                        authorName = authorName,
+                        institution = prof.institution,
+                        institutionId = institutionId
+                    ),
+                    onStepChanged = { step ->
+                        _localState.update { it.copy(publishStepLabel = step) }
+                    },
+                    onUploadProgress = { pct ->
+                        _localState.update { it.copy(publishProgress = pct) }
+                    }
+                ).onSuccess {
+                    if (!draftIdToClear.isNullOrBlank()) {
+                        postDraftDao?.deleteDraft(currentUserId, draftIdToClear)
+                    }
+                    _localState.update {
+                        it.copy(
+                            isPublishingPost = false,
+                            publishStepLabel = "",
+                            publishProgress = 0f,
+                            publishError = null
+                        )
+                    }
+                    refreshStories()
+                    showToast("Story published (expires in 24 hours)")
+                    onPublished()
+                }.onFailure { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() }
+                        ?: CollTalkError.fromThrowable(err, "publishing story").userMessage
+                    _localState.update {
+                        it.copy(
+                            isPublishingPost = false,
+                            publishStepLabel = "",
+                            publishProgress = 0f,
+                            publishError = msg
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            val parsedSkills = skillsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(10)
+            val parsedTopics = topicsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(10)
+            repo.publishPostWithPipeline(
+                context = context,
+                request = PostPublishRequest(
+                    contentType = contentType,
+                    caption = caption,
+                    category = category,
+                    visibility = visibility,
+                    communityId = communityId,
+                    skills = parsedSkills,
+                    topics = parsedTopics,
+                    repoLink = repoLink,
+                    pollOptions = pollOptions,
+                    mediaUris = mediaUris,
+                    authorName = authorName,
+                    authorHandle = prof.username,
+                    institution = prof.institution,
+                    institutionId = institutionId
+                ),
+                onStepChanged = { step ->
+                    _localState.update { it.copy(publishStepLabel = step) }
+                },
+                onUploadProgress = { pct ->
+                    _localState.update { it.copy(publishProgress = pct) }
+                }
+            ).onSuccess {
+                if (!draftIdToClear.isNullOrBlank()) {
+                    postDraftDao?.deleteDraft(currentUserId, draftIdToClear)
+                }
+                _localState.update {
+                    it.copy(
+                        isPublishingPost = false,
+                        publishStepLabel = "",
+                        publishProgress = 0f,
+                        publishError = null
+                    )
+                }
+                refreshExploreFeed(reset = true)
+                showToast("Published to CollTalk Explore")
+                onPublished()
+            }.onFailure { err ->
+                // NEVER insert a fake local post on failure! Keep draft/form intact so user can retry.
+                val msg = err.message?.takeIf { it.isNotBlank() }
+                    ?: CollTalkError.fromThrowable(err, "publishing post").userMessage
+                _localState.update {
+                    it.copy(
+                        isPublishingPost = false,
+                        publishStepLabel = "",
+                        publishProgress = 0f,
+                        publishError = msg
+                    )
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // PHASE 4: POST INTERACTIONS (REACTIONS, THREADED COMMENTS, POLLS, EDIT/DELETE/HIDE)
+    // =========================================================================
+
+    fun selectPostForDetail(postId: String?) {
+        _activePostIdForDetail.value = postId
+    }
+
+    fun reactToPost(postId: String, reactionType: String?) {
+        val current = _localState.value.userReactionsByPost[postId]
+        val next = if (reactionType == null || current == reactionType) null else reactionType
+        _localState.update { state ->
+            val updatedMap = if (next == null) {
+                state.userReactionsByPost - postId
+            } else {
+                state.userReactionsByPost + (postId to next)
+            }
+            val updatedLikes = if (next == null) state.localLikes - postId else state.localLikes + postId
+            state.copy(userReactionsByPost = updatedMap, localLikes = updatedLikes)
+        }
+        viewModelScope.launch {
+            socialRepository?.setPostReaction(postId, next)?.onFailure { err ->
+                showToast(CollTalkError.fromThrowable(err, "reacting to post").userMessage)
+            }
+        }
+    }
+
+    fun addThreadedCommentToPost(
+        postId: String,
+        commentText: String,
+        parentCommentId: String = "",
+        replyToAuthorName: String = ""
+    ) {
+        val clean = commentText.trim()
+        if (clean.isEmpty()) return
+        val author = uiState.value.profile.fullName.ifBlank { "@${uiState.value.profile.username}" }
+        viewModelScope.launch {
+            val res = socialRepository?.addThreadedComment(
+                postId = postId,
+                authorName = author,
+                text = clean,
+                parentCommentId = parentCommentId,
+                replyToAuthorName = replyToAuthorName
+            )
+            res?.onSuccess {
+                showToast(if (parentCommentId.isNotBlank()) "Reply posted" else "Comment posted")
+            }?.onFailure { err ->
+                showToast(CollTalkError.fromThrowable(err, "posting comment").userMessage)
+            }
+        }
+    }
+
+    fun voteOnPostPoll(postId: String, optionIndex: Int) {
+        viewModelScope.launch {
+            socialRepository?.voteOnPostPoll(postId, optionIndex)
+                ?.onSuccess { showToast("Vote recorded") }
+                ?.onFailure { err -> showToast(CollTalkError.fromThrowable(err, "voting on poll").userMessage) }
+        }
+    }
+
+    fun editSocialPost(
+        postId: String,
+        caption: String,
+        category: String,
+        visibility: String,
+        skillsCsv: String,
+        topicsCsv: String,
+        repoLink: String
+    ) {
+        val skills = skillsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        val topics = topicsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        viewModelScope.launch {
+            socialRepository?.editPost(postId, caption, category, visibility, skills, topics, repoLink)
+                ?.onSuccess {
+                    refreshExploreFeed(reset = true)
+                    showToast("Post updated")
+                }
+                ?.onFailure { err ->
+                    showToast(CollTalkError.fromThrowable(err, "editing post").userMessage)
+                }
+        }
+    }
+
+    fun deleteSocialPost(postId: String) {
+        viewModelScope.launch {
+            socialRepository?.deletePost(postId)
+                ?.onSuccess {
+                    _localState.update { state ->
+                        state.copy(authorizedFeedPosts = state.authorizedFeedPosts.filterNot { it.id == postId })
+                    }
+                    showToast("Post deleted")
+                }
+                ?.onFailure { err ->
+                    showToast(CollTalkError.fromThrowable(err, "deleting post").userMessage)
+                }
+        }
+    }
+
+    fun hideOrNotInterestedPost(postId: String, reason: String = "hide") {
+        viewModelScope.launch {
+            socialRepository?.hideContent(postId, targetType = "post", reason = reason)
+                ?.onSuccess {
+                    showToast(if (reason == "not_interested") "We'll show fewer posts like this" else "Post hidden from your feed")
+                }
+                ?.onFailure { err ->
+                    showToast(CollTalkError.fromThrowable(err, "hiding post").userMessage)
+                }
+        }
+    }
+
+    fun muteExploreTopic(topic: String) {
+        val clean = topic.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            socialRepository?.hideContent(clean.lowercase(), targetType = "topic", reason = "not_interested")
+                ?.onSuccess { showToast("Muted topic: $clean") }
+        }
+    }
+
+    fun sharePostToConversation(post: ExploreItem, conversationId: String) {
+        sendChatMessage(
+            conversationId = conversationId,
+            text = "Shared a post by ${post.authorName}: ${post.caption.take(180)}",
+            attachmentType = "post",
+            attachmentTitle = "${post.authorName} · ${post.category}",
+            attachmentSubtitle = post.caption.take(120),
+            attachmentRefId = post.id
+        )
+        showToast("Post shared to chat")
+    }
+
+    // =========================================================================
+    // PHASE 4: UNIVERSAL SEARCH (ALL 9 ENTITIES)
+    // =========================================================================
+
+    fun runUniversalSearch(query: String, category: String = "all") {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _localState.update {
+                it.copy(
+                    universalSearchResult = UniversalSearchResult(query = trimmed),
+                    isSearchingUniversal = false,
+                    universalSearchError = null
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _localState.update { it.copy(isSearchingUniversal = true, universalSearchError = null) }
+            val cloudRes = socialRepository?.universalSearch(trimmed, category)
+            if (cloudRes != null && cloudRes.isSuccess) {
+                val res = cloudRes.getOrThrow()
+                val blocked = uiState.value.blockedUserIds
+                val filtered = res.copy(
+                    users = res.users.filter { it.uid != currentUserId && it.uid !in blocked },
+                    posts = res.posts.filter { it.authorId !in blocked && it.id !in uiState.value.hiddenPostIds }
+                )
+                _localState.update {
+                    it.copy(
+                        universalSearchResult = filtered,
+                        isSearchingUniversal = false,
+                        universalSearchError = null
+                    )
+                }
+            } else {
+                // Safe local fallback over already-authorized synced state when Cloud Functions aren't deployed
+                val q = trimmed.lowercase()
+                val snap = uiState.value
+                val exactHandleUser = if (q.startsWith("@") || !q.contains(" ")) {
+                    repository.findUserByUsername(trimmed).getOrNull()
+                } else null
+                val localUsers = (listOfNotNull(exactHandleUser) + snap.discoverableUsers)
+                    .distinctBy { it.uid }
+                    .filter { u ->
+                        u.uid != currentUserId && u.uid !in snap.blockedUserIds && (
+                            u.displayName.contains(q, ignoreCase = true) ||
+                                u.username.contains(q, ignoreCase = true) ||
+                                u.institution.contains(q, ignoreCase = true) ||
+                                u.skills.any { it.contains(q, ignoreCase = true) }
+                            )
+                    }
+                val localPosts = snap.exploreFeed.filter { p ->
+                    p.caption.contains(q, ignoreCase = true) ||
+                        p.authorName.contains(q, ignoreCase = true) ||
+                        p.category.contains(q, ignoreCase = true) ||
+                        p.skills.any { it.contains(q, ignoreCase = true) } ||
+                        p.topics.any { it.contains(q, ignoreCase = true) }
+                }
+                val fallbackResult = UniversalSearchResult(
+                    query = trimmed,
+                    users = localUsers,
+                    communities = snap.communities.filter {
+                        it.name.contains(q, ignoreCase = true) || it.description.contains(q, ignoreCase = true)
+                    },
+                    institutions = snap.schoolBridgeUniversities.filter {
+                        it.name.contains(q, ignoreCase = true) || it.location.contains(q, ignoreCase = true)
+                    },
+                    posts = localPosts,
+                    projects = snap.projects.filter {
+                        it.title.contains(q, ignoreCase = true) || it.skills.any { s -> s.contains(q, ignoreCase = true) }
+                    },
+                    events = snap.campusEvents.filter {
+                        it.title.contains(q, ignoreCase = true) || it.organizer.contains(q, ignoreCase = true)
+                    },
+                    opportunities = snap.opportunities.filter {
+                        it.title.contains(q, ignoreCase = true) || it.organization.contains(q, ignoreCase = true)
+                    },
+                    alumni = snap.alumniDirectory.filter {
+                        it.name.contains(q, ignoreCase = true) || it.company.contains(q, ignoreCase = true)
+                    },
+                    mentors = snap.mentors.filter {
+                        it.name.contains(q, ignoreCase = true) || it.expertise.any { e -> e.contains(q, ignoreCase = true) }
+                    },
+                    source = "local_authorized"
+                )
+                _localState.update {
+                    it.copy(
+                        universalSearchResult = fallbackResult,
+                        isSearchingUniversal = false,
+                        universalSearchError = null
+                    )
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // PHASE 6 — VERIFIED CAMPUS & INSTITUTIONAL ECOSYSTEM OBSERVERS & ACTIONS
+    // =========================================================================
+    private var hierarchyJob: Job? = null
+    private var campusScopedJob: Job? = null
+    private var institutionAdminJob: Job? = null
+
+    private fun observePhase6CampusEcosystem() {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.observeInstitutions().collect { list ->
+                _localState.update { it.copy(institutions = list) }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeMyVerificationRequests().collect { reqs ->
+                _localState.update { it.copy(myVerificationRequests = reqs) }
+            }
+        }
+        viewModelScope.launch {
+            profileFlow.map { prof ->
+                val instId = if (prof?.approvedVerificationStatus == "Verified") {
+                    prof.verifiedInstitutionId
+                } else ""
+                val isAdmin = prof != null && CampusDomainEngine.canAccessInstitutionAdmin(
+                    approvedVerificationStatus = prof.approvedVerificationStatus,
+                    verifiedInstitutionId = prof.verifiedInstitutionId,
+                    targetInstitutionId = prof.verifiedInstitutionId,
+                    approvedRole = prof.approvedRole,
+                )
+                instId to isAdmin
+            }.distinctUntilChanged().collect { (instId, isAdmin) ->
+                bindCampusScopedStreams(instId)
+                bindInstitutionAdminStreams(instId, isAdmin)
+                if (instId.isNotBlank()) {
+                    selectInstitutionForHierarchy(instId)
+                }
+            }
+        }
+    }
+
+    private fun bindCampusScopedStreams(institutionId: String) {
+        val repo = campusRepository ?: return
+        campusScopedJob?.cancel()
+        campusScopedJob = viewModelScope.launch {
+            launch { repo.observeOfficialAnnouncements(institutionId).collect { list -> _localState.update { it.copy(officialAnnouncementDocs = list) } } }
+            launch { repo.observeCommunities(institutionId).collect { list -> _localState.update { it.copy(campusCommunities = list) } } }
+            launch { repo.observeClubs(institutionId).collect { list -> _localState.update { it.copy(campusClubs = list) } } }
+            launch { repo.observeEvents(institutionId).collect { list -> _localState.update { it.copy(campusEventDocs = list) } } }
+            launch { repo.observeAcademicResources(institutionId).collect { list -> _localState.update { it.copy(academicResourceDocs = list) } } }
+            launch { repo.observeAnonymousQuestions(institutionId).collect { list -> _localState.update { it.copy(sharedAnonymousQuestions = list) } } }
+            launch { repo.observeApprovedFaculty(institutionId).collect { list -> _localState.update { it.copy(approvedFacultyProfiles = list) } } }
+        }
+    }
+
+    private fun bindInstitutionAdminStreams(institutionId: String, isAdmin: Boolean) {
+        val repo = campusRepository ?: return
+        institutionAdminJob?.cancel()
+        if (!isAdmin || institutionId.isBlank()) {
+            _localState.update {
+                it.copy(
+                    institutionVerificationRequests = emptyList(),
+                    institutionMembers = emptyList(),
+                    institutionReports = emptyList(),
+                )
+            }
+            return
+        }
+        institutionAdminJob = viewModelScope.launch {
+            launch { repo.observeInstitutionVerificationRequests(institutionId).collect { list -> _localState.update { it.copy(institutionVerificationRequests = list) } } }
+            launch { repo.observeInstitutionMembers(institutionId).collect { list -> _localState.update { it.copy(institutionMembers = list) } } }
+            launch { repo.observeInstitutionReports(institutionId).collect { list -> _localState.update { it.copy(institutionReports = list) } } }
+        }
+    }
+
+    fun selectInstitutionForHierarchy(institutionId: String) {
+        val repo = campusRepository ?: return
+        if (institutionId.isBlank()) return
+        _localState.update { it.copy(selectedHierarchyInstitutionId = institutionId) }
+        hierarchyJob?.cancel()
+        hierarchyJob = viewModelScope.launch {
+            launch { repo.observeHierarchyLevel(institutionId, "campuses").collect { list -> _localState.update { it.copy(institutionCampuses = list) } } }
+            launch { repo.observeHierarchyLevel(institutionId, "faculties").collect { list -> _localState.update { it.copy(institutionFaculties = list) } } }
+            launch { repo.observeHierarchyLevel(institutionId, "departments").collect { list -> _localState.update { it.copy(institutionDepartments = list) } } }
+            launch { repo.observeHierarchyLevel(institutionId, "programmes").collect { list -> _localState.update { it.copy(institutionProgrammes = list) } } }
+            launch { repo.observeHierarchyLevel(institutionId, "batches").collect { list -> _localState.update { it.copy(institutionBatches = list) } } }
+        }
+    }
+
+    fun saveSelectedInstitutionPreference(selection: InstitutionHierarchySelection) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.saveSelectedInstitutionPreference(selection)
+                .onSuccess { showToast("Institution preference saved (Unverified until verified).") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not save institution preference.") }
+        }
+    }
+
+    fun submitInstitutionAdditionRequest(
+        country: String,
+        institutionName: String,
+        city: String,
+        officialDomain: String,
+        website: String,
+        notes: String,
+    ) {
+        val repo = campusRepository ?: return
+        val requesterName = uiState.value.profile.fullName
+        viewModelScope.launch {
+            repo.submitInstitutionAdditionRequest(requesterName, country, institutionName, city, officialDomain, website, notes)
+                .onSuccess { showToast("Institution addition request submitted for admin review.") }
+                .onFailure { showToast(it.localizedMessage ?: "Failed to submit institution request.") }
+        }
+    }
+
+    fun submitInstitutionalVerificationRequest(
+        context: Context,
+        institutionId: String,
+        institutionName: String,
+        requestedRole: String,
+        verificationMethod: String,
+        institutionalEmail: String,
+        enrollmentId: String,
+        department: String,
+        programme: String,
+        academicBatch: String,
+        documentUri: Uri?,
+        note: String,
+    ) {
+        val repo = campusRepository ?: return
+        val requesterName = uiState.value.profile.fullName
+        viewModelScope.launch {
+            repo.submitVerificationRequest(
+                context = context,
+                requesterName = requesterName,
+                institutionId = institutionId,
+                institutionName = institutionName,
+                requestedRole = requestedRole,
+                verificationMethod = verificationMethod,
+                institutionalEmail = institutionalEmail,
+                enrollmentId = enrollmentId,
+                department = department,
+                programme = programme,
+                academicBatch = academicBatch,
+                documentUri = documentUri,
+                note = note,
+            ).onSuccess { showToast("Verification request submitted for review.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not submit verification request.") }
+        }
+    }
+
+    fun verifyInstitutionalEmailInstant(institutionId: String, requestedRole: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.verifyInstitutionalEmailViaCloudFunction(institutionId, requestedRole)
+                .onSuccess { showToast("Verified institutional membership for $it.") }
+                .onFailure { showToast(it.localizedMessage ?: "Instant email verification requires a verified institutional email or manual review.") }
+        }
+    }
+
+    fun publishOfficialCampusAnnouncement(
+        context: Context,
+        headline: String,
+        body: String,
+        category: String,
+        audience: String,
+        priority: String,
+        visibility: String,
+        pinned: Boolean,
+        expiryDays: Int?,
+        attachmentUri: Uri?,
+    ) {
+        val repo = campusRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.publishOfficialAnnouncement(
+                context = context,
+                institutionId = prof.verifiedInstitutionId,
+                institutionName = prof.institution,
+                publisherName = prof.fullName,
+                publisherRole = prof.approvedRole,
+                headline = headline,
+                body = body,
+                category = category,
+                audience = audience,
+                priority = priority,
+                visibility = visibility,
+                pinned = pinned,
+                expiryDays = expiryDays,
+                attachmentUri = attachmentUri,
+            ).onSuccess { showToast("Official announcement published.") }
+                .onFailure { showToast(it.localizedMessage ?: "Only verified official publishers can publish notices.") }
+        }
+    }
+
+    fun toggleOfficialAnnouncementPin(announcementId: String, pinned: Boolean) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.toggleAnnouncementPin(announcementId, pinned)
+                .onFailure { showToast(it.localizedMessage ?: "Could not update pin state.") }
+        }
+    }
+
+    fun deleteOfficialCampusAnnouncement(announcementId: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.deleteOfficialAnnouncement(announcementId)
+                .onSuccess { showToast("Announcement removed.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not delete announcement.") }
+        }
+    }
+
+    fun createOfficialInstitutionChannel(title: String, description: String) {
+        val repo = campusRepository ?: return
+        val instId = uiState.value.profile.verifiedInstitutionId
+        viewModelScope.launch {
+            repo.createOfficialInstitutionChannel(instId, title, description)
+                .onSuccess { showToast("Official institutional channel created in Chats.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not create official channel.") }
+        }
+    }
+
+    fun createCampusCommunity(name: String, description: String, category: String, department: String, joinPolicy: String) {
+        val repo = campusRepository ?: return
+        val prof = uiState.value.profile
+        val instId = if (prof.approvedVerificationStatus == "Verified") prof.verifiedInstitutionId else ""
+        viewModelScope.launch {
+            repo.createCommunityWithLinkedConversation(
+                name = name,
+                description = description,
+                category = category,
+                department = department,
+                joinPolicy = joinPolicy,
+                institutionId = instId,
+                institutionName = prof.institution,
+                creatorName = prof.fullName,
+            ).onSuccess { showToast("Community & discussion group created.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not create community.") }
+        }
+    }
+
+    fun joinCampusCommunity(communityId: String) {
+        val repo = campusRepository ?: return
+        val name = uiState.value.profile.fullName
+        viewModelScope.launch {
+            repo.joinCommunity(communityId, name)
+                .onSuccess {
+                    repository.upsertRecord(
+                        recordId = "comm_$communityId",
+                        recordType = RecordTypes.COMMUNITY_MEMBERSHIP,
+                        targetId = communityId,
+                        title = communityId,
+                        subtitle = "Joined community",
+                        category = "Community",
+                        status = "Joined",
+                    )
+                    showToast("Joined community.")
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Membership requires verified institution access or invitation.") }
+        }
+    }
+
+    fun requestJoinCampusCommunity(communityId: String, note: String) {
+        val repo = campusRepository ?: return
+        val name = uiState.value.profile.fullName
+        viewModelScope.launch {
+            repo.requestToJoinCommunity(communityId, name, note)
+                .onSuccess { showToast("Membership request sent to community moderators.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not submit join request.") }
+        }
+    }
+
+    fun leaveCampusCommunity(communityId: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.leaveCommunity(communityId)
+                .onSuccess { showToast("Left community.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not leave community.") }
+        }
+    }
+
+    fun createOrProposeCampusClub(
+        name: String,
+        description: String,
+        category: String,
+        facultyCoordinatorName: String,
+        recruiting: Boolean,
+        recruitmentNote: String,
+    ) {
+        val repo = campusRepository ?: return
+        val state = uiState.value
+        viewModelScope.launch {
+            repo.createOrProposeClub(
+                name = name,
+                institutionId = state.profile.verifiedInstitutionId,
+                institutionName = state.profile.institution,
+                description = description,
+                category = category,
+                facultyCoordinatorName = facultyCoordinatorName,
+                studentLeadName = state.profile.fullName,
+                recruiting = recruiting,
+                recruitmentNote = recruitmentNote,
+                isOfficialPublisher = state.isOfficialPublisher,
+            ).onSuccess {
+                showToast(if (state.isOfficialPublisher) "Club registered and approved." else "Club proposal submitted for institutional approval.")
+            }.onFailure { showToast(it.localizedMessage ?: "Could not submit club.") }
+        }
+    }
+
+    fun approveOrRejectCampusClub(clubId: String, approve: Boolean) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.approveOrRejectClub(clubId, approve)
+                .onSuccess { showToast(if (approve) "Club approved." else "Club rejected.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update club approval.") }
+        }
+    }
+
+    fun joinCampusClub(clubId: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.joinClub(clubId, uiState.value.profile.fullName)
+                .onSuccess { showToast("Joined club.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not join club.") }
+        }
+    }
+
+    fun applyToCampusClub(clubId: String, statement: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.applyToClub(clubId, uiState.value.profile.fullName, statement)
+                .onSuccess { showToast("Club recruitment application submitted.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not submit club application.") }
+        }
+    }
+
+    fun createCampusEvent(
+        title: String,
+        description: String,
+        category: String,
+        venue: String,
+        dateLabel: String,
+        timeLabel: String,
+        eligibility: String,
+        visibility: String,
+    ) {
+        val repo = campusRepository ?: return
+        val prof = uiState.value.profile
+        val instId = if (prof.approvedVerificationStatus == "Verified") prof.verifiedInstitutionId else ""
+        viewModelScope.launch {
+            repo.createEvent(
+                title = title,
+                description = description,
+                category = category,
+                institutionId = instId,
+                institutionName = prof.institution,
+                organizerName = prof.fullName,
+                venue = venue,
+                dateLabel = dateLabel,
+                timeLabel = timeLabel,
+                eligibility = eligibility,
+                visibility = visibility,
+            ).onSuccess { showToast("Campus event published.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not publish event.") }
+        }
+    }
+
+    fun registerForCampusEvent(eventId: String) {
+        val repo = campusRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.registerForEvent(eventId, prof.fullName)
+                .onSuccess {
+                    repository.upsertRecord(
+                        recordId = "event_$eventId",
+                        recordType = RecordTypes.EVENT_REGISTRATION,
+                        targetId = eventId,
+                        title = eventId,
+                        subtitle = "Registered",
+                        category = "Event",
+                        status = "Registered",
+                    )
+                    showToast("Registered for event.")
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not register for event.") }
+        }
+    }
+
+    fun cancelCampusEventRegistration(eventId: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.cancelEventRegistration(eventId)
+                .onSuccess { showToast("Event registration cancelled.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not cancel registration.") }
+        }
+    }
+
+    fun updateOrCancelCampusEvent(eventId: String, status: String, note: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.updateOrCancelEvent(eventId, status, note)
+                .onSuccess { showToast("Event status updated to $status.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update event.") }
+        }
+    }
+
+    fun loadCampusEventRegistrations(eventId: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.loadEventRegistrations(eventId)
+                .onSuccess { list -> _localState.update { it.copy(activeEventRegistrations = list) } }
+                .onFailure { showToast(it.localizedMessage ?: "Could not load event participants.") }
+        }
+    }
+
+    fun markCampusEventAttendance(eventId: String, registrantUid: String, attended: Boolean) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.markEventAttendance(eventId, registrantUid, attended)
+                .onSuccess {
+                    loadCampusEventRegistrations(eventId)
+                    showToast(if (attended) "Attendance marked." else "Attendance unmarked.")
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update attendance.") }
+        }
+    }
+
+    fun uploadCampusAcademicResource(
+        context: Context,
+        title: String,
+        description: String,
+        subject: String,
+        department: String,
+        programme: String,
+        semester: String,
+        resourceType: String,
+        visibility: String,
+        fileUri: Uri?,
+    ) {
+        val repo = campusRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.uploadAndPublishAcademicResource(
+                context = context,
+                institutionId = prof.verifiedInstitutionId,
+                institutionName = prof.institution,
+                uploaderName = prof.fullName,
+                title = title,
+                description = description,
+                subject = subject,
+                department = department,
+                programme = programme,
+                semester = semester,
+                resourceType = resourceType,
+                visibility = visibility,
+                fileUri = fileUri,
+            ).onSuccess { showToast("Academic resource published.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not upload academic resource.") }
+        }
+    }
+
+    fun openProtectedCampusFile(context: Context, storagePath: String, fileName: String, mimeType: String) {
+        viewModelScope.launch {
+            storageRepository.downloadAuthenticatedToCacheFile(context, storagePath, fileName)
+                .onSuccess { file ->
+                    runCatching {
+                        val contentUri = androidx.core.content.FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            file,
+                        )
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                            setDataAndType(contentUri, mimeType.ifBlank { "application/pdf" })
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(android.content.Intent.createChooser(intent, "Open Academic Resource"))
+                    }.onFailure {
+                        showToast("Downloaded securely to cache (${file.name}), but no viewer app was found.")
+                    }
+                }
+                .onFailure {
+                    showToast("Access denied or file unavailable: ${it.localizedMessage ?: "Verified membership required."}")
+                }
+        }
+    }
+
+    fun reportCampusContent(targetType: String, targetId: String, reason: String) {
+        val repo = campusRepository ?: return
+        val instId = uiState.value.profile.verifiedInstitutionId
+        viewModelScope.launch {
+            repo.reportCampusContent(targetType, targetId, instId, reason)
+                .onSuccess { showToast("Report submitted for moderation review.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not submit report.") }
+        }
+    }
+
+    fun submitSharedAnonymousQuestion(category: String, title: String, question: String) {
+        val repo = campusRepository ?: return
+        val instId = uiState.value.profile.verifiedInstitutionId
+        viewModelScope.launch {
+            repo.submitAnonymousQuestion(instId, category, title, question)
+                .onSuccess { showToast("Posted anonymously (accountable to moderation).") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not post anonymous question.") }
+        }
+    }
+
+    fun loadSharedAnonymousAnswers(questionId: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.loadAnonymousAnswers(questionId)
+                .onSuccess { list ->
+                    _localState.update { state ->
+                        state.copy(anonymousAnswersByQuestion = state.anonymousAnswersByQuestion + (questionId to list))
+                    }
+                }
+        }
+    }
+
+    fun submitSharedAnonymousAnswer(questionId: String, body: String) {
+        val repo = campusRepository ?: return
+        val prof = uiState.value.profile
+        val isVerified = prof.approvedVerificationStatus == "Verified"
+        val roleLabel = if (isVerified && prof.approvedRole.isNotBlank()) "Verified ${prof.approvedRole}" else "Peer Member"
+        viewModelScope.launch {
+            repo.submitAnonymousAnswer(questionId, body, roleLabel, isVerified)
+                .onSuccess {
+                    loadSharedAnonymousAnswers(questionId)
+                    showToast("Answer posted.")
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not submit answer.") }
+        }
+    }
+
+    fun createInstitutionHierarchyNode(subcollection: String, name: String, code: String) {
+        val repo = campusRepository ?: return
+        val instId = uiState.value.profile.verifiedInstitutionId
+        viewModelScope.launch {
+            repo.createHierarchyNode(instId, subcollection, name, code)
+                .onSuccess { showToast("Added $name to institution hierarchy.") }
+                .onFailure { showToast(it.localizedMessage ?: "Only authorized institution representatives can manage hierarchy.") }
+        }
+    }
+
+    fun reviewVerificationAsInstitutionAdmin(
+        targetUid: String,
+        requestId: String,
+        decision: String,
+        approvedRole: String,
+        reason: String,
+    ) {
+        val repo = campusRepository ?: return
+        val instId = uiState.value.profile.verifiedInstitutionId
+        viewModelScope.launch {
+            repo.reviewInstitutionMembershipAsAdmin(instId, targetUid, requestId, decision, approvedRole, reason)
+                .onSuccess { showToast("Verification request marked $decision.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update verification decision.") }
+        }
+    }
+
+    fun revokeInstitutionMember(targetUid: String, reason: String) {
+        val repo = campusRepository ?: return
+        val instId = uiState.value.profile.verifiedInstitutionId
+        viewModelScope.launch {
+            repo.reviewInstitutionMembershipAsAdmin(instId, targetUid, "", "revoked", "Unassigned", reason)
+                .onSuccess { showToast("Institution membership revoked immediately.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not revoke membership.") }
+        }
+    }
+
+    fun resolveInstitutionReport(reportId: String, status: String, note: String) {
+        val repo = campusRepository ?: return
+        viewModelScope.launch {
+            repo.resolveInstitutionReport(reportId, status, note)
+                .onSuccess { showToast("Report updated to $status.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update report.") }
+        }
     }
 }
 
@@ -2451,10 +4351,27 @@ private data class PrimaryCloudBundle(
     val posts: List<SharedPostDoc>
 )
 
+private data class SocialGraphBundle(
+    val following: List<FollowEdgeDoc>,
+    val followers: List<FollowEdgeDoc>,
+    val connections: List<ConnectionEdgeDoc>,
+    val hidden: List<HiddenContentDoc>,
+    val notifications: List<SocialNotificationDoc>
+)
+
+private data class SocialDetailBundle(
+    val drafts: List<PostDraftEntity>,
+    val comments: List<PostCommentDoc>,
+    val pollVotes: List<PostPollVoteDoc>,
+    val storyViewers: List<StoryViewerDoc>
+)
+
 private data class SecondaryAccountBundle(
     val records: List<UserRecordDoc>,
     val privacy: UserPrivacySettingsDoc,
-    val devices: List<RegisteredDeviceDoc>
+    val devices: List<RegisteredDeviceDoc>,
+    val socialGraph: SocialGraphBundle,
+    val socialDetail: SocialDetailBundle
 )
 
 private data class ActiveConversationMetaBundle(
@@ -2469,4 +4386,10 @@ private data class ActiveRealtimeBundle(
     val messages: List<SharedMessageDoc>,
     val receipts: List<ConversationReceiptDoc>,
     val meta: ActiveConversationMetaBundle
+)
+
+private data class ProfilePortfolioBundle(
+    val items: List<PortfolioItemDoc>,
+    val reputationSummary: ReputationSummaryDoc,
+    val reputationEvents: List<ReputationEventDoc>
 )

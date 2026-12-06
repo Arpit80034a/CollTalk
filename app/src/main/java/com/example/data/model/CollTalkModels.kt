@@ -148,6 +148,30 @@ data class UiChatMessage(
     val failureReason: String = ""
 )
 
+enum class ExploreFeedMode(val wireValue: String, val label: String) {
+    FOR_YOU("for_you", "For You"),
+    FOLLOWING("following", "Following"),
+    DISCOVER("discover", "Discover"),
+    SHORT_VIDEO("video", "Video")
+}
+
+data class UiPostComment(
+    val id: String,
+    val authorId: String,
+    val authorName: String,
+    val text: String,
+    val timeAgo: String = "Now",
+    val parentCommentId: String = "",
+    val replyToAuthorName: String = "",
+    val createdAtMs: Long = 0L
+)
+
+data class UiStoryViewer(
+    val viewerUid: String,
+    val viewerName: String,
+    val viewedAtLabel: String
+)
+
 data class ExploreItem(
     val id: String,
     val authorName: String,
@@ -158,14 +182,33 @@ data class ExploreItem(
     val caption: String,
     val timeAgo: String,
     val visual: MediaVisualType,
-    val mediaBadge: String = "", // "", "VIDEO", "PROJECT", "EVENT", "MULTI"
+    val mediaBadge: String = "", // "", "VIDEO", "PROJECT", "EVENT", "MULTI", "POLL", "QUESTION"
     val likesCount: Int,
     val comments: List<Pair<String, String>>,
     val repoLink: String = "",
     val skills: List<String> = emptyList(),
     val linkedProjectId: String? = null,
     val linkedEventId: String? = null,
-    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD
+    val origin: DataOrigin = DataOrigin.CONNECTED_CLOUD,
+    val authorId: String = "",
+    val institutionId: String = "",
+    val communityId: String = "",
+    val contentType: String = "text",
+    val visibility: String = "public",
+    val mediaType: String = "none", // none | image | video | multi_image
+    val mediaUrls: List<String> = emptyList(),
+    val mediaStoragePaths: List<String> = emptyList(),
+    val thumbnailUrl: String = "",
+    val thumbnailStoragePath: String = "",
+    val topics: List<String> = emptyList(),
+    val pollOptions: List<String> = emptyList(),
+    val pollVoteCounts: Map<Int, Int> = emptyMap(),
+    val userPollVoteIndex: Int? = null,
+    val userReactionType: String? = null,
+    val recommendationReason: String = "",
+    val commentCount: Int = comments.size,
+    val createdAtMs: Long = 0L,
+    val detailedComments: List<UiPostComment> = emptyList()
 )
 
 data class StoryItem(
@@ -175,7 +218,17 @@ data class StoryItem(
     val caption: String,
     val timeAgo: String,
     val visual: MediaVisualType,
-    val seen: Boolean = false
+    val seen: Boolean = false,
+    val authorId: String = "",
+    val mediaUrl: String = "",
+    val mediaStoragePath: String = "",
+    val thumbnailUrl: String = "",
+    val thumbnailStoragePath: String = "",
+    val mediaType: String = "image",
+    val visibility: String = "public",
+    val expiresAtMs: Long = 0L,
+    val createdAtMs: Long = 0L,
+    val viewersCount: Int = 0
 )
 
 data class OfficialNoticeItem(

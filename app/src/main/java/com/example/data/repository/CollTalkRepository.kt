@@ -212,26 +212,35 @@ class CollTalkRepository(
     }
 
     /**
-     * Updates canonical privacy preferences in Firestore and syncs server-side phone HMAC index
-     * via `registerPhoneDiscovery` Cloud Function when phone discovery is toggled.
+     * Updates canonical privacy preferences in Firestore (all 10 Phase 5 privacy controls),
+     * mirrors public-enforced policy fields onto users/{uid} and publicProfiles/{uid},
+     * and syncs server-side phone HMAC index via `registerPhoneDiscovery`.
      */
-    suspend fun updatePrivacyPreferences(
-        discoverableByUsername: Boolean,
-        phoneDiscoveryEnabled: Boolean,
-        directMessagePolicy: String
-    ): Result<Unit> {
+    suspend fun updateFullPrivacySettings(settings: UserPrivacySettingsDoc): Result<Unit> {
         val uid = requireUserId()
-        val safePolicy = if (directMessagePolicy in listOf("everyone", "institution", "none")) {
-            directMessagePolicy
-        } else "everyone"
+        val safeProfileVis = settings.profileVisibility.takeIf { it in ProfilePrivacyEvaluator.PROFILE_VISIBILITY_OPTIONS } ?: "public"
+        val safeFollowPolicy = settings.followRequestPolicy.takeIf { it in ProfilePrivacyEvaluator.FOLLOW_POLICY_OPTIONS } ?: "everyone"
+        val safeDmPolicy = settings.directMessagePolicy.takeIf { it in ProfilePrivacyEvaluator.MESSAGE_POLICY_OPTIONS } ?: "everyone"
+        val safeConnVis = settings.connectionsVisibility.takeIf { it in ProfilePrivacyEvaluator.CONNECTIONS_VISIBILITY_OPTIONS } ?: "everyone"
+        val safePortfolioVis = settings.portfolioVisibility.takeIf { it in ProfilePrivacyEvaluator.PORTFOLIO_VISIBILITY_OPTIONS } ?: "everyone"
+        val safeLastSeen = settings.lastSeenVisibility.takeIf { it in ProfilePrivacyEvaluator.LAST_SEEN_OPTIONS } ?: "connections"
+
         return try {
             val now = FieldValue.serverTimestamp()
             userDocRef(uid).collection("settings").document("privacy")
                 .set(
                     mapOf(
-                        "discoverableByUsername" to discoverableByUsername,
-                        "phoneDiscoveryEnabled" to phoneDiscoveryEnabled,
-                        "directMessagePolicy" to safePolicy,
+                        "profileVisibility" to safeProfileVis,
+                        "discoverableByUsername" to settings.discoverableByUsername,
+                        "phoneDiscoveryEnabled" to settings.phoneDiscoveryEnabled,
+                        "followRequestPolicy" to safeFollowPolicy,
+                        "directMessagePolicy" to safeDmPolicy,
+                        "connectionsVisibility" to safeConnVis,
+                        "portfolioVisibility" to safePortfolioVis,
+                        "onlineStatusVisible" to settings.onlineStatusVisible,
+                        "lastSeenVisibility" to safeLastSeen,
+                        "readReceiptsEnabled" to settings.readReceiptsEnabled,
+                        "profilePhotoVisibility" to settings.profilePhotoVisibility,
                         "updatedAt" to now
                     ),
                     com.google.firebase.firestore.SetOptions.merge()
@@ -239,8 +248,14 @@ class CollTalkRepository(
 
             userDocRef(uid).update(
                 mapOf(
-                    "discoverable" to discoverableByUsername,
-                    "messagingAvailability" to safePolicy,
+                    "profileVisibility" to safeProfileVis,
+                    "discoverable" to settings.discoverableByUsername,
+                    "followRequestPolicy" to safeFollowPolicy,
+                    "messagingAvailability" to safeDmPolicy,
+                    "connectionsVisibility" to safeConnVis,
+                    "portfolioVisibility" to safePortfolioVis,
+                    "onlineStatusVisible" to settings.onlineStatusVisible,
+                    "lastSeenVisibility" to safeLastSeen,
                     "updatedAt" to now
                 )
             ).await()
@@ -248,17 +263,31 @@ class CollTalkRepository(
             runCatching {
                 publicProfileRef(uid).update(
                     mapOf(
-                        "discoverable" to discoverableByUsername,
-                        "messagingAvailability" to safePolicy,
+                        "profileVisibility" to safeProfileVis,
+                        "discoverable" to settings.discoverableByUsername,
+                        "followRequestPolicy" to safeFollowPolicy,
+                        "messagingAvailability" to safeDmPolicy,
+                        "connectionsVisibility" to safeConnVis,
+                        "portfolioVisibility" to safePortfolioVis,
+                        "onlineStatusVisible" to settings.onlineStatusVisible,
+                        "lastSeenVisibility" to safeLastSeen,
                         "updatedAt" to now
                     )
                 ).await()
             }
 
+            // Also sync presence visibility flag immediately
+            runCatching {
+                updatePresence(
+                    online = settings.onlineStatusVisible,
+                    visible = settings.onlineStatusVisible && safeLastSeen != "nobody"
+                )
+            }
+
             // Sync locked server-side HMAC phone lookup index (non-fatal if Blaze Functions not deployed yet)
             runCatching {
                 functions.getHttpsCallable("registerPhoneDiscovery")
-                    .call(mapOf("phoneDiscoveryEnabled" to phoneDiscoveryEnabled))
+                    .call(mapOf("phoneDiscoveryEnabled" to settings.phoneDiscoveryEnabled))
                     .await()
             }
 
@@ -268,6 +297,26 @@ class CollTalkRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /** Backwards-compatible wrapper used by AccountSecurityScreen quick toggles. */
+    suspend fun updatePrivacyPreferences(
+        discoverableByUsername: Boolean,
+        phoneDiscoveryEnabled: Boolean,
+        directMessagePolicy: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val existing = runCatching {
+            userDocRef(uid).collection("settings").document("privacy").get().await()
+                .toObject(UserPrivacySettingsDoc::class.java)
+        }.getOrNull() ?: UserPrivacySettingsDoc()
+        return updateFullPrivacySettings(
+            existing.copy(
+                discoverableByUsername = discoverableByUsername,
+                phoneDiscoveryEnabled = phoneDiscoveryEnabled,
+                directMessagePolicy = directMessagePolicy
+            )
+        )
     }
 
     /**
@@ -376,22 +425,41 @@ class CollTalkRepository(
             val m = entry as? Map<*, *> ?: return@mapNotNull null
             val uid = m["uid"]?.toString().orEmpty()
             if (uid.isBlank()) return@mapNotNull null
+            val links = (m["portfolioLinks"] as? List<*>)?.mapNotNull { l ->
+                val lm = l as? Map<*, *> ?: return@mapNotNull null
+                val url = lm["url"]?.toString().orEmpty()
+                if (url.isBlank()) null else PortfolioLinkDoc(
+                    label = lm["label"]?.toString().orEmpty().ifBlank { "Link" },
+                    url = url
+                )
+            }.orEmpty()
             PublicProfileDoc(
                 id = uid,
                 uid = uid,
                 displayName = m["displayName"]?.toString().orEmpty(),
                 username = m["username"]?.toString().orEmpty(),
                 usernameLower = m["usernameLower"]?.toString().orEmpty(),
+                pronouns = m["pronouns"]?.toString().orEmpty(),
+                role = m["role"]?.toString().orEmpty(),
                 profileImageUrl = m["profileImageUrl"]?.toString().orEmpty(),
+                coverImageUrl = m["coverImageUrl"]?.toString().orEmpty(),
                 institution = m["institution"]?.toString().orEmpty(),
                 verifiedInstitutionId = m["verifiedInstitutionId"]?.toString().orEmpty(),
                 faculty = m["faculty"]?.toString().orEmpty(),
                 department = m["department"]?.toString().orEmpty(),
                 programme = m["programme"]?.toString().orEmpty(),
+                graduationYear = m["graduationYear"]?.toString().orEmpty(),
                 bio = m["bio"]?.toString().orEmpty(),
                 skills = (m["skills"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty(),
                 interests = (m["interests"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty(),
+                academicInterests = (m["academicInterests"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty(),
+                researchInterests = (m["researchInterests"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty(),
+                portfolioLinks = links,
+                mentorshipAvailable = m["mentorshipAvailable"] == true,
+                guidanceTopics = (m["guidanceTopics"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty(),
                 approvedVerificationStatus = m["approvedVerificationStatus"]?.toString().orEmpty().ifBlank { "Unverified" },
+                profileVisibility = m["profileVisibility"]?.toString().orEmpty().ifBlank { "public" },
+                followRequestPolicy = m["followRequestPolicy"]?.toString().orEmpty().ifBlank { "everyone" },
                 messagingAvailability = m["messagingAvailability"]?.toString().orEmpty().ifBlank { "everyone" },
                 discoverable = true,
                 accountStatus = "active"
@@ -1565,12 +1633,17 @@ class CollTalkRepository(
         if (!privacyRef.get().await().exists()) {
             privacyRef.set(
                 mapOf(
-                    "lastSeenVisibility" to "connections",
-                    "profilePhotoVisibility" to "everyone",
-                    "readReceiptsEnabled" to true,
-                    "directMessagePolicy" to "everyone",
-                    "phoneDiscoveryEnabled" to false,
+                    "profileVisibility" to "public",
                     "discoverableByUsername" to true,
+                    "phoneDiscoveryEnabled" to false,
+                    "followRequestPolicy" to "everyone",
+                    "directMessagePolicy" to "everyone",
+                    "connectionsVisibility" to "everyone",
+                    "portfolioVisibility" to "everyone",
+                    "onlineStatusVisible" to true,
+                    "lastSeenVisibility" to "connections",
+                    "readReceiptsEnabled" to true,
+                    "profilePhotoVisibility" to "everyone",
                     "updatedAt" to now
                 )
             ).await()
@@ -1763,6 +1836,7 @@ class CollTalkRepository(
     suspend fun updateProfile(
         fullName: String? = null,
         username: String? = null,
+        pronouns: String? = null,
         role: String? = null,
         institution: String? = null,
         campus: String? = null,
@@ -1773,8 +1847,16 @@ class CollTalkRepository(
         bio: String? = null,
         githubUrl: String? = null,
         profileImageUrl: String? = null,
+        profileImageStoragePath: String? = null,
+        coverImageUrl: String? = null,
+        coverImageStoragePath: String? = null,
         skills: List<String>? = null,
         interests: List<String>? = null,
+        academicInterests: List<String>? = null,
+        researchInterests: List<String>? = null,
+        portfolioLinks: List<PortfolioLinkDoc>? = null,
+        mentorshipAvailable: Boolean? = null,
+        guidanceTopics: List<String>? = null,
         verificationStatus: String? = null,
         themeMode: String? = null,
         onboardingCompleted: Boolean? = null,
@@ -1792,9 +1874,18 @@ class CollTalkRepository(
             val cleanUsername = username?.let { ConversationIdFactory.normalizeUsername(it) }?.takeIf { it.length >= 3 }
             val reservedHandle = if (cleanUsername != null) reserveUniqueUsername(uid, cleanUsername) else null
 
+            val sanitizedLinks = portfolioLinks?.mapNotNull { link ->
+                val cleanUrl = link.url.trim()
+                val cleanLabel = link.label.trim().take(40)
+                if (cleanLabel.isNotEmpty() && ProfileValidation.isSafeHttpsUrl(cleanUrl)) {
+                    mapOf("label" to cleanLabel, "url" to cleanUrl.take(300))
+                } else null
+            }?.take(8)
+
             val rawUpdates = mutableMapOf<String, Any?>(
                 "fullName" to fullName?.trim()?.take(100),
                 "username" to reservedHandle,
+                "pronouns" to pronouns?.trim()?.take(32),
                 "role" to role,
                 "requestedRole" to role,
                 "institution" to institution?.trim()?.take(120),
@@ -1806,34 +1897,54 @@ class CollTalkRepository(
                 "bio" to bio?.trim()?.take(300),
                 "githubUrl" to githubUrl?.trim()?.take(200),
                 "profileImageUrl" to profileImageUrl?.trim()?.take(500),
-                "skills" to skills?.take(10),
-                "interests" to interests?.take(10),
+                "profileImageStoragePath" to profileImageStoragePath?.trim()?.take(300),
+                "coverImageUrl" to coverImageUrl?.trim()?.take(500),
+                "coverImageStoragePath" to coverImageStoragePath?.trim()?.take(300),
+                "skills" to skills?.map { it.trim().take(40) }?.filter { it.isNotEmpty() }?.distinct()?.take(20),
+                "interests" to interests?.map { it.trim().take(40) }?.filter { it.isNotEmpty() }?.distinct()?.take(15),
+                "academicInterests" to academicInterests?.map { it.trim().take(40) }?.filter { it.isNotEmpty() }?.distinct()?.take(15),
+                "researchInterests" to researchInterests?.map { it.trim().take(40) }?.filter { it.isNotEmpty() }?.distinct()?.take(15),
+                "portfolioLinks" to sanitizedLinks,
+                "mentorshipAvailable" to mentorshipAvailable,
+                "guidanceTopics" to guidanceTopics?.map { it.trim().take(48) }?.filter { it.isNotEmpty() }?.distinct()?.take(10),
                 "verificationStatus" to safeVerification,
                 "themeMode" to themeMode?.takeIf { it in listOf("system", "light", "dark") },
                 "onboardingCompleted" to onboardingCompleted,
                 "discoverable" to discoverable,
-                "messagingAvailability" to messagingAvailability?.takeIf { it in listOf("everyone", "institution", "none") },
+                "messagingAvailability" to messagingAvailability?.takeIf { it in ProfilePrivacyEvaluator.MESSAGE_POLICY_OPTIONS },
                 "tosAccepted" to tosAccepted,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             val updates = rawUpdates.filterValues { it != null } as Map<String, Any>
             userDocRef(uid).update(updates).await()
 
-            // Mirror public fields to publicProfiles/{uid}
+            // Mirror public fields to publicProfiles/{uid} so authorized viewers immediately see updates
             val pubUpdates = mutableMapOf<String, Any?>(
                 "displayName" to fullName?.trim()?.take(100),
                 "username" to reservedHandle,
                 "usernameLower" to reservedHandle?.lowercase(),
+                "pronouns" to pronouns?.trim()?.take(32),
+                "role" to role,
                 "profileImageUrl" to profileImageUrl?.trim()?.take(500),
+                "profileImageStoragePath" to profileImageStoragePath?.trim()?.take(300),
+                "coverImageUrl" to coverImageUrl?.trim()?.take(500),
+                "coverImageStoragePath" to coverImageStoragePath?.trim()?.take(300),
                 "institution" to institution?.trim()?.take(120),
+                "campus" to campus?.trim()?.take(120),
                 "faculty" to faculty?.trim()?.take(120),
                 "department" to department?.trim()?.take(120),
                 "programme" to programme?.trim()?.take(120),
+                "graduationYear" to graduationYear?.trim()?.take(16),
                 "bio" to bio?.trim()?.take(300),
-                "skills" to skills?.take(10),
-                "interests" to interests?.take(10),
+                "skills" to skills?.map { it.trim().take(40) }?.filter { it.isNotEmpty() }?.distinct()?.take(20),
+                "interests" to interests?.map { it.trim().take(40) }?.filter { it.isNotEmpty() }?.distinct()?.take(15),
+                "academicInterests" to academicInterests?.map { it.trim().take(40) }?.filter { it.isNotEmpty() }?.distinct()?.take(15),
+                "researchInterests" to researchInterests?.map { it.trim().take(40) }?.filter { it.isNotEmpty() }?.distinct()?.take(15),
+                "portfolioLinks" to sanitizedLinks,
+                "mentorshipAvailable" to mentorshipAvailable,
+                "guidanceTopics" to guidanceTopics?.map { it.trim().take(48) }?.filter { it.isNotEmpty() }?.distinct()?.take(10),
                 "discoverable" to discoverable,
-                "messagingAvailability" to messagingAvailability?.takeIf { it in listOf("everyone", "institution", "none") },
+                "messagingAvailability" to messagingAvailability?.takeIf { it in ProfilePrivacyEvaluator.MESSAGE_POLICY_OPTIONS },
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null } as Map<String, Any>
             if (pubUpdates.size > 1) {
@@ -2017,6 +2128,7 @@ class CollTalkRepository(
                 "conversationIndex",
                 "savedContent",
                 "savedPosts",
+                "hiddenContent",
                 "notifications",
                 "records",
                 "settings"

@@ -37,6 +37,14 @@ const {
   syncPhoneDiscoveryHandler,
   matchContactsHandler,
   searchDiscoverableProfilesHandler,
+  handleSocialActivityNotification,
+  universalSearchHandler,
+  recordAuthoritativeReputationEvent,
+  revokeReputationEvent,
+  getAuthorizedProfileBundle,
+  verifyInstitutionalEmailHandler,
+  institutionAdminReviewMemberHandler,
+  submitAnonymousQuestionHandler,
 } = require("./handlers");
 
 admin.initializeApp();
@@ -77,6 +85,27 @@ exports.onPostReactionWritten = onDocumentWritten(
       postId: event.params.postId,
       field: "reactionCount",
     });
+    const after = event.data?.after;
+    if (after?.exists) {
+      const postSnap = await db.collection("posts").doc(event.params.postId).get();
+      const authorId = postSnap.exists ? postSnap.data()?.authorId : "";
+      if (authorId && authorId !== event.params.uid) {
+        const actorPub = await db.collection("publicProfiles").doc(event.params.uid).get();
+        const actorName = actorPub.exists ? actorPub.data()?.displayName || "Someone" : "Someone";
+        await handleSocialActivityNotification({
+          db,
+          FieldValue,
+          eventId: `react_${event.id}`,
+          actorUid: event.params.uid,
+          targetUid: authorId,
+          category: "social",
+          title: `${actorName} reacted to your post`,
+          body: String(postSnap.data()?.caption || "").slice(0, 120),
+          targetType: "post",
+          targetId: event.params.postId,
+        });
+      }
+    }
   }
 );
 
@@ -90,6 +119,23 @@ exports.onPostCommentCreated = onDocumentCreated(
       postId: event.params.postId,
       field: "commentCount",
     });
+    const comment = event.data?.data() || {};
+    const postSnap = await db.collection("posts").doc(event.params.postId).get();
+    const authorId = postSnap.exists ? postSnap.data()?.authorId : "";
+    if (authorId && comment.authorId && authorId !== comment.authorId) {
+      await handleSocialActivityNotification({
+        db,
+        FieldValue,
+        eventId: `comment_${event.id}`,
+        actorUid: comment.authorId,
+        targetUid: authorId,
+        category: "social",
+        title: `${comment.authorName || "Someone"} commented on your post`,
+        body: String(comment.text || "").slice(0, 140),
+        targetType: "post",
+        targetId: event.params.postId,
+      });
+    }
   }
 );
 
@@ -103,6 +149,85 @@ exports.onPostCommentDeleted = onDocumentDeleted(
       postId: event.params.postId,
       field: "commentCount",
     });
+  }
+);
+
+exports.onFollowCreated = onDocumentCreated(
+  { document: "follows/{edgeId}", database: DATABASE_ID },
+  async (event) => {
+    const data = event.data?.data() || {};
+    if (!data.followerUid || !data.followingUid) return;
+    const actorPub = await db.collection("publicProfiles").doc(data.followerUid).get();
+    const actorName = actorPub.exists ? actorPub.data()?.displayName || "Someone" : "Someone";
+    const isPending = data.status === "pending";
+    await handleSocialActivityNotification({
+      db,
+      FieldValue,
+      eventId: `follow_${event.id}`,
+      actorUid: data.followerUid,
+      targetUid: data.followingUid,
+      category: "social",
+      title: isPending ? `${actorName} requested to follow you` : `${actorName} started following you`,
+      body: isPending ? "Open Profile to approve or decline." : "View their profile on CollTalk.",
+      targetType: "profile",
+      targetId: data.followerUid,
+    });
+  }
+);
+
+exports.onConnectionWritten = onDocumentWritten(
+  { document: "connections/{connectionId}", database: DATABASE_ID },
+  async (event) => {
+    const after = event.data?.after;
+    const data = after?.exists ? after.data() : null;
+    if (mirrorDb) {
+      await syncStorageAuthMirrorDoc({
+        mirrorDb,
+        path: `connections/${event.params.connectionId}`,
+        data: data
+          ? {
+              userAUid: data.userAUid || "",
+              userBUid: data.userBUid || "",
+              status: data.status || "pending",
+            }
+          : null,
+      });
+    }
+    if (!data || !data.userAUid || !data.userBUid || !data.requesterUid) return;
+    const beforeStatus = event.data?.before?.exists ? event.data.before.data()?.status : null;
+    if (data.status === "pending" && beforeStatus !== "pending") {
+      const targetUid = data.requesterUid === data.userAUid ? data.userBUid : data.userAUid;
+      const actorPub = await db.collection("publicProfiles").doc(data.requesterUid).get();
+      const actorName = actorPub.exists ? actorPub.data()?.displayName || "Someone" : "Someone";
+      await handleSocialActivityNotification({
+        db,
+        FieldValue,
+        eventId: `conn_req_${event.id}`,
+        actorUid: data.requesterUid,
+        targetUid,
+        category: "social",
+        title: `${actorName} sent you a connection request`,
+        body: "Tap to accept or decline in your CollTalk network.",
+        targetType: "profile",
+        targetId: data.requesterUid,
+      });
+    } else if (data.status === "accepted" && beforeStatus === "pending") {
+      const acceptorUid = data.requesterUid === data.userAUid ? data.userBUid : data.userAUid;
+      const actorPub = await db.collection("publicProfiles").doc(acceptorUid).get();
+      const actorName = actorPub.exists ? actorPub.data()?.displayName || "Someone" : "Someone";
+      await handleSocialActivityNotification({
+        db,
+        FieldValue,
+        eventId: `conn_acc_${event.id}`,
+        actorUid: acceptorUid,
+        targetUid: data.requesterUid,
+        category: "social",
+        title: `${actorName} accepted your connection request`,
+        body: "You are now connected on CollTalk.",
+        targetType: "profile",
+        targetId: acceptorUid,
+      });
+    }
   }
 );
 
@@ -237,9 +362,79 @@ exports.mirrorPublicProfileAuth = onDocumentWritten(
         ? {
             discoverable: data.discoverable === true,
             accountStatus: data.accountStatus || "active",
+            profileVisibility: data.profileVisibility || "public",
+            verifiedInstitutionId: data.verifiedInstitutionId || "",
           }
         : null,
     });
+  }
+);
+
+exports.mirrorPortfolioItemAuth = onDocumentWritten(
+  { document: "portfolioItems/{itemId}", database: DATABASE_ID },
+  async (event) => {
+    const after = event.data?.after;
+    const before = event.data?.before;
+    const data = after?.exists ? after.data() : null;
+    if (mirrorDb) {
+      await syncStorageAuthMirrorDoc({
+        mirrorDb,
+        path: `portfolioItems/${event.params.itemId}`,
+        data: data
+          ? {
+              userId: data.userId || "",
+              visibility: data.visibility || "public",
+              institutionId: data.institutionId || "",
+            }
+          : null,
+      });
+    }
+    // Award authoritative verified_achievement reputation when transitioning -> verified
+    const prevState = before?.exists ? before.data()?.verificationState : null;
+    if (data && data.verificationState === "verified" && prevState !== "verified" && data.userId) {
+      try {
+        await recordAuthoritativeReputationEvent({
+          db,
+          FieldValue,
+          userId: data.userId,
+          actorUid: data.verifiedBy || "system_verifier",
+          eventType: "verified_achievement",
+          sourceType: "portfolio_item",
+          sourceId: event.params.itemId,
+          reason: `Verified portfolio achievement: ${String(data.title || "Achievement").slice(0, 120)}`,
+          verifiedBy: data.verifiedBy || "system_verifier",
+        });
+      } catch (_) {
+        // Non-fatal if duplicate or capped
+      }
+    }
+  }
+);
+
+exports.onMentorshipSessionCompleted = onDocumentWritten(
+  { document: "mentorshipSessions/{sessionId}", database: DATABASE_ID },
+  async (event) => {
+    const after = event.data?.after;
+    const before = event.data?.before;
+    const data = after?.exists ? after.data() : null;
+    const prevStatus = before?.exists ? before.data()?.status : null;
+    if (data && data.status === "completed" && prevStatus !== "completed" && data.mentorUid) {
+      try {
+        await recordAuthoritativeReputationEvent({
+          db,
+          FieldValue,
+          userId: data.mentorUid,
+          actorUid: data.menteeUid || "system_mentorship",
+          eventType: "completed_mentorship",
+          sourceType: "mentorship_session",
+          sourceId: event.params.sessionId,
+          reason: `Completed mentorship session: ${String(data.topic || "Academic Mentorship").slice(0, 120)}`,
+          verifiedBy: data.menteeUid || "system_mentorship",
+        });
+      } catch (_) {
+        // Non-fatal if duplicate or capped
+      }
+    }
   }
 );
 
@@ -383,7 +578,45 @@ exports.getAuthorizedFeed = onCall(
       callerUid: request.auth.uid,
       limitCount: request.data?.limit,
       cursor: request.data?.cursor || null,
+      mode: request.data?.mode || "for_you",
+      myCampusOnly: request.data?.myCampusOnly === true,
+      topicFilter: request.data?.topicFilter || "",
+      sortMode: request.data?.sortMode || "recommended",
     });
+  }
+);
+
+exports.universalSearch = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.", {
+        appErrorCode: APP_ERROR_CODES.AUTH_REQUIRED,
+      });
+    }
+    const rl = await checkRateLimit({
+      db,
+      FieldValue,
+      bucketKey: `usearch:${request.auth.uid}`,
+      maxRequests: 40,
+      windowMs: 60 * 1000,
+    });
+    if (!rl.allowed) {
+      throw new HttpsError("resource-exhausted", "Search rate limit exceeded.", {
+        appErrorCode: APP_ERROR_CODES.RATE_LIMITED,
+      });
+    }
+    try {
+      return await universalSearchHandler({
+        db,
+        callerUid: request.auth.uid,
+        query: request.data?.query || "",
+        category: request.data?.category || "all",
+        limitPerType: request.data?.limitPerType || 15,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
   }
 );
 
@@ -930,3 +1163,207 @@ exports.adminRunBackgroundCleanup = onCall(
     }
   }
 );
+
+// =============================================================================
+// PHASE 5 — AUTHORIZED PROFILE BUNDLE, PORTFOLIO VERIFICATION & REPUTATION APIs
+// =============================================================================
+exports.getAuthorizedProfileBundle = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.", {
+        appErrorCode: APP_ERROR_CODES.AUTH_REQUIRED,
+      });
+    }
+    const rl = await checkRateLimit({
+      db,
+      FieldValue,
+      bucketKey: `profile_bundle:${request.auth.uid}`,
+      maxRequests: 60,
+      windowMs: 60 * 1000,
+    });
+    if (!rl.allowed) {
+      throw new HttpsError("resource-exhausted", "Profile lookup rate limit exceeded.", {
+        appErrorCode: APP_ERROR_CODES.RATE_LIMITED,
+      });
+    }
+    try {
+      return await getAuthorizedProfileBundle({
+        db,
+        callerUid: request.auth.uid,
+        targetUid: request.data?.targetUid || request.auth.uid,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.adminRecordReputationEvent = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const isAuthorized =
+      request.auth?.token?.admin === true ||
+      request.auth?.token?.moderator === true ||
+      request.auth?.token?.verificationReviewer === true;
+    if (!request.auth || !isAuthorized) {
+      throw new HttpsError("permission-denied", "Authorized reviewer or administrator privileges required.");
+    }
+    const { userId, eventType, sourceType, sourceId, reason } = request.data || {};
+    try {
+      return await recordAuthoritativeReputationEvent({
+        db,
+        FieldValue,
+        userId,
+        actorUid: request.auth.uid,
+        eventType,
+        sourceType,
+        sourceId,
+        reason,
+        verifiedBy: request.auth.uid,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.adminRevokeReputationEvent = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth || (request.auth.token.admin !== true && request.auth.token.moderator !== true)) {
+      throw new HttpsError("permission-denied", "Moderator or administrator privileges required.");
+    }
+    const { eventId, reason } = request.data || {};
+    try {
+      return await revokeReputationEvent({
+        db,
+        FieldValue,
+        eventId,
+        actorUid: request.auth.uid,
+        reason,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.adminVerifyPortfolioItem = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const isAuthorized =
+      request.auth?.token?.admin === true ||
+      request.auth?.token?.verificationReviewer === true;
+    if (!request.auth || !isAuthorized) {
+      throw new HttpsError("permission-denied", "Verification reviewer privileges required.");
+    }
+    const { itemId, decision, note } = request.data || {};
+    if (!itemId || !["verified", "self_reported"].includes(decision)) {
+      throw new HttpsError("invalid-argument", "Provide valid itemId and decision ('verified' or 'self_reported').");
+    }
+    const ref = db.collection("portfolioItems").doc(String(itemId));
+    const snap = await ref.get();
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "Portfolio item not found.");
+    }
+    const now = FieldValue.serverTimestamp();
+    await ref.update({
+      verificationState: decision,
+      verifiedBy: decision === "verified" ? request.auth.uid : "",
+      verificationNote: String(note || "").slice(0, 240),
+      verifiedAt: decision === "verified" ? now : null,
+      updatedAt: now,
+    });
+    return { ok: true, itemId: String(itemId), verificationState: decision };
+  }
+);
+
+// =============================================================================
+// PHASE 6 — VERIFIED CAMPUS, INSTITUTION ADMINISTRATION & ANONYMOUS HELP APIs
+// =============================================================================
+exports.verifyInstitutionalEmail = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const { institutionId, requestedRole } = request.data || {};
+    try {
+      return await verifyInstitutionalEmailHandler({
+        db,
+        mirrorDb,
+        FieldValue,
+        callerUid: request.auth.uid,
+        callerEmail: request.auth.token?.email || "",
+        callerEmailVerified: request.auth.token?.email_verified === true,
+        institutionId,
+        requestedRole: requestedRole || "College Student",
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.institutionAdminReviewMember = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const { institutionId, targetUid, requestId, decision, approvedRole, reason } = request.data || {};
+    try {
+      return await institutionAdminReviewMemberHandler({
+        db,
+        mirrorDb,
+        auth: admin.auth(),
+        FieldValue,
+        actorUid: request.auth.uid,
+        actorIsGlobalReviewer: request.auth.token?.verificationReviewer === true,
+        institutionId,
+        targetUid,
+        requestId: requestId || "",
+        decision,
+        approvedRole: approvedRole || "College Student",
+        reason: reason || "",
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.submitAnonymousQuestion = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const rl = await checkRateLimit({
+      db,
+      FieldValue,
+      bucketKey: `anon_q:${request.auth.uid}`,
+      maxRequests: 10,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      throw new HttpsError("resource-exhausted", "Too many anonymous questions posted recently. Please wait.");
+    }
+    const { institutionId, category, title, question } = request.data || {};
+    try {
+      return await submitAnonymousQuestionHandler({
+        db,
+        FieldValue,
+        callerUid: request.auth.uid,
+        institutionId: institutionId || "",
+        category: category || "Academics",
+        title: title || "",
+        question: question || "",
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+

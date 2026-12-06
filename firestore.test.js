@@ -419,13 +419,29 @@ test("12, 13, 15. Public posts shared, verified-institution posts isolated, aggr
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const now = new Date(Date.now() - 5000);
 
-  // Unsupported 'connections' visibility is strictly rejected
+  // Unsupported arbitrary visibility is strictly rejected
   await assertFails(
-    aliceDb.collection("posts").doc("post_conn_disabled").set({
+    aliceDb.collection("posts").doc("post_invalid_vis").set({
       authorId: ALICE_UID,
       institutionId: "inst_du",
       category: "Projects",
-      caption: "Should fail because connections visibility is disabled",
+      caption: "Should fail because visibility value is invalid",
+      visibility: "friends_only",
+      moderationStatus: "active",
+      commentCount: 0,
+      reactionCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Connections-only post is allowed for author Alice, but strictly denied to non-connected Charlie
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_conn_only").set({
+      authorId: ALICE_UID,
+      institutionId: "inst_du",
+      category: "Projects",
+      caption: "Connections only research update",
       visibility: "connections",
       moderationStatus: "active",
       commentCount: 0,
@@ -434,6 +450,7 @@ test("12, 13, 15. Public posts shared, verified-institution posts isolated, aggr
       updatedAt: now,
     })
   );
+  await assertFails(charlieDb.collection("posts").doc("post_conn_only").get());
 
   // Public post visible to Bob and Charlie
   await assertSucceeds(

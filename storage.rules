@@ -161,6 +161,14 @@ service firebase.storage {
         firestore.get(/databases/(default)/documents/communities/$(communityId)/members/$(uid())).data.get('membershipStatus', 'active') == 'active';
     }
 
+    function isAcceptedConnection(otherUid) {
+      let a = uid() < otherUid ? uid() : otherUid;
+      let b = uid() < otherUid ? otherUid : uid();
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/connections/$('conn_' + a + '_' + b)) &&
+        firestore.get(/databases/(default)/documents/connections/$('conn_' + a + '_' + b)).data.status == 'accepted';
+    }
+
     function canReadPostMedia(postId) {
       return isSignedIn() &&
         firestore.exists(/databases/(default)/documents/posts/$(postId)) &&
@@ -180,6 +188,10 @@ service firebase.storage {
                 firestore.get(/databases/(default)/documents/posts/$(postId)).data.visibility == 'community' &&
                 firestore.get(/databases/(default)/documents/posts/$(postId)).data.get('communityId', '') != '' &&
                 isCommunityMember(firestore.get(/databases/(default)/documents/posts/$(postId)).data.get('communityId', ''))
+              ) ||
+              (
+                firestore.get(/databases/(default)/documents/posts/$(postId)).data.visibility == 'connections' &&
+                isAcceptedConnection(firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId)
               )
             )
           )
@@ -201,6 +213,10 @@ service firebase.storage {
               (
                 firestore.get(/databases/(default)/documents/stories/$(storyId)).data.visibility == 'institution' &&
                 isVerifiedMemberOf(firestore.get(/databases/(default)/documents/stories/$(storyId)).data.get('institutionId', ''))
+              ) ||
+              (
+                firestore.get(/databases/(default)/documents/stories/$(storyId)).data.visibility == 'connections' &&
+                isAcceptedConnection(firestore.get(/databases/(default)/documents/stories/$(storyId)).data.authorId)
               )
             )
           )
@@ -215,7 +231,18 @@ service firebase.storage {
           firestore.exists(/databases/(default)/documents/publicProfiles/$(ownerUid)) &&
           firestore.get(/databases/(default)/documents/publicProfiles/$(ownerUid)).data.discoverable == true &&
           firestore.get(/databases/(default)/documents/publicProfiles/$(ownerUid)).data.get('accountStatus', 'active') == 'active' &&
-          isMutuallyUnblocked(ownerUid)
+          isMutuallyUnblocked(ownerUid) &&
+          (
+            firestore.get(/databases/(default)/documents/publicProfiles/$(ownerUid)).data.get('profileVisibility', 'public') == 'public' ||
+            (
+              firestore.get(/databases/(default)/documents/publicProfiles/$(ownerUid)).data.get('profileVisibility', 'public') == 'institution' &&
+              isVerifiedMemberOf(firestore.get(/databases/(default)/documents/publicProfiles/$(ownerUid)).data.get('verifiedInstitutionId', ''))
+            ) ||
+            (
+              firestore.get(/databases/(default)/documents/publicProfiles/$(ownerUid)).data.get('profileVisibility', 'public') == 'connections' &&
+              isAcceptedConnection(ownerUid)
+            )
+          )
         )
       );
     }
@@ -224,10 +251,40 @@ service firebase.storage {
     // CANONICAL PHASE 1 STORAGE PATHS (SRS / DATABASE_SCHEMA.md)
     // =========================================================================
 
-    // C1. Canonical User Profile Media: profiles/{uid}/{mediaId}
+    // C1. Canonical User Profile Media (Avatar + Cover): profiles/{uid}/{mediaId}
     match /profiles/{ownerUid}/{mediaId} {
       allow read: if canReadProfileImage(ownerUid);
-      allow create, update: if isOwner(ownerUid) && isValidFileName(mediaId) && isValidImage(5);
+      allow create, update: if isOwner(ownerUid) && isValidFileName(mediaId) && isValidImage(8);
+      allow delete: if isOwner(ownerUid) || isAdmin();
+    }
+
+    // C1B. Canonical Phase 5 Academic Portfolio Media: portfolio/{uid}/{itemId}/{mediaId}
+    match /portfolio/{ownerUid}/{itemId}/{mediaId} {
+      allow read: if isSignedIn() && (
+        isOwner(ownerUid) ||
+        isAdmin() ||
+        (
+          isMutuallyUnblocked(ownerUid) &&
+          firestore.exists(/databases/(default)/documents/portfolioItems/$(itemId)) &&
+          firestore.get(/databases/(default)/documents/portfolioItems/$(itemId)).data.userId == ownerUid &&
+          firestore.get(/databases/(default)/documents/portfolioItems/$(itemId)).data.get('visibility', 'public') != 'private' &&
+          (
+            firestore.get(/databases/(default)/documents/portfolioItems/$(itemId)).data.get('visibility', 'public') == 'public' ||
+            (
+              firestore.get(/databases/(default)/documents/portfolioItems/$(itemId)).data.get('visibility', 'public') == 'institution' &&
+              isVerifiedMemberOf(firestore.get(/databases/(default)/documents/portfolioItems/$(itemId)).data.get('institutionId', ''))
+            ) ||
+            (
+              firestore.get(/databases/(default)/documents/portfolioItems/$(itemId)).data.get('visibility', 'public') == 'connections' &&
+              isAcceptedConnection(ownerUid)
+            )
+          )
+        )
+      );
+      allow create, update: if isOwner(ownerUid) &&
+        isValidId(itemId) &&
+        isValidFileName(mediaId) &&
+        isValidMediaOrDoc(15);
       allow delete: if isOwner(ownerUid) || isAdmin();
     }
 
@@ -256,8 +313,18 @@ service firebase.storage {
       allow read: if canReadPostMedia(postId);
       allow create: if isSignedIn() &&
         isValidFileName(mediaId) &&
-        firestore.exists(/databases/(default)/documents/posts/$(postId)) &&
-        firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId == uid() &&
+        (
+          (
+            firestore.exists(/databases/(default)/documents/posts/$(postId)) &&
+            firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorId == uid()
+          ) ||
+          (
+            firestore.exists(/databases/(default)/documents/media/$(mediaId)) &&
+            firestore.get(/databases/(default)/documents/media/$(mediaId)).data.ownerUid == uid() &&
+            firestore.get(/databases/(default)/documents/media/$(mediaId)).data.accessScope == 'post' &&
+            firestore.get(/databases/(default)/documents/media/$(mediaId)).data.parentId == postId
+          )
+        ) &&
         isValidMediaOrDoc(25);
       allow update: if false;
       allow delete: if isModerator() ||
@@ -271,8 +338,18 @@ service firebase.storage {
       allow read: if canReadStoryMedia(storyId);
       allow create: if isSignedIn() &&
         isValidFileName(mediaId) &&
-        firestore.exists(/databases/(default)/documents/stories/$(storyId)) &&
-        firestore.get(/databases/(default)/documents/stories/$(storyId)).data.authorId == uid() &&
+        (
+          (
+            firestore.exists(/databases/(default)/documents/stories/$(storyId)) &&
+            firestore.get(/databases/(default)/documents/stories/$(storyId)).data.authorId == uid()
+          ) ||
+          (
+            firestore.exists(/databases/(default)/documents/media/$(mediaId)) &&
+            firestore.get(/databases/(default)/documents/media/$(mediaId)).data.ownerUid == uid() &&
+            firestore.get(/databases/(default)/documents/media/$(mediaId)).data.accessScope == 'story' &&
+            firestore.get(/databases/(default)/documents/media/$(mediaId)).data.parentId == storyId
+          )
+        ) &&
         isValidMediaOrDoc(20);
       allow update: if false;
       allow delete: if isModerator() ||
@@ -317,6 +394,30 @@ service firebase.storage {
         isValidVerificationDoc(10);
       allow update: if false;
       allow delete: if isOwner(ownerUid) || isVerificationReviewer();
+    }
+
+    // C8. Phase 6 Verified Campus Academic Resources: academicResources/{institutionId}/{resourceId}/{mediaId}
+    // Strictly scoped to active verified members & official publishers; revoked immediately on membership revocation!
+    match /academicResources/{institutionId}/{resourceId}/{mediaId} {
+      allow read: if isVerifiedMemberOf(institutionId) || isOfficialPublisherFor(institutionId);
+      allow create: if isValidId(institutionId) &&
+        isValidId(resourceId) &&
+        isValidFileName(mediaId) &&
+        (isVerifiedMemberOf(institutionId) || isOfficialPublisherFor(institutionId)) &&
+        isValidMediaOrDoc(25);
+      allow update: if false;
+      allow delete: if isOfficialPublisherFor(institutionId) || isAdmin();
+    }
+
+    // C9. Phase 6 Community Resources: communities/{communityId}/resources/{mediaId}
+    match /communities/{communityId}/resources/{mediaId} {
+      allow read: if isCommunityMember(communityId) || isAdmin();
+      allow create: if isValidId(communityId) &&
+        isValidFileName(mediaId) &&
+        isCommunityMember(communityId) &&
+        isValidMediaOrDoc(25);
+      allow update: if false;
+      allow delete: if isCommunityMember(communityId) || isAdmin();
     }
 
     // =========================================================================

@@ -33,7 +33,7 @@ class StorageRepository(
         auth.currentUser?.uid ?: throw IllegalStateException("Sign in required before uploading media.")
 
     /**
-     * Canonical Phase 1 path: profiles/{uid}/{mediaId}
+     * Canonical Phase 1/5 path: profiles/{uid}/{mediaId}
      */
     suspend fun uploadProfileImage(
         context: Context,
@@ -43,30 +43,105 @@ class StorageRepository(
         context = context,
         uri = uri,
         folderPath = "profiles/${requireUid()}",
-        maxBytes = 5L * 1024L * 1024L,
+        maxBytes = 8L * 1024L * 1024L,
         allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp"),
         exposeDownloadUrl = true,
         onProgress = onProgress
     )
 
     /**
-     * Canonical Phase 1 path: posts/{postId}/{mediaId}
-     * Restricted posts (institution/community/private) NEVER expose permanent public download token URLs.
+     * Uploads a locally cropped avatar or cover JPEG into canonical `profiles/{uid}/{mediaId}`.
+     * Supports up to 8 MB to match storage.rules.
+     */
+    suspend fun uploadProfileLocalFile(
+        file: File,
+        kind: String = "avatar", // avatar | cover
+        mimeType: String = "image/jpeg",
+        onProgress: (Float) -> Unit = {}
+    ): Result<MediaUploadResult> {
+        val safeKind = if (kind == "cover") "cover" else "avatar"
+        val mediaId = "${safeKind}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(8)}.jpg"
+        return uploadLocalFile(
+            folderPath = "profiles/${requireUid()}",
+            file = file,
+            mimeType = mimeType,
+            maxBytes = 8L * 1024L * 1024L,
+            allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp"),
+            exposeDownloadUrl = true,
+            mediaIdOverride = mediaId,
+            onProgress = onProgress
+        )
+    }
+
+    /**
+     * Canonical Phase 5 path: portfolio/{ownerUid}/{itemId}/{mediaId}
+     * Non-public portfolio items never expose permanent public download URLs.
+     */
+    suspend fun uploadPortfolioMedia(
+        context: Context,
+        itemId: String,
+        uri: Uri,
+        visibility: String = "public",
+        onProgress: (Float) -> Unit = {}
+    ): Result<MediaUploadResult> {
+        val safeItemId = itemId.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(64).ifBlank { "item" }
+        return uploadFile(
+            context = context,
+            uri = uri,
+            folderPath = "portfolio/${requireUid()}/$safeItemId",
+            maxBytes = 15L * 1024L * 1024L,
+            allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp", "application/pdf"),
+            exposeDownloadUrl = visibility == "public",
+            onProgress = onProgress
+        )
+    }
+
+    /**
+     * Canonical Phase 1/4 path: posts/{postId}/{mediaId}
+     * Restricted posts (institution/community/connections/private) NEVER expose permanent public download token URLs.
      */
     suspend fun uploadPostMedia(
         context: Context,
         postId: String,
         uri: Uri,
         visibility: String = "public",
-        onProgress: (Float) -> Unit = {}
+        mediaIdOverride: String? = null,
+        onProgress: (Float) -> Unit = {},
+        onTaskCreated: (UploadTask) -> Unit = {}
     ): Result<MediaUploadResult> = uploadFile(
         context = context,
         uri = uri,
         folderPath = "posts/$postId",
-        maxBytes = FeatureFlags.MAX_UPLOAD_DOCUMENT_BYTES,
-        allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp", "video/mp4"),
+        maxBytes = FeatureFlags.MAX_SHORT_VIDEO_BYTES,
+        allowedMimePrefixes = POST_ALLOWED_MIME_TYPES,
         exposeDownloadUrl = visibility == "public",
-        onProgress = onProgress
+        mediaIdOverride = mediaIdOverride,
+        onProgress = onProgress,
+        onTaskCreated = onTaskCreated
+    )
+
+    /**
+     * Uploads a local generated file (e.g., CameraX capture or extracted JPEG thumbnail) to
+     * canonical post media storage `posts/{postId}/{mediaId}`.
+     */
+    suspend fun uploadPostLocalFile(
+        postId: String,
+        file: File,
+        mimeType: String,
+        visibility: String = "public",
+        mediaIdOverride: String? = null,
+        onProgress: (Float) -> Unit = {},
+        onTaskCreated: (UploadTask) -> Unit = {}
+    ): Result<MediaUploadResult> = uploadLocalFile(
+        folderPath = "posts/$postId",
+        file = file,
+        mimeType = mimeType,
+        maxBytes = FeatureFlags.MAX_SHORT_VIDEO_BYTES,
+        allowedMimePrefixes = POST_ALLOWED_MIME_TYPES,
+        exposeDownloadUrl = visibility == "public",
+        mediaIdOverride = mediaIdOverride,
+        onProgress = onProgress,
+        onTaskCreated = onTaskCreated
     )
 
     /**
@@ -102,69 +177,60 @@ class StorageRepository(
         mimeType: String,
         onProgress: (Float) -> Unit = {},
         onTaskCreated: (UploadTask) -> Unit = {}
-    ): Result<MediaUploadResult> {
-        return try {
-            val uid = requireUid()
-            require(file.exists() && file.length() > 0L) { "Local media file is empty or missing." }
-            val maxBytes = 20L * 1024L * 1024L
-            require(file.length() <= maxBytes) { "File exceeds maximum allowed size (20 MB)." }
-            val normalizedMime = mimeType.lowercase().trim()
-            require(CHAT_ALLOWED_MIME_TYPES.any { normalizedMime.equals(it, ignoreCase = true) }) {
-                "Unsupported file type: $mimeType"
-            }
-
-            val ext = extensionForMime(normalizedMime)
-            val mediaId = "med_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(10)}.$ext"
-            val storagePath = "conversations/$conversationId/$mediaId"
-            val ref = storage.reference.child(storagePath)
-            val metadata = StorageMetadata.Builder()
-                .setContentType(normalizedMime)
-                .setCustomMetadata("ownerUid", uid)
-                .setCustomMetadata("mediaId", mediaId)
-                .build()
-
-            val uploadTask = ref.putFile(Uri.fromFile(file), metadata)
-            onTaskCreated(uploadTask)
-            uploadTask.addOnProgressListener { snap ->
-                if (snap.totalByteCount > 0L) {
-                    onProgress((snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()).coerceIn(0f, 1f))
-                }
-            }
-            val snap = uploadTask.await()
-            Result.success(
-                MediaUploadResult(
-                    storagePath = storagePath,
-                    downloadUrl = null, // Private conversation media strictly avoids permanent public token URLs
-                    fileName = file.name,
-                    mimeType = normalizedMime,
-                    sizeBytes = snap.totalByteCount.takeIf { it > 0L } ?: file.length(),
-                    mediaId = mediaId
-                )
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    ): Result<MediaUploadResult> = uploadLocalFile(
+        folderPath = "conversations/$conversationId",
+        file = file,
+        mimeType = mimeType,
+        maxBytes = 20L * 1024L * 1024L,
+        allowedMimePrefixes = CHAT_ALLOWED_MIME_TYPES,
+        exposeDownloadUrl = false,
+        onProgress = onProgress,
+        onTaskCreated = onTaskCreated
+    )
 
     /**
-     * Canonical Phase 1 path: stories/{storyId}/{mediaId}
+     * Canonical Phase 1/4 path: stories/{storyId}/{mediaId}
      * Never exposes permanent public download URLs so expiration & audience checks always apply.
      */
     suspend fun uploadStoryMedia(
         context: Context,
         storyId: String,
         uri: Uri,
-        onProgress: (Float) -> Unit = {}
+        mediaIdOverride: String? = null,
+        onProgress: (Float) -> Unit = {},
+        onTaskCreated: (UploadTask) -> Unit = {}
     ): Result<MediaUploadResult> = uploadFile(
         context = context,
         uri = uri,
         folderPath = "stories/$storyId",
-        maxBytes = 20L * 1024L * 1024L,
-        allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp", "video/mp4"),
+        maxBytes = FeatureFlags.MAX_SHORT_VIDEO_BYTES,
+        allowedMimePrefixes = STORY_ALLOWED_MIME_TYPES,
         exposeDownloadUrl = false,
-        onProgress = onProgress
+        mediaIdOverride = mediaIdOverride,
+        onProgress = onProgress,
+        onTaskCreated = onTaskCreated
+    )
+
+    /**
+     * Uploads a local captured file or generated thumbnail to canonical story storage `stories/{storyId}/{mediaId}`.
+     */
+    suspend fun uploadStoryLocalFile(
+        storyId: String,
+        file: File,
+        mimeType: String,
+        mediaIdOverride: String? = null,
+        onProgress: (Float) -> Unit = {},
+        onTaskCreated: (UploadTask) -> Unit = {}
+    ): Result<MediaUploadResult> = uploadLocalFile(
+        folderPath = "stories/$storyId",
+        file = file,
+        mimeType = mimeType,
+        maxBytes = FeatureFlags.MAX_SHORT_VIDEO_BYTES,
+        allowedMimePrefixes = STORY_ALLOWED_MIME_TYPES,
+        exposeDownloadUrl = false,
+        mediaIdOverride = mediaIdOverride,
+        onProgress = onProgress,
+        onTaskCreated = onTaskCreated
     )
 
     /**
@@ -199,10 +265,56 @@ class StorageRepository(
         uri = uri,
         folderPath = "institutions/$institutionId/resources",
         maxBytes = 25L * 1024L * 1024L,
-        allowedMimePrefixes = listOf("image/jpeg", "image/png", "image/webp", "application/pdf"),
+        allowedMimePrefixes = ACADEMIC_RESOURCE_ALLOWED_MIME_TYPES,
         exposeDownloadUrl = false,
         onProgress = onProgress
     )
+
+    /**
+     * Canonical Phase 6 path: academicResources/{institutionId}/{resourceId}/{mediaId}
+     * Never exposes permanent public download URLs; revoked members are blocked immediately.
+     */
+    suspend fun uploadAcademicResource(
+        context: Context,
+        institutionId: String,
+        resourceId: String,
+        uri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<MediaUploadResult> {
+        val safeInst = institutionId.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(64)
+        val safeRes = resourceId.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(64)
+        return uploadFile(
+            context = context,
+            uri = uri,
+            folderPath = "academicResources/$safeInst/$safeRes",
+            maxBytes = 25L * 1024L * 1024L,
+            allowedMimePrefixes = ACADEMIC_RESOURCE_ALLOWED_MIME_TYPES,
+            exposeDownloadUrl = false,
+            onProgress = onProgress
+        )
+    }
+
+    /**
+     * Canonical Phase 6 path: communities/{communityId}/resources/{mediaId}
+     * Strictly readable only by active community members.
+     */
+    suspend fun uploadCommunityResource(
+        context: Context,
+        communityId: String,
+        uri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<MediaUploadResult> {
+        val safeComm = communityId.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(64)
+        return uploadFile(
+            context = context,
+            uri = uri,
+            folderPath = "communities/$safeComm/resources",
+            maxBytes = 25L * 1024L * 1024L,
+            allowedMimePrefixes = ACADEMIC_RESOURCE_ALLOWED_MIME_TYPES,
+            exposeDownloadUrl = false,
+            onProgress = onProgress
+        )
+    }
 
     /**
      * Downloads a private Storage object directly through the authenticated Firebase Storage SDK,
@@ -262,6 +374,7 @@ class StorageRepository(
             File(context.cacheDir, "downloads").deleteRecursively()
             File(context.cacheDir, "camera").deleteRecursively()
             File(context.cacheDir, "voice").deleteRecursively()
+            File(context.cacheDir, "thumbnails").deleteRecursively()
         }
     }
 
@@ -287,6 +400,65 @@ class StorageRepository(
         )
     }
 
+    private suspend fun uploadLocalFile(
+        folderPath: String,
+        file: File,
+        mimeType: String,
+        maxBytes: Long,
+        allowedMimePrefixes: List<String>,
+        exposeDownloadUrl: Boolean,
+        mediaIdOverride: String? = null,
+        onProgress: (Float) -> Unit,
+        onTaskCreated: (UploadTask) -> Unit = {}
+    ): Result<MediaUploadResult> {
+        return try {
+            val uid = requireUid()
+            require(file.exists() && file.length() > 0L) { "Local media file is empty or missing." }
+            require(file.length() <= maxBytes) {
+                "File exceeds maximum allowed size (${maxBytes / (1024 * 1024)} MB)."
+            }
+            val normalizedMime = mimeType.lowercase().trim()
+            require(allowedMimePrefixes.any { normalizedMime.equals(it, ignoreCase = true) }) {
+                "Unsupported file type: $mimeType"
+            }
+
+            val ext = extensionForMime(normalizedMime)
+            val mediaId = mediaIdOverride?.takeIf { it.isNotBlank() }
+                ?: "med_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(10)}.$ext"
+            val storagePath = "$folderPath/$mediaId"
+            val ref = storage.reference.child(storagePath)
+            val metadata = StorageMetadata.Builder()
+                .setContentType(normalizedMime)
+                .setCustomMetadata("ownerUid", uid)
+                .setCustomMetadata("mediaId", mediaId)
+                .build()
+
+            val uploadTask = ref.putFile(Uri.fromFile(file), metadata)
+            onTaskCreated(uploadTask)
+            uploadTask.addOnProgressListener { snap ->
+                if (snap.totalByteCount > 0L) {
+                    onProgress((snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()).coerceIn(0f, 1f))
+                }
+            }
+            val snap = uploadTask.await()
+            val url = if (exposeDownloadUrl) ref.downloadUrl.await().toString() else null
+            Result.success(
+                MediaUploadResult(
+                    storagePath = storagePath,
+                    downloadUrl = url,
+                    fileName = file.name,
+                    mimeType = normalizedMime,
+                    sizeBytes = snap.totalByteCount.takeIf { it > 0L } ?: file.length(),
+                    mediaId = mediaId
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private suspend fun uploadFile(
         context: Context,
         uri: Uri,
@@ -294,6 +466,7 @@ class StorageRepository(
         maxBytes: Long,
         allowedMimePrefixes: List<String>,
         exposeDownloadUrl: Boolean,
+        mediaIdOverride: String? = null,
         onProgress: (Float) -> Unit,
         onTaskCreated: (UploadTask) -> Unit = {}
     ): Result<MediaUploadResult> {
@@ -324,7 +497,8 @@ class StorageRepository(
             }
 
             val ext = extensionForMime(mimeType)
-            val mediaId = "med_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(10)}.$ext"
+            val mediaId = mediaIdOverride?.takeIf { it.isNotBlank() }
+                ?: "med_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(10)}.$ext"
             val storagePath = "$folderPath/$mediaId"
             val ref = storage.reference.child(storagePath)
             val metadata = StorageMetadata.Builder()
@@ -386,8 +560,8 @@ class StorageRepository(
         }
     }
 
-    private fun extensionForMime(mimeType: String): String = when (mimeType.lowercase()) {
-        "image/jpeg" -> "jpg"
+    fun extensionForMime(mimeType: String): String = when (mimeType.lowercase()) {
+        "image/jpeg", "image/jpg" -> "jpg"
         "image/png" -> "png"
         "image/webp" -> "webp"
         "application/pdf" -> "pdf"
@@ -409,6 +583,15 @@ class StorageRepository(
     }
 
     companion object {
+        val POST_ALLOWED_MIME_TYPES = listOf(
+            "image/jpeg", "image/jpg", "image/png", "image/webp",
+            "video/mp4", "video/quicktime", "video/webm",
+            "application/pdf"
+        )
+        val STORY_ALLOWED_MIME_TYPES = listOf(
+            "image/jpeg", "image/jpg", "image/png", "image/webp",
+            "video/mp4", "video/quicktime", "video/webm"
+        )
         val CHAT_ALLOWED_MIME_TYPES = listOf(
             "image/jpeg", "image/png", "image/webp",
             "video/mp4", "video/quicktime", "video/webm",
@@ -418,6 +601,15 @@ class StorageRepository(
             "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/ogg", "audio/aac", "audio/wav", "audio/3gpp"
+        )
+        val ACADEMIC_RESOURCE_ALLOWED_MIME_TYPES = listOf(
+            "application/pdf",
+            "text/plain",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "image/jpeg", "image/png", "image/webp"
         )
     }
 }

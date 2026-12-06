@@ -1,17 +1,12 @@
 package com.example.ui.screens
 
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -21,71 +16,73 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.data.model.ProjectItem
-import com.example.data.model.RecordTypes
-import com.example.data.model.VerificationTier
+import com.example.data.model.*
+import com.example.data.repository.StorageRepository
 import com.example.ui.components.*
-import com.example.ui.theme.BrandGradientEnd
-import com.example.ui.theme.BrandGradientStart
 import com.example.ui.theme.LocalCollTalkColors
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.CollTalkUiState
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     uiState: CollTalkUiState,
+    storageRepository: StorageRepository = StorageRepository(),
     currentThemeMode: ThemeMode = ThemeMode.SYSTEM,
     openSettingsInitially: Boolean = false,
     onSettingsConsumed: () -> Unit = {},
+    onOpenEditProfile: () -> Unit = {},
+    onOpenPrivacySettings: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
     onOpenAccountSecurity: () -> Unit = {},
     onOpenContactsDiscovery: () -> Unit = {},
     onOpenDiagnostics: (() -> Unit)? = null,
-    onUpdateProfile: (
-        fullName: String,
-        username: String,
-        institution: String,
-        programme: String,
-        bio: String,
-        githubUrl: String,
-        skillsCsv: String
-    ) -> Unit,
-    onUploadProfilePhoto: (Uri) -> Unit = {},
-    onChangeThemeMode: (String) -> Unit,
-    onSubmitVerification: (institutionalEmail: String, enrollmentId: String) -> Unit,
-    onOpenProject: (ProjectItem) -> Unit,
-    onOpenAiAssistant: () -> Unit,
-    onSignOut: () -> Unit,
-    onDeleteAccount: () -> Unit = {}
+    onOpenOtherUserProfile: (String) -> Unit = {},
+    onUploadPortfolioMedia: (Uri, String, (String?, String?) -> Unit) -> Unit = { _, _, cb -> cb(null, null) },
+    onSavePortfolioItem: (
+        existingId: String?,
+        type: PortfolioItemType,
+        title: String,
+        description: String,
+        organization: String,
+        startDate: String,
+        endDate: String,
+        ongoing: Boolean,
+        mediaUrls: List<String>,
+        mediaStoragePaths: List<String>,
+        externalLinks: List<String>,
+        visibility: String,
+        requestVerification: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeletePortfolioItem: (String) -> Unit = {},
+    onSubmitVerification: (institutionalEmail: String, enrollmentId: String) -> Unit = { _, _ -> },
+    onOpenAiAssistant: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    onDeleteAccount: () -> Unit = {},
+    onApproveFollowRequest: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onDeclineFollowRequest: (uid: String) -> Unit = {},
+    onUnfollowUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onAcceptConnectionRequest: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onDeclineConnectionRequest: (uid: String) -> Unit = {},
+    onRemoveConnection: (uid: String, displayName: String) -> Unit = { _, _ -> }
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     val ext = LocalCollTalkColors.current
     val profile = uiState.profile
+    val privacy = uiState.privacySettings
 
-    var selectedTab by remember { mutableIntStateOf(1) } // Default to Projects tab matching mockup!
-    var showEditSheet by remember { mutableStateOf(false) }
-    var showReputationSheet by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showReputationDialog by remember { mutableStateOf(false) }
+    var showNetworkSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var showSavedSheet by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var showVerificationDialog by remember { mutableStateOf(false) }
-    var showPortalPreviewDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
-
-    val profilePhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) onUploadProfilePhoto(uri)
-    }
+    var editingPortfolioItem by remember { mutableStateOf<PortfolioItemDoc?>(null) }
+    var showNewPortfolioDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(openSettingsInitially) {
         if (openSettingsInitially) {
@@ -94,276 +91,331 @@ fun ProfileScreen(
         }
     }
 
-    val tabs = listOf("Posts", "Projects", "Achievements", "About")
-    val projectsCount = uiState.realProjectsCount
-    val contributionsCount = uiState.realContributionsCount
-    val connectionsCount = uiState.realConnectionsCount
+    val pendingRequestsCount = uiState.incomingFollowRequestUids.size + uiState.incomingConnectionRequestUids.size
+    val myPosts = remember(uiState.exploreFeed, uiState.currentUserId) {
+        uiState.exploreFeed.filter { it.authorId == uiState.currentUserId }
+    }
+    val portfolioGeneral = remember(uiState.myPortfolioItems) {
+        uiState.myPortfolioItems.filter { !PortfolioItemType.fromWireKey(it.itemType).isAchievementCategory }
+    }
+    val portfolioAchievements = remember(uiState.myPortfolioItems) {
+        uiState.myPortfolioItems.filter { PortfolioItemType.fromWireKey(it.itemType).isAchievementCategory }
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 30.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("profile_screen_list"),
+        contentPadding = PaddingValues(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header matching mockup: @student.research + badge + create/saved + menu
+        // Top utility bar
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "@${profile.username}",
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (profile.verificationStatus == "Verified") {
-                        VerifiedCheckBadge(VerificationTier.STUDENT, 17.dp)
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = ext.primarySoft,
-                            modifier = Modifier.clickable { showVerificationDialog = true }
-                        ) {
-                            Text(
-                                text = profile.verificationStatus,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { showSavedSheet = true },
-                        modifier = Modifier.testTag("profile_saved_button")
-                    ) {
-                        Icon(Icons.Outlined.BookmarkBorder, contentDescription = "Saved Content")
-                    }
-                    IconButton(
-                        onClick = { showSettingsSheet = true },
-                        modifier = Modifier.testTag("profile_settings_button")
-                    ) {
-                        Icon(Icons.Outlined.Menu, contentDescription = "Settings and Appearance")
-                    }
-                }
-            }
-        }
-
-        // Avatar + Academic Stats (Projects / Contributions / Connections — NO follower counts!)
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                val initials = profile.fullName
-                    .split(" ")
-                    .mapNotNull { it.firstOrNull()?.uppercase() }
-                    .take(2)
-                    .joinToString("")
-                    .ifEmpty {
-                        profile.username.firstOrNull()?.uppercase()?.toString() ?: "CT"
-                    }
-
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(BrandGradientStart, BrandGradientEnd))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = initials,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.weight(1f).padding(start = 18.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    AcademicStatColumn("$projectsCount", "Projects")
-                    AcademicStatColumn("$contributionsCount", "Contributions")
-                    AcademicStatColumn("$connectionsCount", "Connections")
-                }
-            }
-        }
-
-        // Academic Identity Block
-        item {
-            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CollTalkLogoMark(size = 24.dp)
                     Text(
-                        text = profile.fullName.ifBlank { "@${profile.username.ifBlank { "member" }}" },
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    )
-                    if (profile.verificationStatus == "Verified") {
-                        VerifiedCheckBadge(VerificationTier.STUDENT, 15.dp)
-                    }
-                }
-                val roleInstLine = listOf(
-                    profile.role.takeIf { it.isNotBlank() },
-                    profile.institution.takeIf { it.isNotBlank() }
-                ).filterNotNull().joinToString(" · ")
-                if (roleInstLine.isNotBlank()) {
-                    Text(
-                        text = roleInstLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ext.textSecondary
+                        text = if (profile.username.isNotBlank()) "@${profile.username}" else "My Profile",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                val progDeptLine = listOf(
-                    profile.programme.takeIf { it.isNotBlank() },
-                    profile.department.takeIf { it.isNotBlank() }
-                ).filterNotNull().joinToString(" · ")
-                if (progDeptLine.isNotBlank()) {
-                    Text(
-                        text = progDeptLine,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                if (profile.bio.isNotBlank()) {
-                    Text(
-                        text = profile.bio,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                if (profile.githubUrl.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(top = 4.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showShareDialog = true },
+                        modifier = Modifier.testTag("profile_top_share_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Link,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "GitHub · Portfolio",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Icon(Icons.Outlined.QrCode2, contentDescription = "Share profile QR and link")
                     }
-                }
-
-                // Edit Profile & Share Profile action buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { showEditSheet = true }
-                            .testTag("edit_profile_button"),
-                        shape = RoundedCornerShape(10.dp),
-                        color = ext.chipUnselected
+                    BadgedBox(
+                        badge = {
+                            if (pendingRequestsCount > 0) {
+                                Badge { Text(pendingRequestsCount.toString()) }
+                            }
+                        }
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("Edit Profile", style = MaterialTheme.typography.labelLarge)
+                        IconButton(
+                            onClick = { showNetworkSheet = true },
+                            modifier = Modifier.testTag("profile_network_button")
+                        ) {
+                            Icon(Icons.Outlined.PeopleOutline, contentDescription = "Network and requests")
                         }
                     }
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { showShareDialog = true }
-                            .testTag("share_profile_button"),
-                        shape = RoundedCornerShape(10.dp),
-                        color = ext.chipUnselected
+                    IconButton(
+                        onClick = { showSettingsSheet = true },
+                        modifier = Modifier.testTag("profile_settings_menu_button")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("Share Profile", style = MaterialTheme.typography.labelLarge)
-                        }
+                        Icon(Icons.Rounded.Menu, contentDescription = "Profile settings")
                     }
                 }
             }
         }
 
-        // Academic Reputation Box matching mockup
+        // Cover + Avatar + Identity Block
         item {
-            Surface(
+            ProfileBannerAndIdentityHeader(
+                displayName = profile.fullName,
+                username = profile.username,
+                pronouns = profile.pronouns,
+                bio = profile.bio,
+                role = profile.approvedRole.takeIf { it != "Unassigned" && it.isNotBlank() } ?: profile.role,
+                institution = profile.institution,
+                campus = profile.campus,
+                department = profile.department,
+                programme = profile.programme,
+                graduationYear = profile.graduationYear,
+                verificationStatus = profile.approvedVerificationStatus,
+                profileImageUrl = profile.profileImageUrl,
+                profileImageStoragePath = profile.profileImageStoragePath,
+                coverImageUrl = profile.coverImageUrl,
+                coverImageStoragePath = profile.coverImageStoragePath,
+                portfolioLinks = profile.portfolioLinks,
+                mentorshipAvailable = profile.mentorshipAvailable,
+                storageRepository = storageRepository,
+                onEditCoverClick = onOpenEditProfile,
+                onEditAvatarClick = onOpenEditProfile
+            )
+        }
+
+        // Primary action row
+        item {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { showReputationSheet = true }
-                    .testTag("academic_reputation_card"),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(0.8.dp, ext.divider)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Button(
+                    onClick = onOpenEditProfile,
+                    modifier = Modifier.weight(1f).testTag("profile_edit_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Edit Profile", maxLines = 1)
+                }
+                FilledTonalButton(
+                    onClick = { showNewPortfolioDialog = true },
+                    modifier = Modifier.weight(1f).testTag("profile_add_portfolio_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Portfolio", maxLines = 1)
+                }
+                OutlinedIconButton(
+                    onClick = onOpenPrivacySettings,
+                    modifier = Modifier.testTag("profile_privacy_quick_button")
+                ) {
+                    Icon(Icons.Outlined.Lock, contentDescription = "Privacy Controls")
+                }
+            }
+        }
+
+        // Authoritative Metrics Strip (0 on fresh account)
+        item {
+            ProfileMetricsStrip(
+                postsCount = uiState.realPostsCount,
+                connectionsCount = uiState.realConnectionsCount,
+                projectsCount = uiState.realProjectsCount,
+                contributionsCount = uiState.realContributionsCount,
+                followersCount = uiState.realFollowersCount,
+                followingCount = uiState.realFollowingCount,
+                onConnectionsClick = { showNetworkSheet = true }
+            )
+        }
+
+        // Transparent Contribution-Based Academic Reputation Card
+        item {
+            AcademicReputationCard(
+                summary = uiState.myReputationSummary,
+                onViewHistory = { showReputationDialog = true }
+            )
+        }
+
+        // Institutional Verification prompt when unverified
+        if (profile.approvedVerificationStatus != "Verified") {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clickable { showVerificationDialog = true }
+                        .testTag("profile_verify_campus_card")
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.WorkspacePremium,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                        Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (profile.verificationStatus == "Pending Verification") "Verification Under Review" else "Verify Institutional Identity",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Academic Reputation",
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp)
+                                text = if (profile.verificationStatus == "Pending Verification") {
+                                    "Your campus credentials are awaiting authorized reviewer approval."
+                                } else {
+                                    "Submit your institutional email & enrollment ID for official campus verification."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.textSecondary
                             )
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Inspect reputation details",
-                            tint = ext.textSecondary
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
+                    }
+                }
+            }
+        }
+
+        // 5 Non-Wrapping Scrollable Profile Tabs
+        item {
+            ProfileScrollableTabBar(
+                selectedTabIndex = selectedTab,
+                onSelectTab = { selectedTab = it }
+            )
+        }
+
+        when (selectedTab) {
+            // TAB 0: POSTS
+            0 -> {
+                if (myPosts.isEmpty()) {
+                    item {
+                        ProfileTabEmptyState(
+                            icon = Icons.Outlined.DynamicFeed,
+                            title = "No posts published yet",
+                            subtitle = "Posts, study notes, and project updates you publish in Explore will appear here."
                         )
                     }
+                } else {
+                    items(myPosts, key = { it.id }) { post ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, ext.divider),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(post.category, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                    Text(post.timeAgo, style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                                }
+                                Text(post.caption, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "${post.likesCount} likes · ${post.commentCount} comments",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
-                    if (uiState.reputationBadges.isEmpty()) {
-                        Text(
-                            text = "No verified academic badges yet. Publish projects, help peers, and complete institutional verification to build reputation.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ext.textSecondary
+            // TAB 1: PORTFOLIO
+            1 -> {
+                if (portfolioGeneral.isEmpty()) {
+                    item {
+                        ProfileTabEmptyState(
+                            icon = Icons.Outlined.WorkOutline,
+                            title = "Build your academic portfolio",
+                            subtitle = "Add academic projects, research work, GitHub repositories, internships, experience, volunteer work, or technical skills.",
+                            actionLabel = "Add Portfolio Entry",
+                            onAction = { showNewPortfolioDialog = true }
                         )
-                    } else {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(uiState.reputationBadges) { badge ->
-                                Surface(shape = RoundedCornerShape(14.dp), color = ext.primarySoft) {
+                    }
+                } else {
+                    items(portfolioGeneral, key = { it.id.ifBlank { it.itemId } }) { item ->
+                        PortfolioItemCard(
+                            item = item,
+                            isOwner = true,
+                            onEdit = { editingPortfolioItem = item }
+                        )
+                    }
+                }
+            }
+
+            // TAB 2: ACHIEVEMENTS
+            2 -> {
+                if (portfolioAchievements.isEmpty()) {
+                    item {
+                        ProfileTabEmptyState(
+                            icon = Icons.Outlined.EmojiEvents,
+                            title = "No achievements added yet",
+                            subtitle = "Record publications, certifications, and competition achievements. Verified items are clearly distinguished from self-reported entries.",
+                            actionLabel = "Add Achievement",
+                            onAction = { showNewPortfolioDialog = true }
+                        )
+                    }
+                } else {
+                    items(portfolioAchievements, key = { it.id.ifBlank { it.itemId } }) { item ->
+                        PortfolioItemCard(
+                            item = item,
+                            isOwner = true,
+                            onEdit = { editingPortfolioItem = item }
+                        )
+                    }
+                }
+            }
+
+            // TAB 3: CONTRIBUTIONS
+            3 -> {
+                if (uiState.myReputationEvents.isEmpty()) {
+                    item {
+                        ProfileTabEmptyState(
+                            icon = Icons.Outlined.VolunteerActivism,
+                            title = "No verified contributions yet",
+                            subtitle = "Helpful academic answers, accepted project contributions, completed mentorships, verified achievements, approved resources, and community service are logged here transparently."
+                        )
+                    }
+                } else {
+                    items(uiState.myReputationEvents, key = { it.id.ifBlank { it.eventId } }) { evt ->
+                        val typeObj = ReputationEventType.fromWireKey(evt.eventType)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, ext.divider),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(typeObj?.label ?: evt.eventType, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    if (evt.reason.isNotBlank()) {
+                                        Text(evt.reason, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
+                                    }
+                                }
+                                Surface(shape = RoundedCornerShape(8.dp), color = ext.tealSoft) {
                                     Text(
-                                        text = badge,
+                                        "+${evt.points} pts",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                        fontWeight = FontWeight.Bold,
+                                        color = ext.success,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
@@ -371,481 +423,94 @@ fun ProfileScreen(
                     }
                 }
             }
-        }
 
-        // Profile Content Tabs (Posts | Projects | Achievements | About)
-        item {
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = MaterialTheme.colorScheme.background,
-                contentColor = MaterialTheme.colorScheme.primary,
-                divider = { ThinHairlineDivider() },
-                modifier = Modifier.padding(top = 6.dp)
-            ) {
-                tabs.forEachIndexed { idx, title ->
-                    Tab(
-                        selected = selectedTab == idx,
-                        onClick = { selectedTab = idx },
-                        text = {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = if (selectedTab == idx) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = if (selectedTab == idx) MaterialTheme.colorScheme.primary else ext.textSecondary
-                            )
-                        }
-                    )
-                }
-            }
-        }
-
-        // Tab Body
-        when (selectedTab) {
-            0 -> {
-                val userPosts = uiState.exploreFeed.filter {
-                    profile.username.isNotBlank() && it.authorHandle == profile.username
-                }
-                if (userPosts.isEmpty()) {
-                    item {
-                        CollTalkEmptyState(
-                            icon = Icons.Outlined.Article,
-                            title = "No posts yet",
-                            subtitle = "Share your first project update or campus insight from Explore.",
-                            testTag = "profile_posts_empty_state"
-                        )
-                    }
-                } else {
-                    items(userPosts) { post ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AcademicMediaVisual(
-                                visual = post.visual,
-                                contentDescription = post.caption,
-                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(post.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                Text(post.caption, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("${post.timeAgo} · ${post.likesCount} reactions", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
-                            }
-                        }
-                        ThinHairlineDivider(Modifier.padding(horizontal = 16.dp))
-                    }
-                }
-            }
-
-            1 -> {
-                if (uiState.projects.isEmpty()) {
-                    item {
-                        CollTalkEmptyState(
-                            icon = Icons.Outlined.Layers,
-                            title = "No projects yet",
-                            subtitle = "Add your academic projects, research repositories or hackathon builds.",
-                            actionLabel = "Edit Profile",
-                            onAction = { showEditSheet = true },
-                            testTag = "profile_projects_empty_state"
-                        )
-                    }
-                } else {
-                    item {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            uiState.projects.chunked(2).forEach { pair ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    pair.forEach { proj ->
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { onOpenProject(proj) }
-                                                .testTag("profile_project_${proj.id}"),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            AcademicMediaVisual(
-                                                visual = proj.visual,
-                                                contentDescription = proj.title,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .aspectRatio(1.25f)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                            )
-                                            Text(
-                                                text = proj.title,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = proj.subtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = ext.textSecondary,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            2 -> {
-                if (uiState.achievements.isEmpty()) {
-                    item {
-                        CollTalkEmptyState(
-                            icon = Icons.Outlined.EmojiEvents,
-                            title = "No achievements yet",
-                            subtitle = "Verified academic milestones, hackathon wins, and club leadership badges will appear here.",
-                            testTag = "profile_achievements_empty_state"
-                        )
-                    }
-                } else {
-                    items(uiState.achievements) { (title, tag, desc) ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(title, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                tag,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (tag.startsWith("Verified")) ext.tealAccent else ext.textSecondary
-                            )
-                            Text(desc, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                        }
-                        ThinHairlineDivider(Modifier.padding(horizontal = 16.dp))
-                    }
-                }
-            }
-
-            3 -> {
+            // TAB 4: ABOUT
+            else -> {
                 item {
-                    val hierarchy = listOf(
-                        profile.institution,
-                        profile.campus,
-                        profile.faculty,
-                        profile.department,
-                        profile.programme,
-                        profile.graduationYear.takeIf { it.isNotBlank() }?.let { "Batch $it" }
-                    ).filterNotNull().filter { it.isNotBlank() }.joinToString(" → ")
-
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("Academic Hierarchy", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            hierarchy.ifBlank { "No academic details added yet. Tap Edit Profile to add your institution and programme." },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ext.textSecondary
-                        )
-                        Text("Technical Skills", style = MaterialTheme.typography.titleSmall)
-                        if (profile.skills.isEmpty()) {
-                            Text("No skills added yet.", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                        } else {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(profile.skills) { sk ->
-                                    Surface(shape = RoundedCornerShape(8.dp), color = ext.primarySoft) {
-                                        Text(sk, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
-                                    }
-                                }
-                            }
-                        }
-                        Text("Research Interests", style = MaterialTheme.typography.titleSmall)
-                        if (profile.interests.isEmpty()) {
-                            Text("No research interests selected yet.", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                        } else {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(profile.interests) { interest ->
-                                    Surface(shape = RoundedCornerShape(8.dp), color = ext.chipUnselected) {
-                                        Text(interest, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Edit Profile Sheet (Persists to Firestore!)
-    if (showEditSheet) {
-        var name by remember(profile) { mutableStateOf(profile.fullName) }
-        var handle by remember(profile) { mutableStateOf(profile.username) }
-        var inst by remember(profile) { mutableStateOf(profile.institution) }
-        var prog by remember(profile) { mutableStateOf(profile.programme) }
-        var bio by remember(profile) { mutableStateOf(profile.bio) }
-        var gh by remember(profile) { mutableStateOf(profile.githubUrl) }
-        var skillsCsv by remember(profile) { mutableStateOf(profile.skills.joinToString(", ")) }
-
-        ModalBottomSheet(onDismissRequest = { showEditSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Edit Academic Profile", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = handle, onValueChange = { handle = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = inst, onValueChange = { inst = it }, label = { Text("Institution") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = prog, onValueChange = { prog = it }, label = { Text("Programme") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text("Bio") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = gh, onValueChange = { gh = it }, label = { Text("GitHub / Portfolio URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = skillsCsv, onValueChange = { skillsCsv = it }, label = { Text("Skills (comma separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(
-                    onClick = {
-                        onUpdateProfile(name, handle, inst, prog, bio, gh, skillsCsv)
-                        showEditSheet = false
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Save to Cloud Profile") }
-                Spacer(Modifier.height(10.dp))
-            }
-        }
-    }
-
-    // Academic Reputation Breakdown Sheet
-    if (showReputationSheet) {
-        ModalBottomSheet(onDismissRequest = { showReputationSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Academic Reputation System", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "CollTalk highlights authentic academic contributions, mentorship, and verified projects instead of follower popularity. Reputation never gates access to education or employment.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.textSecondary
-                )
-                if (uiState.reputationDimensions.isEmpty()) {
-                    Text(
-                        "No reputation points recorded yet. Points are earned strictly from real verified contributions.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ext.textSecondary
+                    AboutProfileSection(
+                        institution = profile.institution,
+                        campus = profile.campus,
+                        faculty = profile.faculty,
+                        department = profile.department,
+                        programme = profile.programme,
+                        graduationYear = profile.graduationYear,
+                        skills = profile.skills,
+                        academicInterests = profile.academicInterests.ifEmpty { profile.interests },
+                        researchInterests = profile.researchInterests,
+                        guidanceTopics = profile.guidanceTopics,
+                        portfolioLinks = profile.portfolioLinks,
+                        isOwner = true,
+                        onEditProfile = onOpenEditProfile
                     )
-                } else {
-                    uiState.reputationDimensions.forEach { dim ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = ext.secondaryBackground,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(dim.title, style = MaterialTheme.typography.titleSmall)
-                                    Text("+${dim.points} pts", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                }
-                                Text(dim.description, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                            }
-                        }
-                    }
                 }
-                Spacer(Modifier.height(10.dp))
             }
         }
     }
 
-    // Settings, Appearance (Light/Dark/System), Verification & Sign-Out Sheet
-    if (showSettingsSheet) {
-        ModalBottomSheet(onDismissRequest = { showSettingsSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("Settings & Privacy", style = MaterialTheme.typography.titleLarge)
-
-                SettingsRow(
-                    icon = Icons.Outlined.Security,
-                    title = "Account & Security",
-                    subtitle = "Linked Phone/Google/Email, @username, Privacy & Devices",
-                    testTag = "settings_account_security_row"
-                ) {
-                    showSettingsSheet = false
-                    onOpenAccountSecurity()
-                }
-                SettingsRow(
-                    icon = Icons.Outlined.PersonSearch,
-                    title = "Contacts & People Discovery",
-                    subtitle = "Find contacts, search people, QR code & invite friends",
-                    testTag = "settings_contacts_discovery_row"
-                ) {
-                    showSettingsSheet = false
-                    onOpenContactsDiscovery()
-                }
-                SettingsRow(
-                    icon = Icons.Outlined.Palette,
-                    title = "Appearance",
-                    subtitle = "App Theme: ${currentThemeMode.label}",
-                    testTag = "settings_appearance_row"
-                ) {
-                    showSettingsSheet = false
-                    onOpenAppearance()
-                }
-
-                ThinHairlineDivider()
-
-                SettingsRow(Icons.Outlined.PhotoCamera, "Update Profile Photo", "Upload via Android Photo Picker to Cloud Storage") {
-                    showSettingsSheet = false
-                    profilePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }
-                SettingsRow(Icons.Outlined.VerifiedUser, "Account Verification", "Current status: ${profile.verificationStatus}") {
-                    showSettingsSheet = false
-                    showVerificationDialog = true
-                }
-                SettingsRow(Icons.Rounded.AutoAwesome, "CollTalk AI Academic Assistant", "Connected via Firebase AI Logic (Gemini)") {
-                    showSettingsSheet = false
-                    onOpenAiAssistant()
-                }
-                SettingsRow(Icons.Outlined.Block, "Blocked Users", "${uiState.blockedUserIds.size} user(s) restricted in backend") {}
-                SettingsRow(Icons.Outlined.AdminPanelSettings, "Institution & Admin Portals", "Role-gated governance & audit overview") {
-                    showSettingsSheet = false
-                    showPortalPreviewDialog = true
-                }
-                if (onOpenDiagnostics != null) {
-                    SettingsRow(
-                        icon = Icons.Outlined.BugReport,
-                        title = "Development Diagnostics",
-                        subtitle = "Debug-only Firebase binding & live connectivity check",
-                        testTag = "settings_dev_diagnostics_row"
-                    ) {
-                        showSettingsSheet = false
-                        onOpenDiagnostics()
-                    }
-                }
-
-                ThinHairlineDivider()
-
-                OutlinedButton(
-                    onClick = {
-                        showSettingsSheet = false
-                        onSignOut()
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp).testTag("sign_out_button")
-                ) {
-                    Text("Sign Out")
-                }
-
-                TextButton(
-                    onClick = {
-                        showSettingsSheet = false
-                        showDeleteAccountDialog = true
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = ext.error),
-                    modifier = Modifier.fillMaxWidth().testTag("delete_account_button")
-                ) {
-                    Text("Delete Account & Data Permanently")
-                }
-                Spacer(Modifier.height(10.dp))
-            }
-        }
-    }
-
-    if (showDeleteAccountDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteAccountDialog = false },
-            title = { Text("Delete CollTalk Account?") },
-            text = {
-                Text(
-                    "This permanently removes your Firebase Authentication account, private profile, public discovery profile, username reservation, and device notification tokens. Retained shared messages follow our Data Retention policy.",
-                    style = MaterialTheme.typography.bodySmall
-                )
+    // Add / Edit Portfolio Item Dialog
+    if (showNewPortfolioDialog || editingPortfolioItem != null) {
+        PortfolioItemEditorDialog(
+            existingItem = editingPortfolioItem,
+            onUploadAttachment = onUploadPortfolioMedia,
+            onSave = { existingId, type, title, desc, org, start, end, ongoing, mediaUrls, mediaPaths, links, vis, reqVerify ->
+                onSavePortfolioItem(existingId, type, title, desc, org, start, end, ongoing, mediaUrls, mediaPaths, links, vis, reqVerify)
+                showNewPortfolioDialog = false
+                editingPortfolioItem = null
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteAccountDialog = false
-                        onDeleteAccount()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ext.error)
-                ) { Text("Delete Permanently") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteAccountDialog = false }) { Text("Cancel") }
+            onDelete = if (editingPortfolioItem != null) { id ->
+                onDeletePortfolioItem(id)
+                editingPortfolioItem = null
+            } else null,
+            onDismiss = {
+                showNewPortfolioDialog = false
+                editingPortfolioItem = null
             }
         )
     }
 
-    // Saved Content Sheet
-    if (showSavedSheet) {
-        val savedItems = uiState.records.filter { it.recordType == RecordTypes.SAVED }
-        ModalBottomSheet(onDismissRequest = { showSavedSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Saved Content (${savedItems.size})", style = MaterialTheme.typography.titleLarge)
-                if (savedItems.isEmpty()) {
-                    Text("Bookmark posts, official circulars, resources, or opportunities to access them privately here.", style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                } else {
-                    savedItems.forEach { rec ->
-                        Surface(shape = RoundedCornerShape(12.dp), color = ext.secondaryBackground, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text(rec.category.ifBlank { "Saved" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                Text(rec.title, style = MaterialTheme.typography.titleSmall)
-                                if (rec.subtitle.isNotBlank()) Text(rec.subtitle, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-            }
-        }
+    if (showReputationDialog) {
+        ReputationHistoryDialog(
+            summary = uiState.myReputationSummary,
+            events = uiState.myReputationEvents,
+            onDismiss = { showReputationDialog = false }
+        )
     }
 
-    // Institutional Verification Submission Dialog (Never self-verifies!)
+    if (showShareDialog) {
+        ProfileSharePrivacyDialog(
+            displayName = profile.fullName,
+            username = profile.username,
+            institution = profile.institution,
+            profileVisibility = privacy.profileVisibility,
+            discoverable = privacy.discoverableByUsername,
+            onDismiss = { showShareDialog = false },
+            onOpenPrivacySettings = onOpenPrivacySettings
+        )
+    }
+
     if (showVerificationDialog) {
         var instEmail by remember { mutableStateOf("") }
         var enrollmentId by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showVerificationDialog = false },
-            title = { Text("Submit Institutional Verification") },
+            title = { Text("Institutional Verification") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Trusted verification badges are approved exclusively by authorized administrators. Submitting sets status to Pending Verification.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ext.textSecondary
+                        "Submit your official institutional email and student/faculty ID for reviewer verification.",
+                        style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
                         value = instEmail,
                         onValueChange = { instEmail = it },
-                        label = { Text("Institutional email (.ac.in / .edu)") },
+                        label = { Text("Institutional Email") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = enrollmentId,
                         onValueChange = { enrollmentId = it },
-                        label = { Text("Enrollment / ID reference (kept private)") },
+                        label = { Text("Enrollment / Staff ID") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -854,13 +519,11 @@ fun ProfileScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (instEmail.isNotBlank()) {
-                            onSubmitVerification(instEmail, enrollmentId)
-                            showVerificationDialog = false
-                        }
+                        onSubmitVerification(instEmail.trim(), enrollmentId.trim())
+                        showVerificationDialog = false
                     },
-                    enabled = instEmail.isNotBlank()
-                ) { Text("Submit for Review") }
+                    enabled = instEmail.contains("@") && enrollmentId.isNotBlank()
+                ) { Text("Submit") }
             },
             dismissButton = {
                 TextButton(onClick = { showVerificationDialog = false }) { Text("Cancel") }
@@ -868,87 +531,311 @@ fun ProfileScreen(
         )
     }
 
-    if (showShareDialog) {
-        AlertDialog(
-            onDismissRequest = { showShareDialog = false },
-            title = { Text("Share CollTalk Profile & QR") },
-            text = {
-                ProfileQrCard(
-                    displayName = profile.fullName,
-                    username = profile.username,
-                    institution = profile.institution,
-                    onShareProfile = {
-                        CollTalkShareHelper.shareProfile(context, profile.fullName, profile.username)
+    // Network & Requests Sheet
+    if (showNetworkSheet) {
+        ModalBottomSheet(onDismissRequest = { showNetworkSheet = false }) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Text("Network & Requests", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+
+                if (uiState.incomingConnectionRequestUids.isNotEmpty()) {
+                    item {
+                        Text("Connection Requests (${uiState.incomingConnectionRequestUids.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     }
-                )
-            },
-            confirmButton = {
-                Button(onClick = { showShareDialog = false }) { Text("Done") }
+                    items(uiState.incomingConnectionRequestUids.toList()) { reqUid ->
+                        val peer = uiState.discoverableUsers.firstOrNull { it.uid == reqUid }
+                        val name = peer?.displayName?.ifBlank { "@${peer.username}" } ?: "Member ${reqUid.take(6)}"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showNetworkSheet = false
+                                    onOpenOtherUserProfile(reqUid)
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilledTonalButton(onClick = { onAcceptConnectionRequest(reqUid, name) }) { Text("Accept") }
+                                TextButton(onClick = { onDeclineConnectionRequest(reqUid) }) { Text("Decline") }
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.incomingFollowRequestUids.isNotEmpty()) {
+                    item {
+                        Text("Follow Requests (${uiState.incomingFollowRequestUids.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                    items(uiState.incomingFollowRequestUids.toList()) { reqUid ->
+                        val peer = uiState.discoverableUsers.firstOrNull { it.uid == reqUid }
+                        val name = peer?.displayName?.ifBlank { "@${peer.username}" } ?: "Member ${reqUid.take(6)}"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(name, style = MaterialTheme.typography.bodyMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilledTonalButton(onClick = { onApproveFollowRequest(reqUid, name) }) { Text("Approve") }
+                                TextButton(onClick = { onDeclineFollowRequest(reqUid) }) { Text("Decline") }
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.acceptedConnectionUids.isNotEmpty()) {
+                    item {
+                        Text("Connections (${uiState.acceptedConnectionUids.size})", style = MaterialTheme.typography.labelLarge)
+                    }
+                    items(uiState.acceptedConnectionUids.toList()) { peerUid ->
+                        val peer = uiState.discoverableUsers.firstOrNull { it.uid == peerUid }
+                        val name = peer?.displayName?.ifBlank { "@${peer.username}" } ?: "Member ${peerUid.take(6)}"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showNetworkSheet = false
+                                    onOpenOtherUserProfile(peerUid)
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(name, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = { onRemoveConnection(peerUid, name) }) { Text("Remove") }
+                        }
+                    }
+                }
+
+                if (uiState.followingUids.isNotEmpty()) {
+                    item {
+                        Text("Following (${uiState.followingUids.size})", style = MaterialTheme.typography.labelLarge)
+                    }
+                    items(uiState.followingUids.toList()) { peerUid ->
+                        val peer = uiState.discoverableUsers.firstOrNull { it.uid == peerUid }
+                        val name = peer?.displayName?.ifBlank { "@${peer.username}" } ?: "Member ${peerUid.take(6)}"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showNetworkSheet = false
+                                    onOpenOtherUserProfile(peerUid)
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(name, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = { onUnfollowUser(peerUid, name) }) { Text("Unfollow") }
+                        }
+                    }
+                }
+
+                if (pendingRequestsCount == 0 && uiState.acceptedConnectionUids.isEmpty() && uiState.followingUids.isEmpty()) {
+                    item {
+                        Text(
+                            "No connections, followers, or pending requests yet. Use People Discovery to find classmates, mentors, and faculty.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ext.textSecondary
+                        )
+                    }
+                }
             }
-        )
+        }
     }
 
-    if (showPortalPreviewDialog) {
+    // Settings Drawer Sheet
+    if (showSettingsSheet) {
+        ModalBottomSheet(onDismissRequest = { showSettingsSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Profile & Account Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+                SettingsRowItem(Icons.Outlined.Lock, "Privacy Controls (10 Settings)", "Visibility, follow/DM policies, presence, read receipts", "settings_privacy_row") {
+                    showSettingsSheet = false
+                    onOpenPrivacySettings()
+                }
+                SettingsRowItem(Icons.Outlined.Palette, "Appearance", "Theme: ${currentThemeMode.label}", "settings_appearance_row") {
+                    showSettingsSheet = false
+                    onOpenAppearance()
+                }
+                SettingsRowItem(Icons.Outlined.Security, "Account & Security", "Linked providers, sessions, phone discovery", "settings_account_security_row") {
+                    showSettingsSheet = false
+                    onOpenAccountSecurity()
+                }
+                SettingsRowItem(Icons.Outlined.PersonSearch, "People Discovery & Contacts", "Find peers by @username, skills, or contacts", "settings_discovery_row") {
+                    showSettingsSheet = false
+                    onOpenContactsDiscovery()
+                }
+                SettingsRowItem(Icons.Outlined.AutoAwesome, "CollTalk AI Study Assistant", "Academic guidance & explanations", "settings_ai_row") {
+                    showSettingsSheet = false
+                    onOpenAiAssistant()
+                }
+                if (onOpenDiagnostics != null) {
+                    SettingsRowItem(Icons.Outlined.BugReport, "Backend Diagnostics", "Check Firebase connectivity & status", "settings_diag_row") {
+                        showSettingsSheet = false
+                        onOpenDiagnostics()
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ext.divider)
+                SettingsRowItem(Icons.Outlined.Logout, "Sign Out", "Sign out of this device", "settings_sign_out_row") {
+                    showSettingsSheet = false
+                    onSignOut()
+                }
+                SettingsRowItem(Icons.Outlined.DeleteForever, "Delete Account", "Permanently purge your account and data", "settings_delete_account_row", isDestructive = true) {
+                    showSettingsSheet = false
+                    showDeleteAccountDialog = true
+                }
+            }
+        }
+    }
+
+    if (showDeleteAccountDialog) {
         AlertDialog(
-            onDismissRequest = { showPortalPreviewDialog = false },
-            title = { Text("Admin & Institution Portals") },
-            text = {
-                Text(
-                    "Role-Based Access Control (RBAC) enforces strict separation: Student accounts cannot approve verification badges, publish Official News, or read private user messages. Institution and Platform Admin consoles require server-authorized admin roles."
-                )
-            },
+            onDismissRequest = { showDeleteAccountDialog = false },
+            title = { Text("Delete Account?") },
+            text = { Text("This permanently deletes your CollTalk profile, portfolio items, posts, and stored files. This action cannot be undone.") },
             confirmButton = {
-                Button(onClick = { showPortalPreviewDialog = false }) { Text("Understood") }
+                Button(
+                    onClick = {
+                        showDeleteAccountDialog = false
+                        onDeleteAccount()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete Permanently") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAccountDialog = false }) { Text("Cancel") }
             }
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AcademicStatColumn(value: String, label: String) {
+fun AboutProfileSection(
+    institution: String,
+    campus: String,
+    faculty: String,
+    department: String,
+    programme: String,
+    graduationYear: String,
+    skills: List<String>,
+    academicInterests: List<String>,
+    researchInterests: List<String>,
+    guidanceTopics: List<String>,
+    portfolioLinks: List<PortfolioLinkDoc>,
+    isOwner: Boolean,
+    onEditProfile: (() -> Unit)? = null
+) {
     val ext = LocalCollTalkColors.current
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold)
+    val hasAny = listOf(institution, campus, faculty, department, programme, graduationYear).any { it.isNotBlank() } ||
+        skills.isNotEmpty() || academicInterests.isNotEmpty() || researchInterests.isNotEmpty() || portfolioLinks.isNotEmpty()
+
+    if (!hasAny) {
+        ProfileTabEmptyState(
+            icon = Icons.Outlined.Info,
+            title = "No academic details added yet",
+            subtitle = "Add your education, skills, academic interests, research topics, and public portfolio links.",
+            actionLabel = if (isOwner) "Complete Profile" else null,
+            onAction = onEditProfile
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = ext.textSecondary
-        )
+        return
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, ext.divider),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Education & Academic Profile", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            val eduRows = listOfNotNull(
+                institution.takeIf { it.isNotBlank() }?.let { "Institution" to it },
+                campus.takeIf { it.isNotBlank() }?.let { "Campus" to it },
+                faculty.takeIf { it.isNotBlank() }?.let { "Faculty" to it },
+                department.takeIf { it.isNotBlank() }?.let { "Department" to it },
+                programme.takeIf { it.isNotBlank() }?.let { "Degree / Course" to it },
+                graduationYear.takeIf { it.isNotBlank() }?.let { "Graduation Year" to it }
+            )
+            eduRows.forEach { (k, v) ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(k, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
+                    Text(v, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            if (skills.isNotEmpty()) {
+                HorizontalDivider(color = ext.divider)
+                Text("Skills", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    skills.forEach { SuggestionChip(onClick = {}, label = { Text(it) }) }
+                }
+            }
+            if (academicInterests.isNotEmpty()) {
+                HorizontalDivider(color = ext.divider)
+                Text("Academic Interests", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    academicInterests.forEach { SuggestionChip(onClick = {}, label = { Text(it) }) }
+                }
+            }
+            if (researchInterests.isNotEmpty()) {
+                HorizontalDivider(color = ext.divider)
+                Text("Research Interests", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    researchInterests.forEach { SuggestionChip(onClick = {}, label = { Text(it) }) }
+                }
+            }
+            if (guidanceTopics.isNotEmpty()) {
+                HorizontalDivider(color = ext.divider)
+                Text("Mentorship & Guidance Topics", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    guidanceTopics.forEach { SuggestionChip(onClick = {}, label = { Text(it) }) }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun SettingsRow(
+private fun SettingsRowItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
-    testTag: String? = null,
+    testTag: String,
+    isDestructive: Boolean = false,
     onClick: () -> Unit
 ) {
     val ext = LocalCollTalkColors.current
+    val tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .clickable { onClick() }
+            .padding(vertical = 10.dp, horizontal = 4.dp)
+            .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Icon(icon, contentDescription = null, tint = tint)
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = tint)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = ext.textSecondary)
         }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = ext.textSecondary,
-            modifier = Modifier.size(18.dp)
-        )
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = ext.textSecondary)
     }
 }

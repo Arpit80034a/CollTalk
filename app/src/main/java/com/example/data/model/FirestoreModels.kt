@@ -8,11 +8,19 @@ import com.google.firebase.firestore.ServerTimestamp
 
 @Keep
 @IgnoreExtraProperties
+data class PortfolioLinkDoc(
+    val label: String = "",
+    val url: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
 data class UserProfileDoc(
     @DocumentId val id: String = "",
     val userId: String = "",
     val fullName: String = "",
     val username: String = "",
+    val pronouns: String = "",
     val role: String = "College Student",
     val requestedRole: String = "College Student",
     val approvedRole: String = "Unassigned",
@@ -28,14 +36,28 @@ data class UserProfileDoc(
     val bio: String = "",
     val githubUrl: String = "",
     val profileImageUrl: String = "",
+    val profileImageStoragePath: String = "",
+    val coverImageUrl: String = "",
+    val coverImageStoragePath: String = "",
     val skills: List<String> = emptyList(),
     val interests: List<String> = emptyList(),
+    val academicInterests: List<String> = emptyList(),
+    val researchInterests: List<String> = emptyList(),
+    val portfolioLinks: List<PortfolioLinkDoc> = emptyList(),
+    val mentorshipAvailable: Boolean = false,
+    val guidanceTopics: List<String> = emptyList(),
     val verificationStatus: String = "Unverified",
     val approvedVerificationStatus: String = "Unverified",
     val themeMode: String = "system",
     val onboardingCompleted: Boolean = false,
     val discoverable: Boolean = true,
-    val messagingAvailability: String = "everyone",
+    val profileVisibility: String = "public", // public | institution | connections | private
+    val followRequestPolicy: String = "everyone", // everyone | approval_required
+    val messagingAvailability: String = "everyone", // everyone | institution | connections | none
+    val connectionsVisibility: String = "everyone", // everyone | connections | only_me
+    val portfolioVisibility: String = "everyone", // everyone | institution | connections | only_me
+    val onlineStatusVisible: Boolean = true,
+    val lastSeenVisibility: String = "connections", // everyone | connections | nobody
     val hideMessagePreview: Boolean = false,
     val ageConfirmed18Plus: Boolean = true,
     val schoolBridgeApproved: Boolean = false,
@@ -48,12 +70,17 @@ data class UserProfileDoc(
 @Keep
 @IgnoreExtraProperties
 data class UserPrivacySettingsDoc(
-    val lastSeenVisibility: String = "connections",
+    val profileVisibility: String = "public", // 1. Profile visibility: public | institution | connections | private
+    val discoverableByUsername: Boolean = true, // 2. Discoverability
+    val phoneDiscoveryEnabled: Boolean = false, // 3. Phone number lookup
+    val followRequestPolicy: String = "everyone", // 4. Follow requests: everyone | approval_required
+    val directMessagePolicy: String = "everyone", // 5. Messaging requests: everyone | institution | connections | none
+    val connectionsVisibility: String = "everyone", // 6. Connections visibility: everyone | connections | only_me
+    val portfolioVisibility: String = "everyone", // 7. Portfolio visibility: everyone | institution | connections | only_me
+    val onlineStatusVisible: Boolean = true, // 8. Online status
+    val lastSeenVisibility: String = "connections", // 9. Last seen: everyone | connections | nobody
+    val readReceiptsEnabled: Boolean = true, // 10. Read receipts
     val profilePhotoVisibility: String = "everyone",
-    val readReceiptsEnabled: Boolean = true,
-    val directMessagePolicy: String = "everyone",
-    val phoneDiscoveryEnabled: Boolean = false,
-    val discoverableByUsername: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -118,22 +145,117 @@ data class PublicProfileDoc(
     val displayName: String = "",
     val username: String = "",
     val usernameLower: String = "",
+    val pronouns: String = "",
+    val role: String = "",
     val profileImageUrl: String = "",
+    val profileImageStoragePath: String = "",
+    val coverImageUrl: String = "",
+    val coverImageStoragePath: String = "",
     val institution: String = "",
     val institutionId: String = "",
     val requestedInstitutionId: String = "",
     val verifiedInstitutionId: String = "",
+    val campus: String = "",
     val faculty: String = "",
     val department: String = "",
     val programme: String = "",
+    val graduationYear: String = "",
     val bio: String = "",
     val skills: List<String> = emptyList(),
     val interests: List<String> = emptyList(),
+    val academicInterests: List<String> = emptyList(),
+    val researchInterests: List<String> = emptyList(),
+    val portfolioLinks: List<PortfolioLinkDoc> = emptyList(),
+    val mentorshipAvailable: Boolean = false,
+    val guidanceTopics: List<String> = emptyList(),
     val approvedVerificationStatus: String = "Unverified",
+    val profileVisibility: String = "public",
+    val followRequestPolicy: String = "everyone",
     val messagingAvailability: String = "everyone",
+    val connectionsVisibility: String = "everyone",
+    val portfolioVisibility: String = "everyone",
+    val onlineStatusVisible: Boolean = true,
+    val lastSeenVisibility: String = "connections",
     val discoverable: Boolean = true,
     val accountStatus: String = "active",
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PortfolioItemDoc(
+    @DocumentId val id: String = "",
+    val itemId: String = "",
+    val userId: String = "",
+    val itemType: String = "academic_project", // 10 canonical types
+    val title: String = "",
+    val description: String = "",
+    val organization: String = "",
+    val institutionId: String = "",
+    val startDate: String = "",
+    val endDate: String = "",
+    val ongoing: Boolean = false,
+    val mediaUrls: List<String> = emptyList(),
+    val mediaStoragePaths: List<String> = emptyList(),
+    val externalLinks: List<String> = emptyList(),
+    val verificationState: String = "self_reported", // self_reported | pending_verification | verified
+    val verifiedBy: String = "",
+    val verificationNote: String = "",
+    val visibility: String = "public", // public | institution | connections | private
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ReputationEventDoc(
+    @DocumentId val id: String = "",
+    val eventId: String = "",
+    val userId: String = "",
+    val actorUid: String = "",
+    val eventType: String = "", // helpful_academic_answer | accepted_project_contribution | verified_achievement | completed_mentorship | approved_academic_resource | community_service
+    val points: Int = 0,
+    val sourceType: String = "",
+    val sourceId: String = "",
+    val reason: String = "",
+    val verifiedBy: String = "",
+    val status: String = "active", // active | revoked
+    val createdAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ReputationSummaryDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val totalPoints: Int = 0,
+    val contributionCount: Int = 0,
+    val categoryTotals: Map<String, Int> = emptyMap(),
+    val badges: List<String> = emptyList(),
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class AuthorizedProfileMetrics(
+    val postsCount: Int = 0,
+    val connectionsCount: Int? = 0, // null when hidden by connectionsVisibility
+    val connectionsVisible: Boolean = true,
+    val followersCount: Int = 0,
+    val followingCount: Int = 0,
+    val projectsCount: Int = 0,
+    val contributionsCount: Int = 0
+)
+
+data class AuthorizedProfileBundle(
+    val profile: PublicProfileDoc,
+    val portfolioItems: List<PortfolioItemDoc> = emptyList(),
+    val posts: List<SharedPostDoc> = emptyList(),
+    val reputationSummary: ReputationSummaryDoc = ReputationSummaryDoc(),
+    val reputationEvents: List<ReputationEventDoc> = emptyList(),
+    val metrics: AuthorizedProfileMetrics = AuthorizedProfileMetrics(),
+    val isSelf: Boolean = false,
+    val isConnected: Boolean = false,
+    val sameVerifiedInstitution: Boolean = false
 )
 
 @Keep
@@ -262,20 +384,29 @@ data class SharedPostDoc(
     val institution: String = "",
     val institutionId: String = "",
     val communityId: String = "",
+    val contentType: String = "text",
     val category: String = "Campus Life",
     val caption: String = "",
     val mediaUrl: String = "",
     val mediaStoragePath: String = "",
-    val mediaKey: String = "hackathon",
-    val mediaType: String = "image",
+    val mediaUrls: List<String> = emptyList(),
+    val mediaStoragePaths: List<String> = emptyList(),
+    val thumbnailUrl: String = "",
+    val thumbnailStoragePath: String = "",
+    val mediaIds: List<String> = emptyList(),
+    val mediaKey: String = "",
+    val mediaType: String = "none",
     val repoLink: String = "",
     val skills: List<String> = emptyList(),
+    val topics: List<String> = emptyList(),
+    val pollOptions: List<String> = emptyList(),
     val visibility: String = "public",
     val moderationStatus: String = "active",
     val commentCount: Long = 0L,
     val reactionCount: Long = 0L,
     val linkedProjectId: String = "",
     val linkedEventId: String = "",
+    val recommendationReason: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -287,7 +418,111 @@ data class PostCommentDoc(
     val authorId: String = "",
     val authorName: String = "",
     val text: String = "",
+    val parentCommentId: String = "",
+    val replyToAuthorName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PostPollVoteDoc(
+    @DocumentId val id: String = "",
+    val voterUid: String = "",
+    val optionIndex: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FollowEdgeDoc(
+    @DocumentId val id: String = "",
+    val followerUid: String = "",
+    val followingUid: String = "",
+    val status: String = "active", // active | pending
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ConnectionEdgeDoc(
+    @DocumentId val id: String = "",
+    val userAUid: String = "",
+    val userBUid: String = "",
+    val participantIds: List<String> = emptyList(),
+    val requesterUid: String = "",
+    val status: String = "pending", // pending | accepted | declined
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoryDoc(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val institution: String = "",
+    val institutionId: String = "",
+    val communityId: String = "",
+    val caption: String = "",
+    val mediaUrl: String = "",
+    val mediaStoragePath: String = "",
+    val thumbnailUrl: String = "",
+    val thumbnailStoragePath: String = "",
+    val mediaType: String = "image", // image | video
+    val visibility: String = "public", // public | institution | community | connections | private
+    val expiresAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoryViewerDoc(
+    @DocumentId val id: String = "",
+    val viewerUid: String = "",
+    val viewerName: String = "",
+    @ServerTimestamp val viewedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class HiddenContentDoc(
+    @DocumentId val id: String = "",
+    val targetId: String = "",
+    val targetType: String = "post", // post | story | video | topic
+    val reason: String = "hide", // hide | not_interested | reported
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SocialNotificationDoc(
+    @DocumentId val id: String = "",
+    val type: String = "social_activity",
+    val category: String = "Social",
+    val title: String = "",
+    val body: String = "",
+    val actorUid: String = "",
+    val targetType: String = "",
+    val targetId: String = "",
+    val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class UniversalSearchResult(
+    val query: String = "",
+    val users: List<PublicProfileDoc> = emptyList(),
+    val communities: List<CampusCommunityItem> = emptyList(),
+    val institutions: List<UniversityBridgeItem> = emptyList(),
+    val posts: List<ExploreItem> = emptyList(),
+    val projects: List<ProjectItem> = emptyList(),
+    val events: List<CampusEventItem> = emptyList(),
+    val opportunities: List<OpportunityItem> = emptyList(),
+    val alumni: List<AlumniMemberItem> = emptyList(),
+    val mentors: List<MentorItem> = emptyList(),
+    val source: String = "cloud"
 )
 
 @Keep
