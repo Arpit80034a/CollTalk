@@ -400,6 +400,51 @@ class StorageRepository(
         )
     }
 
+    /**
+     * Phase 7 Canonical C10 path: applications/{parentId}/{applicantUid}/{mediaId}
+     * Strictly private — never exposes a permanent public download URL.
+     */
+    suspend fun uploadPrivateApplicationResume(
+        context: Context,
+        parentId: String,
+        uri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<MediaUploadResult> {
+        val safeParentId = parentId.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(64).ifBlank { "app" }
+        return uploadFile(
+            context = context,
+            uri = uri,
+            folderPath = "applications/$safeParentId/${requireUid()}",
+            maxBytes = 10L * 1024L * 1024L,
+            allowedMimePrefixes = ACADEMIC_RESOURCE_ALLOWED_MIME_TYPES,
+            exposeDownloadUrl = false,
+            onProgress = onProgress
+        )
+    }
+
+    /**
+     * Phase 7 Canonical C5 path: projects/{projectId}/{mediaId}
+     * Supports showcase images and project collaboration resources up to 20 MB.
+     */
+    suspend fun uploadProjectMediaOrResource(
+        context: Context,
+        projectId: String,
+        uri: Uri,
+        exposeDownloadUrl: Boolean = true,
+        onProgress: (Float) -> Unit = {}
+    ): Result<MediaUploadResult> {
+        val safeProjId = projectId.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(64).ifBlank { "project" }
+        return uploadFile(
+            context = context,
+            uri = uri,
+            folderPath = "projects/$safeProjId",
+            maxBytes = 20L * 1024L * 1024L,
+            allowedMimePrefixes = ACADEMIC_RESOURCE_ALLOWED_MIME_TYPES,
+            exposeDownloadUrl = exposeDownloadUrl,
+            onProgress = onProgress
+        )
+    }
+
     private suspend fun uploadLocalFile(
         folderPath: String,
         file: File,

@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.data.firebase.NotificationChannels
 import com.example.data.firebase.PhoneNumberUtils
+import com.example.data.firebase.ReliabilityMonitor
 import com.example.data.firebase.configureAppCheck
 import com.example.ui.CollTalkRoot
 
@@ -20,6 +21,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ReliabilityMonitor.install(applicationContext)
         configureAppCheck(this, intent)
         NotificationChannels.ensureCreated(this)
         handleIncomingIntent(intent)

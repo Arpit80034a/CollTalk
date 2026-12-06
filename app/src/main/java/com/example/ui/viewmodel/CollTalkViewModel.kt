@@ -16,9 +16,11 @@ import com.example.data.local.OutgoingMessageEntity
 import com.example.data.local.PostDraftEntity
 import com.example.data.model.*
 import com.example.data.repository.CampusEcosystemRepository
+import com.example.data.repository.CareerHubRepository
 import com.example.data.repository.CollTalkRepository
 import com.example.data.repository.PostPublishRequest
 import com.example.data.repository.ProfilePortfolioRepository
+import com.example.data.repository.ProjectWorkspaceSnapshot
 import com.example.data.repository.SocialNetworkRepository
 import com.example.data.repository.StorageRepository
 import com.example.data.repository.StoryPublishRequest
@@ -160,7 +162,23 @@ data class CollTalkUiState(
     val approvedFacultyProfiles: List<PublicProfileDoc> = emptyList(),
     val institutionVerificationRequests: List<VerificationRequestDoc> = emptyList(),
     val institutionMembers: List<InstitutionMemberDoc> = emptyList(),
-    val institutionReports: List<InstitutionReportDoc> = emptyList()
+    val institutionReports: List<InstitutionReportDoc> = emptyList(),
+    // --- Phase 7 Career Hub & Collaboration Backend ---
+    val opportunityDocs: List<OpportunityDoc> = emptyList(),
+    val myOpportunityApplications: List<OpportunityApplicationDoc> = emptyList(),
+    val opportunityApplicantsByOppId: Map<String, List<OpportunityApplicationDoc>> = emptyMap(),
+    val placementDriveDocs: List<PlacementDriveDoc> = emptyList(),
+    val placementApplicantsByDriveId: Map<String, List<PlacementApplicationDoc>> = emptyMap(),
+    val verifiedAlumniProfiles: List<PublicProfileDoc> = emptyList(),
+    val alumniNetworkingRequests: List<AlumniNetworkingRequestDoc> = emptyList(),
+    val availableMentorProfiles: List<PublicProfileDoc> = emptyList(),
+    val careerMentorshipRequests: List<CareerMentorshipRequestDoc> = emptyList(),
+    val careerMentorshipSessions: List<CareerMentorshipSessionDoc> = emptyList(),
+    val projectDocs: List<ProjectDoc> = emptyList(),
+    val projectWorkspaces: Map<String, ProjectWorkspaceSnapshot> = emptyMap(),
+    val sponsorProfiles: List<SponsorProfileDoc> = emptyList(),
+    val sponsorshipProposalDocs: List<SponsorshipProposalDoc> = emptyList(),
+    val savedCareerContent: List<SavedCareerContentDoc> = emptyList(),
 ) {
     val currentUid: String get() = currentUserId
 
@@ -714,7 +732,10 @@ class CollTalkViewModel(
     },
     private val campusRepository: CampusEcosystemRepository? = appContext?.let {
         CampusEcosystemRepository(it)
-    }
+    },
+    private val careerRepository: CareerHubRepository? = appContext?.let {
+        CareerHubRepository(it, storageRepository)
+    },
 ) : ViewModel() {
 
     val storageRepo: StorageRepository get() = storageRepository
@@ -1079,6 +1100,7 @@ class CollTalkViewModel(
         refreshExploreFeed(reset = true)
         refreshStories()
         observePhase6CampusEcosystem()
+        observePhase7CareerHub()
     }
 
     private fun purgeOtherAccountCaches() {
@@ -4319,6 +4341,561 @@ class CollTalkViewModel(
             repo.resolveInstitutionReport(reportId, status, note)
                 .onSuccess { showToast("Report updated to $status.") }
                 .onFailure { showToast(it.localizedMessage ?: "Could not update report.") }
+        }
+    }
+
+    // =========================================================================
+    // PHASE 7 — CAREER HUB & COLLABORATION BACKEND OBSERVERS & ACTIONS
+    // =========================================================================
+    private var careerPlacementScopedJob: Job? = null
+
+    private fun observePhase7CareerHub() {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.observeOpportunities().collect { docs ->
+                _localState.update { state ->
+                    val legacy = docs.map { opp ->
+                        CareerDomainEngine.toLegacyOpportunityItem(
+                            opp,
+                            CareerDomainEngine.evaluateOpportunityMatch(opp, state.profile),
+                        )
+                    }
+                    state.copy(opportunityDocs = docs, opportunities = legacy)
+                }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeMyOpportunityApplications().collect { apps ->
+                _localState.update { it.copy(myOpportunityApplications = apps) }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeVerifiedAlumni().collect { alumni ->
+                _localState.update { state ->
+                    val legacy = alumni.map { a ->
+                        AlumniMemberItem(
+                            id = a.uid,
+                            name = a.displayName.ifBlank { "@${a.username}" },
+                            graduationYear = a.graduationYear.ifBlank { "Alumni" },
+                            department = a.department.ifBlank { a.institution },
+                            role = a.role.ifBlank { "Verified Alumni" },
+                            company = a.institution,
+                            location = a.campus.ifBlank { a.institution },
+                            skills = a.skills,
+                            mentorshipAvailable = a.mentorshipAvailable,
+                            referralOpen = false,
+                            journeySummary = a.bio,
+                        )
+                    }
+                    state.copy(verifiedAlumniProfiles = alumni, alumniDirectory = legacy)
+                }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeAlumniNetworkingRequests().collect { reqs ->
+                _localState.update { it.copy(alumniNetworkingRequests = reqs) }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeAvailableMentors().collect { mentors ->
+                _localState.update { state ->
+                    val legacy = mentors.map { m ->
+                        MentorItem(
+                            id = m.uid,
+                            name = m.displayName.ifBlank { "@${m.username}" },
+                            title = m.role.ifBlank { m.department },
+                            category = m.guidanceTopics.firstOrNull() ?: "Career Guidance",
+                            expertise = m.guidanceTopics.ifEmpty { m.skills },
+                            availability = "By request",
+                            sessionDuration = "30 min",
+                            activeMentees = 0,
+                        )
+                    }
+                    state.copy(availableMentorProfiles = mentors, mentors = legacy)
+                }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeMentorshipRequests().collect { reqs ->
+                _localState.update { it.copy(careerMentorshipRequests = reqs) }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeMentorshipSessions().collect { sessions ->
+                _localState.update { it.copy(careerMentorshipSessions = sessions) }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeProjects().collect { projs ->
+                _localState.update { state ->
+                    val legacy = projs.map { CareerDomainEngine.toLegacyProjectItem(it) }
+                    state.copy(projectDocs = projs, projects = legacy)
+                }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeSponsors().collect { sponsors ->
+                _localState.update { state ->
+                    val legacy = sponsors.map { s ->
+                        SponsorItem(
+                            id = s.id,
+                            name = s.name,
+                            industry = s.industry,
+                            interests = s.sponsorshipInterests,
+                            eligibleEvents = s.eligibleEvents,
+                            geographicScope = s.geographicScope,
+                            partnershipNote = s.partnershipNote,
+                        )
+                    }
+                    state.copy(sponsorProfiles = sponsors, sponsors = legacy)
+                }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeSponsorshipProposals().collect { props ->
+                _localState.update { it.copy(sponsorshipProposalDocs = props) }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeSavedCareerContent().collect { saved ->
+                _localState.update { it.copy(savedCareerContent = saved) }
+            }
+        }
+        viewModelScope.launch {
+            profileFlow.map { prof ->
+                if (prof?.approvedVerificationStatus == "Verified") prof.verifiedInstitutionId else ""
+            }.distinctUntilChanged().collect { verifiedInstId ->
+                careerPlacementScopedJob?.cancel()
+                careerPlacementScopedJob = viewModelScope.launch {
+                    repo.observePlacementDrives(verifiedInstId).collect { drives ->
+                        _localState.update { state ->
+                            val legacy = drives.map { d ->
+                                PlacementDriveItem(
+                                    id = d.id,
+                                    company = d.companyName,
+                                    role = d.role,
+                                    eligibility = d.eligibility,
+                                    packageNote = d.packageRange,
+                                    scheduleDate = d.scheduleDate,
+                                    stage = d.status.replaceFirstChar { it.uppercase() },
+                                )
+                            }
+                            state.copy(placementDriveDocs = drives, placementDrives = legacy)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun publishOpportunity(
+        title: String,
+        organization: String,
+        type: String,
+        description: String,
+        eligibility: String,
+        eligibleProgrammes: List<String>,
+        skills: List<String>,
+        location: String,
+        workMode: String,
+        deadline: String,
+        duration: String,
+        compensation: String,
+        applicationMethod: String,
+        officialSourceUrl: String,
+    ) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.publishOpportunity(
+                profile = prof,
+                title = title,
+                organization = organization,
+                type = type,
+                description = description,
+                eligibility = eligibility,
+                eligibleProgrammes = eligibleProgrammes,
+                minGraduationYear = 0,
+                maxGraduationYear = 0,
+                skills = skills,
+                interests = emptyList(),
+                location = location,
+                workMode = workMode,
+                deadline = deadline,
+                duration = duration,
+                compensation = compensation,
+                applicationMethod = applicationMethod,
+                officialSourceUrl = officialSourceUrl,
+            ).onSuccess { showToast("Verified opportunity published.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not publish opportunity.") }
+        }
+    }
+
+    fun submitCareerOpportunityApplication(
+        context: Context,
+        opportunity: OpportunityDoc,
+        coverNote: String,
+        portfolioUrl: String,
+        resumeUri: Uri?,
+        asDraft: Boolean,
+        existing: OpportunityApplicationDoc?,
+    ) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.submitOrSaveOpportunityApplication(
+                context = context,
+                opportunity = opportunity,
+                profile = prof,
+                coverNote = coverNote,
+                portfolioUrl = portfolioUrl,
+                resumeUri = resumeUri,
+                asDraft = asDraft,
+                existingApplication = existing,
+            ).onSuccess {
+                showToast(if (asDraft) "Application draft saved." else "Application submitted.")
+            }.onFailure {
+                showToast(it.localizedMessage ?: "Could not save application.")
+            }
+        }
+    }
+
+    fun updateCareerApplicationStatus(
+        opportunityId: String,
+        application: OpportunityApplicationDoc,
+        nextStatus: CareerApplicationStatus,
+        reviewNote: String,
+        isReviewer: Boolean,
+    ) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.updateOpportunityApplicationStatus(opportunityId, application, nextStatus, reviewNote, isReviewer)
+                .onSuccess {
+                    showToast("Application updated to ${nextStatus.label}.")
+                    if (isReviewer) loadOpportunityApplicants(opportunityId)
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Status update not allowed.") }
+        }
+    }
+
+    fun loadOpportunityApplicants(opportunityId: String) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.loadApplicationsForOpportunity(opportunityId).onSuccess { list ->
+                _localState.update { state ->
+                    state.copy(opportunityApplicantsByOppId = state.opportunityApplicantsByOppId + (opportunityId to list))
+                }
+            }
+        }
+    }
+
+    fun publishPlacementDrive(
+        title: String,
+        role: String,
+        companyName: String,
+        companyDescription: String,
+        companyWebsite: String,
+        industry: String,
+        eligibility: String,
+        packageRange: String,
+        scheduleDate: String,
+        deadline: String,
+    ) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.publishPlacementDrive(
+                profile = prof,
+                title = title,
+                role = role,
+                companyName = companyName,
+                companyDescription = companyDescription,
+                companyWebsite = companyWebsite,
+                industry = industry,
+                eligibility = eligibility,
+                packageRange = packageRange,
+                scheduleDate = scheduleDate,
+                deadline = deadline,
+            ).onSuccess { showToast("Placement drive published.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not publish placement drive.") }
+        }
+    }
+
+    fun registerForPlacementDrive(context: Context, drive: PlacementDriveDoc, cgpa: String, note: String, resumeUri: Uri?) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.registerForPlacementDrive(context, drive, prof, cgpa, note, resumeUri)
+                .onSuccess { showToast("Registered for ${drive.companyName} drive.") }
+                .onFailure { showToast(it.localizedMessage ?: "Registration failed.") }
+        }
+    }
+
+    fun loadPlacementDriveApplicants(driveId: String) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.loadPlacementDriveApplications(driveId).onSuccess { list ->
+                _localState.update { state ->
+                    state.copy(placementApplicantsByDriveId = state.placementApplicantsByDriveId + (driveId to list))
+                }
+            }
+        }
+    }
+
+    fun reviewPlacementDriveApplicant(
+        driveId: String,
+        app: PlacementApplicationDoc,
+        nextStatus: String,
+        interviewSlot: String,
+        interviewLocation: String,
+        reviewNote: String,
+    ) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.reviewPlacementApplication(driveId, app, nextStatus, interviewSlot, interviewLocation, reviewNote)
+                .onSuccess {
+                    showToast("Applicant status updated to $nextStatus.")
+                    loadPlacementDriveApplicants(driveId)
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update placement applicant.") }
+        }
+    }
+
+    fun sendAlumniNetworkingRequest(alumni: PublicProfileDoc, topic: String, note: String) {
+        val repo = careerRepository ?: return
+        val state = uiState.value
+        val mySent = state.alumniNetworkingRequests.filter { it.senderUid == currentUserId }
+        viewModelScope.launch {
+            repo.sendAlumniNetworkingRequest(state.profile, alumni, topic, note, mySent)
+                .onSuccess { showToast("Networking request sent to ${alumni.displayName.ifBlank { "@${alumni.username}" }}.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not send networking request.") }
+        }
+    }
+
+    fun respondAlumniNetworkingRequest(requestId: String, decision: String, note: String) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.respondToAlumniNetworkingRequest(requestId, decision, note)
+                .onSuccess { showToast("Networking request $decision.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update networking request.") }
+        }
+    }
+
+    fun sendCareerMentorshipRequest(mentor: PublicProfileDoc, topic: String, message: String, preferredSlot: String) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.sendMentorshipRequest(prof, mentor, topic, message, preferredSlot)
+                .onSuccess { showToast("Mentorship request sent to ${mentor.displayName.ifBlank { "@${mentor.username}" }}.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not send mentorship request.") }
+        }
+    }
+
+    fun respondCareerMentorshipRequest(requestId: String, decision: String, responseNote: String) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.respondToMentorshipRequest(requestId, decision, responseNote)
+                .onSuccess { showToast("Mentorship request marked $decision.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update mentorship request.") }
+        }
+    }
+
+    fun scheduleCareerMentorshipSession(
+        request: CareerMentorshipRequestDoc,
+        scheduledTimeMs: Long,
+        notes: String,
+        meetingLink: String,
+    ) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.scheduleMentorshipSession(request, scheduledTimeMs, notes, meetingLink)
+                .onSuccess { showToast("Mentorship session scheduled.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not schedule session.") }
+        }
+    }
+
+    fun updateCareerMentorshipSession(sessionId: String, status: String, notes: String, resources: List<String>) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.updateMentorshipSession(sessionId, status, notes, resources)
+                .onSuccess { showToast("Session updated ($status).") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update session.") }
+        }
+    }
+
+    fun createCareerProject(
+        context: Context,
+        title: String,
+        category: String,
+        description: String,
+        objectives: String,
+        skills: List<String>,
+        openRoles: List<String>,
+        duration: String,
+        repoUrl: String,
+        joinPolicy: String,
+        mediaUri: Uri?,
+    ) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.createProjectWithTeamChat(
+                context = context,
+                profile = prof,
+                title = title,
+                category = category,
+                description = description,
+                objectives = objectives,
+                skills = skills,
+                openRoles = openRoles,
+                duration = duration,
+                repoUrl = repoUrl,
+                joinPolicy = joinPolicy,
+                mediaUri = mediaUri,
+            ).onSuccess { showToast("Project & team chat created.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not create project.") }
+        }
+    }
+
+    fun applyToCareerProject(projectId: String, role: String, pitch: String, portfolioUrl: String) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.applyToProject(projectId, prof, role, pitch, portfolioUrl)
+                .onSuccess {
+                    showToast("Join application sent to project lead.")
+                    loadCareerProjectWorkspace(projectId)
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not apply to project.") }
+        }
+    }
+
+    fun reviewCareerProjectApplication(
+        project: ProjectDoc,
+        application: ProjectApplicationDoc,
+        accept: Boolean,
+        reviewNote: String,
+    ) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.reviewProjectApplication(project, application, accept, reviewNote)
+                .onSuccess {
+                    showToast(if (accept) "${application.applicantName} added to team & project chat." else "Application rejected.")
+                    loadCareerProjectWorkspace(project.id)
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not review project application.") }
+        }
+    }
+
+    fun loadCareerProjectWorkspace(projectId: String) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.loadProjectWorkspace(projectId).onSuccess { snap ->
+                _localState.update { state ->
+                    state.copy(projectWorkspaces = state.projectWorkspaces + (projectId to snap))
+                }
+            }
+        }
+    }
+
+    fun addCareerProjectMilestone(projectId: String, title: String, description: String, dueDate: String) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.addProjectMilestone(projectId, title, description, dueDate)
+                .onSuccess {
+                    showToast("Milestone added.")
+                    loadCareerProjectWorkspace(projectId)
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not add milestone.") }
+        }
+    }
+
+    fun toggleCareerProjectMilestone(projectId: String, milestone: ProjectMilestoneDoc) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.toggleProjectMilestoneStatus(projectId, milestone)
+                .onSuccess { loadCareerProjectWorkspace(projectId) }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update milestone.") }
+        }
+    }
+
+    fun addCareerProjectResource(
+        context: Context,
+        projectId: String,
+        title: String,
+        description: String,
+        resourceUrl: String,
+        fileUri: Uri?,
+    ) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.addProjectResource(context, projectId, prof, title, description, resourceUrl, fileUri)
+                .onSuccess {
+                    showToast("Resource shared with project team.")
+                    loadCareerProjectWorkspace(projectId)
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not share resource.") }
+        }
+    }
+
+    fun publishCareerProjectUpdate(projectId: String, headline: String, body: String) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.publishProjectUpdate(projectId, prof, headline, body)
+                .onSuccess {
+                    showToast("Project update published.")
+                    loadCareerProjectWorkspace(projectId)
+                }
+                .onFailure { showToast(it.localizedMessage ?: "Could not post project update.") }
+        }
+    }
+
+    fun submitClubSponsorshipProposal(
+        sponsor: SponsorProfileDoc,
+        clubId: String,
+        clubName: String,
+        eventTitle: String,
+        summary: String,
+        sponsorshipTier: String,
+        expectedAudience: String,
+        budgetRange: String,
+    ) {
+        val repo = careerRepository ?: return
+        val prof = uiState.value.profile
+        viewModelScope.launch {
+            repo.submitClubSponsorshipProposal(
+                profile = prof,
+                sponsor = sponsor,
+                clubId = clubId,
+                clubName = clubName,
+                eventTitle = eventTitle,
+                summary = summary,
+                sponsorshipTier = sponsorshipTier,
+                expectedAudience = expectedAudience,
+                budgetRange = budgetRange,
+            ).onSuccess { showToast("Sponsorship proposal submitted to ${sponsor.name}.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not submit sponsorship proposal.") }
+        }
+    }
+
+    fun updateSponsorshipProposalStatus(proposalId: String, nextStatus: String, reviewNote: String) {
+        val repo = careerRepository ?: return
+        viewModelScope.launch {
+            repo.updateSponsorshipProposalStatus(proposalId, nextStatus, reviewNote)
+                .onSuccess { showToast("Proposal status updated to $nextStatus.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update proposal status.") }
+        }
+    }
+
+    fun toggleSavedCareerItem(targetId: String, targetType: String, title: String, subtitle: String) {
+        val repo = careerRepository ?: return
+        val currentlySaved = uiState.value.savedCareerContent.any { it.targetId == targetId }
+        viewModelScope.launch {
+            repo.toggleSavedCareerContent(targetId, targetType, title, subtitle, currentlySaved)
+                .onSuccess { saved -> showToast(if (saved) "Saved to Career Hub." else "Removed from Saved.") }
+                .onFailure { showToast(it.localizedMessage ?: "Could not update saved item.") }
         }
     }
 }

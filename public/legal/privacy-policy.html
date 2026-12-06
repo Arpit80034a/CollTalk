@@ -22,7 +22,7 @@
   <main class="container">
     <p><a href="index.html">&larr; Back to Legal Hub</a></p>
     <h1>CollTalk Privacy Policy</h1>
-    <p class="meta">Effective Date: [EFFECTIVE_DATE] &middot; Operator: [LEGAL_ENTITY_NAME] &middot; Contact: [PRIVACY_EMAIL]</p>
+    <p class="meta">Effective Date: 2026-12-06 &middot; Operator: CollTalk &middot; Contact: arpitsuman17@gmail.com</p>
 
     <p>CollTalk ("we", "our", "us") provides a campus communication, academic portfolio, and career collaboration mobile application for higher-education users aged 18 and older. This Privacy Policy explains how we collect, use, store, share, and delete personal data when you use the CollTalk Android application.</p>
 
@@ -32,13 +32,14 @@
         <tr><th>Category</th><th>Specific Data</th><th>Purpose</th></tr>
       </thead>
       <tbody>
-        <tr><td>Account &amp; Identity</td><td>Google Sign-In account identifier, email address, display name, chosen <code>@username</code></td><td>Authentication, account integrity, and unique username reservation</td></tr>
-        <tr><td>Academic Profile</td><td>Institution name, faculty, programme, graduation year, skills, bio, portfolio links</td><td>Academic portfolio display and institutional verification review</td></tr>
-        <tr><td>Communications &amp; Media</td><td>Messages, conversation memberships, reactions, read receipts, uploaded photos/documents</td><td>Real-time messaging and academic collaboration among authorized participants</td></tr>
-        <tr><td>Verification Materials</td><td>Optional institutional email or uploaded student/faculty ID document</td><td>Admin verification of institutional membership (restricted to owner and authorized admins)</td></tr>
+        <tr><td>Account &amp; Identity</td><td>Firebase UID, linked Google Sign-In, email address, and/or E.164 phone number, display name, chosen <code>@username</code></td><td>Authentication, canonical account linking, and unique username reservation</td></tr>
+        <tr><td>Academic Profile</td><td>Institution, campus, faculty, department, programme, graduation year, skills, bio, portfolio items &amp; links</td><td>Academic portfolio display, discovery, and institutional verification review</td></tr>
+        <tr><td>Communications &amp; Media</td><td>Messages, conversation memberships, reactions, read receipts, uploaded photos/voice notes/documents</td><td>Real-time messaging and academic collaboration among authorized participants</td></tr>
+        <tr><td>Optional Contacts Matching</td><td>Cryptographically hashed phone numbers only when you explicitly opt in and grant Contacts permission</td><td>Finding CollTalk users who also opted in to phone discovery (raw address books are never stored)</td></tr>
+        <tr><td>Verification Materials</td><td>Optional institutional email or uploaded student/faculty ID document</td><td>Authorized institutional verification review (strictly isolated to owner and scoped reviewers)</td></tr>
         <tr><td>Device &amp; Notifications</td><td>Firebase Cloud Messaging (FCM) device token, notification mute/preview preferences</td><td>Delivering push notifications respecting user mute and privacy preferences</td></tr>
-        <tr><td>Safety &amp; Moderation</td><td>Block lists, abuse reports, moderation audit logs</td><td>Preventing harassment, enforcing blocks, and keeping communities safe</td></tr>
-        <tr><td>AI Academic Assistant</td><td>Prompts you explicitly submit to the optional AI Academic Assistant</td><td>Generating academic/career assistance via Firebase AI Logic (Gemini)</td></tr>
+        <tr><td>Safety &amp; Moderation</td><td>Block lists, confidential abuse reports, moderation appeals, audit logs</td><td>Human moderation review, preventing harassment/scams, and protecting reporter privacy</td></tr>
+        <tr><td>AI Academic Assistant</td><td>Prompts you submit plus only the optional CollTalk data sources you explicitly toggle on</td><td>Generating grounded academic/career assistance via Firebase AI Logic (Gemini). Private chats and verification docs are never sent to AI.</td></tr>
       </tbody>
     </table>
 
@@ -48,24 +49,17 @@
       <li><strong>No Third-Party Ad Selling:</strong> CollTalk does not sell your personal information or share private messages with third-party advertising networks.</li>
     </ul>
 
-    <h2>3. Privacy Controls &amp; Visibility</h2>
-    <ul>
-      <li><strong>Private Messaging:</strong> Private conversation attachments are stored in access-controlled Cloud Storage paths accessible only to active conversation members, not via public unauthenticated URLs.</li>
-      <li><strong>Discoverability &amp; Blocking:</strong> You can disable profile discoverability or restrict direct messages in Settings. Blocking a user prevents them from viewing your profile or initiating messages with you.</li>
-      <li><strong>Message Preview Privacy:</strong> You can hide message previews from push notifications in notification settings.</li>
-    </ul>
+    <h2>3. Encryption, Security &amp; Accuracy Disclosure</h2>
+    <p>All CollTalk data in transit is encrypted over <strong>HTTPS/TLS</strong> and encrypted at rest on Google Cloud / Firebase infrastructure. Access to Firestore documents and Cloud Storage objects is enforced through default-deny server-side security rules, verified role claims, active membership checks, and Firebase App Check. <strong>Messages on CollTalk are NOT end-to-end encrypted (E2EE) in this release</strong> so abuse moderation, search, and multi-device sync operate reliably.</p>
 
     <h2>4. Age Requirement (18+)</h2>
-    <p>CollTalk is currently restricted to higher-education students, faculty, alumni, and researchers aged 18 and older. Users must confirm they are 18+ during onboarding. Features intended for younger students ("School Bridge") are disabled in production releases.</p>
+    <p>CollTalk is restricted to higher-education students, faculty, alumni, and researchers aged 18 and older. Users must confirm they are 18+ during onboarding, and minor-facing features ("School Bridge") remain disabled in production releases.</p>
 
     <h2>5. Data Retention &amp; Account Deletion</h2>
-    <p>We retain your account data while your account remains active. You may delete your account at any time directly inside the CollTalk app (<strong>Profile &rarr; Settings &rarr; Delete Account</strong>) or by following our <a href="account-deletion.html">Account Deletion Instructions</a>. Upon deletion, your profile, public profile, username reservation, device tokens, private user records, and uploaded personal media are removed, and your authentication record is permanently deleted. Limited safety/moderation audit metadata may be retained where legally required.</p>
+    <p>We retain your account data while your account remains active. You may permanently delete your account anytime inside the app (<strong>Profile &rarr; Settings &rarr; Account &amp; Security &rarr; Delete Account Permanently</strong>) or via our <a href="account-deletion.html">Account Deletion Portal</a>. See our <a href="data-retention.html">Data Retention Policy</a> for exact schedules.</p>
 
-    <h2>6. Security Measures</h2>
-    <p>All data in transit is encrypted over HTTPS/TLS. Access to Firestore documents and Cloud Storage objects is enforced through server-side security rules, role claims, active membership verification, and Firebase App Check.</p>
-
-    <h2>7. Contact &amp; Rights</h2>
-    <p>To exercise data access, correction, portability, or deletion rights under applicable law (such as GDPR, CCPA, or India DPDP Act), email <strong>[PRIVACY_EMAIL]</strong>.</p>
+    <h2>6. Contact &amp; Rights</h2>
+    <p>To exercise data access, correction, portability, or deletion rights under applicable law (including GDPR, CCPA, or India DPDP Act), email <strong>arpitsuman17@gmail.com</strong>.</p>
   </main>
 </body>
 </html>

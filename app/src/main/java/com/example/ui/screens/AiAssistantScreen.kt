@@ -15,6 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,8 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AiGroundingSnapshot
 import com.example.ui.components.BackendStatusPill
 import com.example.ui.components.ThinHairlineDivider
 import com.example.ui.theme.LocalCollTalkColors
@@ -34,7 +38,7 @@ import com.example.ui.viewmodel.AiAssistantViewModel
 @Composable
 fun AiAssistantScreen(
     viewModel: AiAssistantViewModel,
-    studentContextSummary: String,
+    groundingSnapshot: AiGroundingSnapshot,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -42,6 +46,7 @@ fun AiAssistantScreen(
     val ext = LocalCollTalkColors.current
     val listState = rememberLazyListState()
     var promptText by remember { mutableStateOf("") }
+    var showDataPermissionsSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
@@ -73,7 +78,7 @@ fun AiAssistantScreen(
                                 Text("CollTalk AI Assistant", style = MaterialTheme.typography.titleMedium)
                             }
                             Text(
-                                "Live Gemini · Firebase AI Logic",
+                                "Grounded Gemini · ${state.remainingToday}/${state.dailyLimit} prompts left today",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ext.tealAccent
                             )
@@ -85,6 +90,12 @@ fun AiAssistantScreen(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = { showDataPermissionsSheet = true },
+                            modifier = Modifier.testTag("ai_data_permissions_button")
+                        ) {
+                            Icon(Icons.Outlined.Tune, contentDescription = "AI data permissions")
+                        }
                         IconButton(onClick = { viewModel.clearConversation() }) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "Clear conversation")
                         }
@@ -102,11 +113,55 @@ fun AiAssistantScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     BackendStatusPill("Connected · Gemini AI (App Check Attested)", connected = true)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.8.dp, ext.divider),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showDataPermissionsSheet = true }
+                            .testTag("ai_privacy_disclosure_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "AI Privacy: Only your selected CollTalk data is sent to Gemini. Private chats & verification docs are never shared. Tap to manage permissions.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (state.quotaNotice != null) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(
+                            text = state.quotaNotice.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.fillMaxWidth().padding(12.dp)
+                        )
+                    }
                 }
             }
 
@@ -148,7 +203,7 @@ fun AiAssistantScreen(
             }
         }
 
-        // Suggested Academic Prompts
+        // Suggested Grounded Academic Prompts
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -163,8 +218,8 @@ fun AiAssistantScreen(
                     color = ext.primarySoft,
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable(enabled = !state.isGenerating) {
-                            viewModel.sendPrompt(suggestion, studentContextSummary)
+                        .clickable(enabled = !state.isGenerating && state.remainingToday > 0) {
+                            viewModel.sendPrompt(suggestion, groundingSnapshot)
                         }
                 ) {
                     Text(
@@ -190,7 +245,7 @@ fun AiAssistantScreen(
                 OutlinedTextField(
                     value = promptText,
                     onValueChange = { promptText = it },
-                    placeholder = { Text("Ask about courses, projects, internships...") },
+                    placeholder = { Text("Ask about your notices, projects, opportunities...") },
                     maxLines = 3,
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.weight(1f).testTag("ai_prompt_input")
@@ -198,16 +253,17 @@ fun AiAssistantScreen(
                 IconButton(
                     onClick = {
                         if (promptText.isNotBlank() && !state.isGenerating) {
-                            viewModel.sendPrompt(promptText, studentContextSummary)
+                            viewModel.sendPrompt(promptText, groundingSnapshot)
                             promptText = ""
                         }
                     },
-                    enabled = promptText.isNotBlank() && !state.isGenerating,
+                    enabled = promptText.isNotBlank() && !state.isGenerating && state.remainingToday > 0,
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
                         .background(
-                            if (promptText.isNotBlank() && !state.isGenerating) MaterialTheme.colorScheme.primary
+                            if (promptText.isNotBlank() && !state.isGenerating && state.remainingToday > 0)
+                                MaterialTheme.colorScheme.primary
                             else ext.chipUnselected
                         )
                         .testTag("ai_send_button")
@@ -215,10 +271,95 @@ fun AiAssistantScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
                         contentDescription = "Send to Gemini",
-                        tint = if (promptText.isNotBlank() && !state.isGenerating) Color.White else ext.textSecondary
+                        tint = if (promptText.isNotBlank() && !state.isGenerating && state.remainingToday > 0)
+                            Color.White else ext.textSecondary
                     )
                 }
             }
         }
+    }
+
+    if (showDataPermissionsSheet) {
+        ModalBottomSheet(onDismissRequest = { showDataPermissionsSheet = false }) {
+            val perms = state.permissions
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "AI Grounding & Data Permissions",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Control which authorized CollTalk records can be included in your AI prompts via Firebase AI Logic. Prompts are capped at ${state.dailyLimit}/day (${state.remainingToday} remaining).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.textSecondary
+                )
+                AiPermissionToggleRow(
+                    title = "Academic Profile & Skills",
+                    subtitle = "Institution, department, programme, skills & interests (emails/phones scrubbed)",
+                    checked = perms.includeAcademicProfile,
+                    onCheckedChange = { viewModel.updatePermissions(perms.copy(includeAcademicProfile = it)) }
+                )
+                AiPermissionToggleRow(
+                    title = "Live Opportunities (${groundingSnapshot.opportunities.size})",
+                    subtitle = "Authorized internships, jobs, scholarships & hackathons",
+                    checked = perms.includeOpportunities,
+                    onCheckedChange = { viewModel.updatePermissions(perms.copy(includeOpportunities = it)) }
+                )
+                AiPermissionToggleRow(
+                    title = "Active Projects (${groundingSnapshot.projects.size})",
+                    subtitle = "Open academic and startup collaboration listings",
+                    checked = perms.includeProjects,
+                    onCheckedChange = { viewModel.updatePermissions(perms.copy(includeProjects = it)) }
+                )
+                AiPermissionToggleRow(
+                    title = "Communities (${groundingSnapshot.communities.size})",
+                    subtitle = "Academic communities and study circles",
+                    checked = perms.includeCommunities,
+                    onCheckedChange = { viewModel.updatePermissions(perms.copy(includeCommunities = it)) }
+                )
+                AiPermissionToggleRow(
+                    title = "Verified Official Notices (${groundingSnapshot.officialNotices.size})",
+                    subtitle = "Official campus announcements for your institution",
+                    checked = perms.includeOfficialNotices,
+                    onCheckedChange = { viewModel.updatePermissions(perms.copy(includeOfficialNotices = it)) }
+                )
+                HorizontalDivider(color = ext.divider)
+                AiPermissionToggleRow(
+                    title = "Private Chats & Verification Docs (Locked Off)",
+                    subtitle = "Direct messages, group chats, and ID documents are never transmitted to AI models.",
+                    checked = false,
+                    enabled = false,
+                    onCheckedChange = {}
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiPermissionToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val ext = LocalCollTalkColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+        }
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
 }

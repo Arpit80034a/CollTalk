@@ -29,22 +29,23 @@
   <main class="container">
     <p><a href="index.html">&larr; Back to Legal Hub</a></p>
     <h1>CollTalk Account &amp; Data Deletion</h1>
-    <p>In compliance with Google Play Account Deletion policy and user privacy standards, you can permanently delete your CollTalk account directly inside the Android app or submit a tracked web deletion request below without reinstalling the app.</p>
+    <p>Effective Date: 2026-12-06 &middot; Operator: CollTalk &middot; Contact: <strong>arpitsuman17@gmail.com</strong></p>
+    <p>In compliance with Google Play Account Deletion policy and user privacy standards, you can permanently delete your CollTalk account directly inside the Android app or submit a tracked web deletion request below without reinstalling the app. Permanent account deletion is completely separate from temporary account suspension.</p>
 
     <h2>Option 1: Delete Immediately Inside CollTalk (Self-Service)</h2>
     <div class="box">
       <ol>
-        <li>Open the <strong>CollTalk</strong> Android app and sign in via Google Sign-In.</li>
-        <li>Go to <strong>Profile &rarr; Settings &rarr; Account &amp; Data Management</strong>.</li>
-        <li>Tap <strong>Delete Account</strong>, complete recent sign-in re-authentication (required within 15 minutes), and confirm permanent deletion.</li>
+        <li>Open the <strong>CollTalk</strong> Android app and sign in with your linked Email/Password, Google Sign-In, or Phone OTP provider.</li>
+        <li>Go to <strong>Profile &rarr; Settings &rarr; Account &amp; Security &rarr; Delete Account Permanently</strong>.</li>
+        <li>Complete fresh reauthentication (Password, Google Sign-In, or 6-digit SMS OTP), type <strong>DELETE</strong>, and confirm permanent deletion.</li>
       </ol>
     </div>
 
     <h2>Option 2: Submit a Tracked Web Deletion Request (No App Required)</h2>
     <div class="box">
-      <p>Use this form if you uninstalled CollTalk or no longer have your phone. Requests are logged with a unique tracking ID, authenticated by confirming ownership via your registered Google email address, and processed within <strong>7 business days</strong>.</p>
+      <p>Use this form if you uninstalled CollTalk or no longer have your phone. Requests are logged with a unique tracking ID, verified by confirming ownership via your registered account email, and processed within <strong>7 business days</strong>.</p>
       <form id="deletionForm" novalidate>
-        <label for="email">Registered Google Sign-In Email</label>
+        <label for="email">Registered Account Email</label>
         <input id="email" name="email" type="email" required placeholder="you@university.edu" autocomplete="email">
 
         <label for="username">CollTalk @username</label>
@@ -56,39 +57,70 @@
         <button id="submitBtn" type="submit">Submit Account Deletion Request</button>
         <div id="formStatus" class="status" role="status" aria-live="polite"></div>
       </form>
-      <p class="small">How requests are verified &amp; tracked: Submissions hit CollTalk's <code>submitWebDeletionRequest</code> HTTPS endpoint (saving a hashed-email ticket in <code>deletionRequests</code> with a <code>DEL-...</code> tracking ID). Before deleting any account, an operator sends a verification confirmation to the registered email address to prevent unauthorized third-party deletion requests.</p>
+      <p class="small">How requests are verified &amp; tracked: Submissions hit CollTalk's <code>submitWebDeletionRequest</code> HTTPS endpoint (saving a hashed-email ticket in <code>deletionRequests</code> with a <code>DEL-...</code> tracking ID). Before deleting any account, an operator confirms ownership via the registered email address to prevent unauthorized third-party deletion requests.</p>
     </div>
 
     <h2>What Data Is Permanently Deleted</h2>
     <ul>
       <li>Firebase Authentication account credentials and active refresh tokens.</li>
-      <li>Private user profile (<code>users/{uid}</code>), public discovery profile (<code>publicProfiles/{uid}</code>), reserved <code>@username</code>, and 1:1 username pointer (<code>usernameOwners/{uid}</code>).</li>
-      <li>Private subcollections: FCM device tokens, block lists, conversation preferences, saved posts, feed caches, and activity records.</li>
-      <li>User-authored posts, stories, profile photos, and uploaded verification documents in Cloud Storage.</li>
+      <li>Private user profile (<code>users/{uid}</code>), public discovery profile (<code>publicProfiles/{uid}</code>), reserved <code>@username</code>, 1:1 username pointer (<code>usernameOwners/{uid}</code>), presence record, and hashed phone discovery index (<code>_phoneLookupIndex</code>).</li>
+      <li>Private subcollections: FCM device tokens, block lists, conversation preferences, saved/hidden content, notifications, feed caches, and activity records.</li>
+      <li>User-authored posts, stories, portfolio items, follow/connection edges, profile photos, portfolio attachments, and uploaded verification documents in Cloud Storage.</li>
       <li>Active membership records and typing/read receipts across conversations.</li>
     </ul>
 
     <h2>What Limited Data Is Retained or Anonymized</h2>
     <ul>
-      <li><strong>Shared Group &amp; Direct Conversation History:</strong> Messages you previously sent inside multi-user conversations may remain visible to the other conversation participants to preserve thread integrity, with your account removed from active membership and your profile dissociated as a deleted account.</li>
+      <li><strong>Shared Group &amp; Direct Conversation History:</strong> Messages you previously sent inside multi-user conversations may remain visible to other participants to preserve thread integrity, with your active membership removed and your profile dissociated as a deleted account.</li>
       <li><strong>Deletion &amp; Security Audit Metadata:</strong> Non-identifying deletion audit logs (timestamp, completion counts, tracking ID) retained up to 90 days for reliability and abuse prevention.</li>
-      <li><strong>Legal &amp; Safety Holds:</strong> Confirmed abuse or Child Safety (CSAE/CSAM) reports preserved only where required by law.</li>
+      <li><strong>Legal &amp; Safety Holds:</strong> Confirmed abuse or Child Safety (CSAE/CSAM) reports preserved only where required by law. See our <a href="data-retention.html">Data Retention Policy</a> for full schedules.</li>
     </ul>
   </main>
 
   <script>
-    // Deploy Configuration: Replace with your deployed Firebase Cloud Function URL after deploying functions/
-    // e.g. "https://us-central1-gen-lang-client-0021037217.cloudfunctions.net/submitWebDeletionRequest"
-    const DELETION_ENDPOINT_URL = "";
+    const DELETION_ENDPOINT_URL = "https://us-central1-gen-lang-client-0021037217.cloudfunctions.net/submitWebDeletionRequest";
     const FALLBACK_PRIVACY_EMAIL = "arpitsuman17@gmail.com";
 
     const form = document.getElementById("deletionForm");
     const statusBox = document.getElementById("formStatus");
     const submitBtn = document.getElementById("submitBtn");
 
-    function showStatus(kind, html) {
+    function clearStatusBox(kind) {
       statusBox.className = "status " + kind;
-      statusBox.innerHTML = html;
+      while (statusBox.firstChild) {
+        statusBox.removeChild(statusBox.firstChild);
+      }
+    }
+
+    function showPlainStatus(kind, message) {
+      clearStatusBox(kind);
+      statusBox.textContent = message;
+    }
+
+    function showTrackingSuccess(trackingId, email) {
+      clearStatusBox("ok");
+      const strong = document.createElement("strong");
+      strong.textContent = "Request Recorded! ";
+      const label = document.createTextNode("Tracking ID: ");
+      const code = document.createElement("code");
+      code.textContent = String(trackingId || "");
+      const br = document.createElement("br");
+      const tail1 = document.createTextNode("Check ");
+      const emailStrong = document.createElement("strong");
+      emailStrong.textContent = email;
+      const tail2 = document.createTextNode(" for ownership verification within 7 business days.");
+      statusBox.append(strong, label, code, br, tail1, emailStrong, tail2);
+    }
+
+    function showMailtoFallback(refId, mailtoUrl) {
+      clearStatusBox("ok");
+      const strong = document.createElement("strong");
+      strong.textContent = "Prepared Verified Email Request (" + refId + "): ";
+      const link = document.createElement("a");
+      link.href = mailtoUrl;
+      link.textContent = "Click here to send from your registered email client";
+      const tail = document.createTextNode(" to " + FALLBACK_PRIVACY_EMAIL + ".");
+      statusBox.append(strong, link, tail);
     }
 
     form.addEventListener("submit", async (e) => {
@@ -98,53 +130,39 @@
       const reason = document.getElementById("reason").value.trim();
 
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        showStatus("err", "Please enter a valid email address.");
+        showPlainStatus("err", "Please enter a valid email address.");
         return;
       }
       if (!/^[a-z0-9._]{3,40}$/.test(username)) {
-        showStatus("err", "Please enter a valid CollTalk @username (3-40 lowercase letters, numbers, dots, or underscores).");
+        showPlainStatus("err", "Please enter a valid CollTalk @username (3-40 lowercase letters, numbers, dots, or underscores).");
         return;
       }
 
       submitBtn.disabled = true;
       try {
-        if (DELETION_ENDPOINT_URL) {
-          const resp = await fetch(DELETION_ENDPOINT_URL, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email, username, reason })
-          });
-          const data = await resp.json();
-          if (!resp.ok || !data.ok) {
-            throw new Error(data.error || "Unable to submit request.");
-          }
-          showStatus(
-            "ok",
-            "<strong>Request Recorded!</strong> Tracking ID: <code>" + data.trackingId +
-            "</code>.<br>Check <strong>" + email + "</strong> for ownership verification within 7 business days."
-          );
-          form.reset();
-        } else {
-          // Safe fallback before Cloud Functions HTTPS endpoint is configured on Blaze
-          const refId = "MAIL-" + Math.random().toString(36).slice(2, 8).toUpperCase();
-          const subject = encodeURIComponent("CollTalk Account Deletion Request [" + refId + "]");
-          const body = encodeURIComponent(
-            "Account Deletion Request\nTracking Ref: " + refId +
-            "\nRegistered Email: " + email +
-            "\nCollTalk Username: @" + username +
-            "\nReason: " + (reason || "Not specified") +
-            "\n\nPlease confirm ownership by replying from your registered account email."
-          );
-          const mailtoUrl = "mailto:" + FALLBACK_PRIVACY_EMAIL + "?subject=" + subject + "&body=" + body;
-          showStatus(
-            "ok",
-            "<strong>Prepared Verified Email Request (" + refId + "):</strong> " +
-            "<a href=\"" + mailtoUrl + "\">Click here to send from your registered email client</a> " +
-            "to <strong>" + FALLBACK_PRIVACY_EMAIL + "</strong>. (Once CollTalk's <code>submitWebDeletionRequest</code> Cloud Function URL is configured in this page, requests submit directly online.)"
-          );
+        const resp = await fetch(DELETION_ENDPOINT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, username, reason })
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          throw new Error(data.error || "Unable to submit request.");
         }
-      } catch (err) {
-        showStatus("err", "Submission failed: " + String(err.message || err));
+        showTrackingSuccess(data.trackingId, email);
+        form.reset();
+      } catch (_err) {
+        const refId = "MAIL-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+        const subject = encodeURIComponent("CollTalk Account Deletion Request [" + refId + "]");
+        const body = encodeURIComponent(
+          "Account Deletion Request\nTracking Ref: " + refId +
+          "\nRegistered Email: " + email +
+          "\nCollTalk Username: @" + username +
+          "\nReason: " + (reason || "Not specified") +
+          "\n\nPlease confirm ownership by replying from your registered account email."
+        );
+        const mailtoUrl = "mailto:" + FALLBACK_PRIVACY_EMAIL + "?subject=" + subject + "&body=" + body;
+        showMailtoFallback(refId, mailtoUrl);
       } finally {
         submitBtn.disabled = false;
       }

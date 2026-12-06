@@ -1272,6 +1272,8 @@ async function executeCompleteAccountDeletion({
       await storageBucket.deleteFiles({ prefix: `profiles/${targetUid}/`, force: false });
       await storageBucket.deleteFiles({ prefix: `verificationDocuments/${targetUid}/`, force: false });
       await storageBucket.deleteFiles({ prefix: `profileImages/${targetUid}/`, force: false });
+      await storageBucket.deleteFiles({ prefix: `portfolio/${targetUid}/`, force: false });
+      await storageBucket.deleteFiles({ prefix: `applications/${targetUid}/`, force: false });
     }
 
     // 2. Paginated cleanup of canonical & legacy user subcollections
@@ -1283,6 +1285,7 @@ async function executeCompleteAccountDeletion({
       "conversationIndex",
       "savedContent",
       "savedPosts",
+      "hiddenContent",
       "notifications",
       "settings",
       "records",
@@ -1294,7 +1297,7 @@ async function executeCompleteAccountDeletion({
       deletedSubdocs += await deleteQueryPaginated(db, userRef.collection(sub), 250);
     }
 
-    // 3. Paginated cleanup of user-authored posts, stories & media registry records
+    // 3. Paginated cleanup of user-authored posts, stories, portfolio, relationships, presence & media registry
     currentStep = "content_cleanup";
     const deletedPosts = await deleteQueryPaginated(
       db,
@@ -1311,6 +1314,32 @@ async function executeCompleteAccountDeletion({
       db.collection("media").where("ownerUid", "==", targetUid),
       250
     );
+    await deleteQueryPaginated(
+      db,
+      db.collection("portfolioItems").where("userId", "==", targetUid),
+      250
+    );
+    await deleteQueryPaginated(
+      db,
+      db.collection("follows").where("followerUid", "==", targetUid),
+      250
+    );
+    await deleteQueryPaginated(
+      db,
+      db.collection("follows").where("followingUid", "==", targetUid),
+      250
+    );
+    await deleteQueryPaginated(
+      db,
+      db.collection("connections").where("userAUid", "==", targetUid),
+      250
+    );
+    await deleteQueryPaginated(
+      db,
+      db.collection("connections").where("userBUid", "==", targetUid),
+      250
+    );
+    await db.collection("presence").doc(targetUid).delete();
 
     // 4. Atomically remove user from shared conversations (preserving shared group history)
     currentStep = "conversation_membership_cleanup";
@@ -2933,10 +2962,772 @@ async function submitAnonymousQuestionHandler({
   return { ok: true, questionId: questionRef.id };
 }
 
+// =============================================================================
+// PHASE 7 — CAREER HUB & COLLABORATION BACKEND HANDLERS
+// =============================================================================
+
+const CAREER_OPPORTUNITY_TYPES = Object.freeze([
+  "internship",
+  "job",
+  "research_internship",
+  "research_assistantship",
+  "scholarship",
+  "fellowship",
+  "hackathon",
+  "competition",
+  "open_source",
+]);
+
+const APPLICATION_TRANSITIONS = Object.freeze({
+  draft: ["draft", "submitted", "withdrawn"],
+  submitted: ["under_review", "shortlisted", "rejected", "accepted", "withdrawn"],
+  under_review: ["shortlisted", "rejected", "accepted", "withdrawn"],
+  shortlisted: ["accepted", "rejected", "withdrawn"],
+  rejected: [],
+  accepted: [],
+  withdrawn: [],
+});
+
+const ALUMNI_OUTREACH_DAILY_CAP = 5;
+
+function validateApplicationStatusTransition(currentStatus, nextStatus, actorRole) {
+  const from = String(currentStatus || "").trim().toLowerCase();
+  const to = String(nextStatus || "").trim().toLowerCase();
+  const allowed = APPLICATION_TRANSITIONS[from] || [];
+  if (!allowed.includes(to)) {
+    return { valid: false, reason: `Invalid application status transition: ${from} -> ${to}` };
+  }
+  if (actorRole === "applicant") {
+    const applicantOk =
+      (from === "draft" && ["draft", "submitted", "withdrawn"].includes(to)) ||
+      (["submitted", "under_review", "shortlisted"].includes(from) && to === "withdrawn");
+    return applicantOk
+      ? { valid: true }
+      : { valid: false, reason: "Applicants may only submit drafts or withdraw active applications." };
+  }
+  if (actorRole === "reviewer") {
+    const reviewerOk =
+      ["submitted", "under_review", "shortlisted"].includes(from) &&
+      ["under_review", "shortlisted", "rejected", "accepted"].includes(to);
+    return reviewerOk
+      ? { valid: true }
+      : { valid: false, reason: "Reviewer cannot perform this transition." };
+  }
+  return { valid: false, reason: "Unauthorized actor role for application transition." };
+}
+
+async function notifyApplicationStatusChangeHandler({
+  db,
+  FieldValue,
+  opportunityId,
+  applicationId,
+  beforeStatus,
+  afterData,
+}) {
+  if (!afterData || !afterData.applicantId) return { notified: false };
+  const nextStatus = String(afterData.status || "");
+  if (!nextStatus || nextStatus === beforeStatus || nextStatus === "draft") {
+    return { notified: false };
+  }
+  const titleMap = {
+    submitted: "Application Submitted",
+    under_review: "Application Under Review",
+    shortlisted: "You Were Shortlisted",
+    accepted: "Application Accepted",
+    rejected: "Application Update",
+    withdrawn: "Application Withdrawn",
+  };
+  const oppTitle = String(afterData.opportunityTitle || "Opportunity").slice(0, 100);
+  const org = String(afterData.organization || "").slice(0, 80);
+  const label = titleMap[nextStatus] || "Application Status Updated";
+  const body = org
+    ? `${oppTitle} (${org}) is now ${nextStatus.replace(/_/g, " ")}.`
+    : `${oppTitle} is now ${nextStatus.replace(/_/g, " ")}.`;
+
+  const notifRef = db
+    .collection("users")
+    .doc(afterData.applicantId)
+    .collection("notifications")
+    .doc(`opp_app_${opportunityId}_${applicationId}_${nextStatus}`);
+
+  await notifRef.set(
+    {
+      type: "opportunity_application_status",
+      title: label,
+      body,
+      targetType: "opportunity",
+      targetId: String(opportunityId),
+      applicationId: String(applicationId),
+      status: nextStatus,
+      readAt: null,
+      createdAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+  return { notified: true, notificationId: notifRef.id, status: nextStatus };
+}
+
+async function sendAlumniNetworkingRequestHandler({
+  db,
+  FieldValue,
+  callerUid,
+  alumniUid,
+  topic = "",
+  note = "",
+}) {
+  if (!callerUid) {
+    throw buildAppError("unauthenticated", APP_ERROR_CODES.AUTH_REQUIRED, "Sign in required.");
+  }
+  const safeAlumniUid = String(alumniUid || "").trim();
+  const safeNote = String(note || "").trim();
+  if (!safeAlumniUid || safeAlumniUid === callerUid) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "Valid alumni recipient required.");
+  }
+  if (safeNote.length < 8 || safeNote.length > 600) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "Please include a meaningful note (8–600 characters).");
+  }
+
+  // Anti-bulk-messaging guard: cap to 5 requests per 24 hours per sender
+  const rl = await checkRateLimit({
+    db,
+    FieldValue,
+    bucketKey: `alumni_outreach:${callerUid}`,
+    maxRequests: ALUMNI_OUTREACH_DAILY_CAP,
+    windowMs: 24 * 60 * 60 * 1000,
+  });
+  if (!rl.allowed) {
+    throw buildAppError(
+      "resource-exhausted",
+      APP_ERROR_CODES.RATE_LIMITED,
+      "Daily alumni networking request limit reached to prevent unsolicited bulk outreach."
+    );
+  }
+
+  const [alumniPubSnap, callerPubSnap, blockA, blockB] = await Promise.all([
+    db.collection("publicProfiles").doc(safeAlumniUid).get(),
+    db.collection("publicProfiles").doc(callerUid).get(),
+    db.collection("users").doc(safeAlumniUid).collection("blocks").doc(callerUid).get(),
+    db.collection("users").doc(callerUid).collection("blocks").doc(safeAlumniUid).get(),
+  ]);
+  if (blockA.exists || blockB.exists) {
+    throw buildAppError("permission-denied", APP_ERROR_CODES.USER_BLOCKED, "Networking request unavailable.");
+  }
+  const alumniData = alumniPubSnap.exists ? alumniPubSnap.data() || {} : {};
+  if (alumniData.approvedVerificationStatus !== "Verified" || alumniData.approvedRole !== "Alumni") {
+    throw buildAppError("failed-precondition", APP_ERROR_CODES.FORBIDDEN, "Recipient is not a verified alumni profile.");
+  }
+
+  const reqRef = db.collection("alumniNetworkingRequests").doc();
+  const now = FieldValue.serverTimestamp();
+  await reqRef.set({
+    senderUid: callerUid,
+    senderName: String(callerPubSnap.data()?.fullName || "CollTalk Member"),
+    alumniUid: safeAlumniUid,
+    alumniName: String(alumniData.fullName || "Verified Alumni"),
+    topic: String(topic || "Career Advice").trim().slice(0, 80),
+    note: safeNote,
+    status: "pending",
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection("users").doc(safeAlumniUid).collection("notifications").doc(`alum_req_${reqRef.id}`).set({
+    type: "alumni_networking_request",
+    title: "New Alumni Networking Request",
+    body: `${String(callerPubSnap.data()?.fullName || "A student")} sent a networking request.`,
+    targetType: "alumni_request",
+    targetId: reqRef.id,
+    readAt: null,
+    createdAt: now,
+  });
+
+  return { ok: true, requestId: reqRef.id };
+}
+
+async function reviewProjectApplicationHandler({
+  db,
+  mirrorDb,
+  FieldValue,
+  actorUid,
+  projectId,
+  applicationId,
+  decision,
+  reviewNote = "",
+}) {
+  if (!actorUid) {
+    throw buildAppError("unauthenticated", APP_ERROR_CODES.AUTH_REQUIRED, "Sign in required.");
+  }
+  if (!["accepted", "rejected"].includes(decision)) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "Decision must be accepted or rejected.");
+  }
+  const projRef = db.collection("projects").doc(String(projectId));
+  const appRef = projRef.collection("applications").doc(String(applicationId));
+  const [projSnap, appSnap] = await Promise.all([projRef.get(), appRef.get()]);
+  if (!projSnap.exists || !appSnap.exists) {
+    throw buildAppError("not-found", APP_ERROR_CODES.NOT_FOUND, "Project or application not found.");
+  }
+  const proj = projSnap.data() || {};
+  const app = appSnap.data() || {};
+  if (proj.ownerId !== actorUid) {
+    throw buildAppError("permission-denied", APP_ERROR_CODES.FORBIDDEN, "Only the project owner may review applications.");
+  }
+  if (app.status !== "pending") {
+    throw buildAppError("failed-precondition", APP_ERROR_CODES.VALIDATION_FAILED, "Application has already been reviewed.");
+  }
+
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+  batch.update(appRef, {
+    status: decision,
+    reviewNote: String(reviewNote || "").trim().slice(0, 300),
+    reviewedAt: now,
+    updatedAt: now,
+  });
+
+  if (decision === "accepted") {
+    const memberRef = projRef.collection("members").doc(app.applicantId);
+    batch.set(memberRef, {
+      uid: app.applicantId,
+      displayName: String(app.applicantName || "Collaborator"),
+      role: "collaborator",
+      assignedRoleTitle: String(app.role || "Contributor"),
+      joinedAt: now,
+    });
+    if (proj.linkedConversationId) {
+      const convRef = db.collection("conversations").doc(proj.linkedConversationId);
+      batch.set(
+        convRef.collection("members").doc(app.applicantId),
+        {
+          uid: app.applicantId,
+          role: "member",
+          membershipStatus: "active",
+          joinedAt: now,
+        },
+        { merge: true }
+      );
+      batch.update(convRef, {
+        memberIds: FieldValue.arrayUnion(app.applicantId),
+        updatedAt: now,
+      });
+    }
+  }
+
+  batch.set(
+    db.collection("users").doc(app.applicantId).collection("notifications").doc(`proj_app_${projectId}_${applicationId}_${decision}`),
+    {
+      type: "project_application_status",
+      title: decision === "accepted" ? "Project Application Accepted" : "Project Application Update",
+      body: decision === "accepted"
+        ? `You were approved to join ${String(proj.title || "Project")} as ${String(app.role || "Collaborator")}.`
+        : `Your application for ${String(proj.title || "Project")} was not selected.`,
+      targetType: "project",
+      targetId: String(projectId),
+      readAt: null,
+      createdAt: now,
+    }
+  );
+  await batch.commit();
+
+  if (decision === "accepted" && mirrorDb) {
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `projects/${projectId}/members/${app.applicantId}`,
+      data: { uid: app.applicantId, role: "collaborator" },
+    });
+  }
+
+  return { ok: true, decision, applicantId: app.applicantId };
+}
+
+// =============================================================================
+// PHASE 8 — ABUSE PREVENTION, FRAUD DETECTION, MODERATION, APPEALS & TELEMETRY
+// =============================================================================
+
+const ABUSE_RATE_LIMITS = Object.freeze({
+  auth_otp: { maxRequests: 5, windowMs: 15 * 60 * 1000 },
+  contact_sync: { maxRequests: 10, windowMs: 15 * 60 * 1000 },
+  username_change: { maxRequests: 3, windowMs: 24 * 60 * 60 * 1000 },
+  message_send: { maxRequests: 60, windowMs: 60 * 1000 },
+  group_invite: { maxRequests: 15, windowMs: 60 * 60 * 1000 },
+  media_upload: { maxRequests: 25, windowMs: 15 * 60 * 1000 },
+  comment_create: { maxRequests: 30, windowMs: 10 * 60 * 1000 },
+  report_submit: { maxRequests: 10, windowMs: 60 * 60 * 1000 },
+  ai_assistant_daily: { maxRequests: 25, windowMs: 24 * 60 * 60 * 1000 },
+});
+
+const MODERATION_TARGET_TYPES = Object.freeze([
+  "user",
+  "message",
+  "post",
+  "comment",
+  "story",
+  "project",
+  "opportunity",
+  "community",
+  "academic_resource",
+  "anonymous_question",
+  "announcement",
+  "club",
+  "event",
+  "scam",
+  "impersonation",
+]);
+
+const CRITICAL_SAFETY_PATTERN =
+  /\b(csam|child sexual|minor exploitation|underage|suicide|self[- ]?harm|kill myself|bomb threat|mass shooting|doxx|non[- ]?consensual)\b/i;
+const HIGH_SAFETY_PATTERN =
+  /\b(harass|stalk|hate speech|impersonat|scam|fraud|phish|registration fee|pay to apply|pay for internship|security deposit|threaten|extort)\b/i;
+const SCAM_OPPORTUNITY_PATTERN =
+  /\b(pay\s+(a\s+)?(registration|training|security)\s+fee|whatsapp\s+only\s+guaranteed\s+job|send\s+money\s+for\s+internship|crypto\s+investment\s+guaranteed)\b/i;
+
+function classifyReportPriority({ category = "", reason = "", details = "", targetType = "" }) {
+  const combined = `${category} ${reason} ${details} ${targetType}`.toLowerCase();
+  if (CRITICAL_SAFETY_PATTERN.test(combined)) return "critical";
+  if (HIGH_SAFETY_PATTERN.test(combined) || targetType === "scam" || targetType === "impersonation") {
+    return "high";
+  }
+  if (combined.includes("spam") || combined.includes("off-topic") || combined.includes("duplicate")) {
+    return "low";
+  }
+  return "normal";
+}
+
+async function enforceActionRateLimitHandler({
+  db,
+  FieldValue,
+  actorKey,
+  actionType,
+  nowMs = Date.now(),
+}) {
+  const policy = ABUSE_RATE_LIMITS[actionType];
+  if (!policy) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, `Unknown rate-limit actionType '${actionType}'.`);
+  }
+  const safeActor = String(actorKey || "").trim().slice(0, 128);
+  if (!safeActor) {
+    throw buildAppError("unauthenticated", APP_ERROR_CODES.AUTH_REQUIRED, "Actor key required.");
+  }
+  const res = await checkRateLimit({
+    db,
+    FieldValue,
+    bucketKey: `${actionType}:${safeActor}`,
+    maxRequests: policy.maxRequests,
+    windowMs: policy.windowMs,
+    nowMs,
+  });
+  return {
+    actionType,
+    allowed: res.allowed,
+    remaining: res.remaining,
+    limit: policy.maxRequests,
+    windowMs: policy.windowMs,
+    retryAfterMs: res.allowed ? 0 : policy.windowMs,
+  };
+}
+
+async function detectFraudSignalsHandler({
+  db,
+  FieldValue,
+  actorUid,
+  signalType,
+  targetType = "",
+  targetId = "",
+  contentSample = "",
+  autoRestrictOnCritical = false,
+}) {
+  const cleanSample = String(contentSample || "").slice(0, 400);
+  const matchedPatterns = [];
+  if (SCAM_OPPORTUNITY_PATTERN.test(cleanSample)) matchedPatterns.push("upfront_fee_scam");
+  if (CRITICAL_SAFETY_PATTERN.test(cleanSample)) matchedPatterns.push("critical_safety_violation");
+  if (signalType === "contact_enumeration_burst") matchedPatterns.push("contact_enumeration_burst");
+  if (signalType === "otp_abuse_burst") matchedPatterns.push("otp_abuse_burst");
+  if (signalType === "message_spam_burst") matchedPatterns.push("message_spam_burst");
+  if (signalType === "report_abuse_burst") matchedPatterns.push("report_abuse_burst");
+
+  const severity = matchedPatterns.includes("critical_safety_violation")
+    ? "critical"
+    : matchedPatterns.length > 0
+      ? "high"
+      : "low";
+
+  const signalRef = db.collection("fraudSignals").doc();
+  const now = FieldValue.serverTimestamp();
+  await signalRef.set({
+    signalId: signalRef.id,
+    actorUid: String(actorUid || ""),
+    signalType: String(signalType || "general_anomaly").slice(0, 64),
+    targetType: String(targetType || "").slice(0, 40),
+    targetId: String(targetId || "").slice(0, 128),
+    severity,
+    matchedPatterns,
+    status: "open",
+    createdAt: now,
+  });
+
+  let restricted = false;
+  if (autoRestrictOnCritical && severity === "critical" && actorUid) {
+    const restrictionRef = db.collection("accountRestrictions").doc();
+    const batch = db.batch();
+    batch.set(restrictionRef, {
+      restrictionId: restrictionRef.id,
+      userId: String(actorUid),
+      type: "temporary_suspension",
+      reason: "Automated fraud/safety triage pending human moderator review.",
+      signalId: signalRef.id,
+      status: "active",
+      requiresHumanReview: true,
+      createdAt: now,
+    });
+    batch.set(
+      db.collection("users").doc(String(actorUid)),
+      { accountStatus: "suspended", updatedAt: now },
+      { merge: true }
+    );
+    batch.set(
+      db.collection("publicProfiles").doc(String(actorUid)),
+      { accountStatus: "suspended", discoverable: false, updatedAt: now },
+      { merge: true }
+    );
+    await batch.commit();
+    restricted = true;
+  }
+
+  return { ok: true, signalId: signalRef.id, severity, matchedPatterns, restricted };
+}
+
+async function submitModerationReportHandler({
+  db,
+  FieldValue,
+  reporterUid,
+  targetType,
+  targetId,
+  parentTargetId = "",
+  institutionId = "",
+  category = "General Safety",
+  reason,
+  details = "",
+  nowMs = Date.now(),
+}) {
+  if (!reporterUid) {
+    throw buildAppError("unauthenticated", APP_ERROR_CODES.AUTH_REQUIRED, "Sign in required.");
+  }
+  if (!MODERATION_TARGET_TYPES.includes(targetType)) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, `Unsupported report targetType '${targetType}'.`);
+  }
+  const cleanTargetId = String(targetId || "").trim().slice(0, 128);
+  const cleanReason = String(reason || "").trim().slice(0, 1000);
+  if (!cleanTargetId || cleanReason.length < 3) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "targetId and reason (min 3 chars) are required.");
+  }
+
+  const rl = await enforceActionRateLimitHandler({
+    db,
+    FieldValue,
+    actorKey: reporterUid,
+    actionType: "report_submit",
+    nowMs,
+  });
+  if (!rl.allowed) {
+    await detectFraudSignalsHandler({
+      db,
+      FieldValue,
+      actorUid: reporterUid,
+      signalType: "report_abuse_burst",
+      targetType,
+      targetId: cleanTargetId,
+    });
+    throw buildAppError("resource-exhausted", APP_ERROR_CODES.RATE_LIMITED, "Report submission limit reached. Please try again later.");
+  }
+
+  const priority = classifyReportPriority({ category, reason: cleanReason, details, targetType });
+  const reportRef = db.collection("reports").doc();
+  const now = FieldValue.serverTimestamp();
+  await reportRef.set({
+    reporterId: reporterUid,
+    targetType,
+    targetId: cleanTargetId,
+    parentTargetId: String(parentTargetId || "").trim().slice(0, 128),
+    institutionId: String(institutionId || "").trim().slice(0, 128),
+    category: String(category || "General Safety").trim().slice(0, 60),
+    priority,
+    reason: cleanReason,
+    details: String(details || "").trim().slice(0, 1000),
+    status: "open",
+    createdAt: now,
+  });
+
+  return {
+    ok: true,
+    reportId: reportRef.id,
+    priority,
+    status: "open",
+    humanReviewRequired: true,
+  };
+}
+
+async function moderatorResolveReportHandler({
+  db,
+  FieldValue,
+  moderatorUid,
+  isModeratorClaim = false,
+  reportId,
+  status,
+  moderatorNote = "",
+  action = "none",
+}) {
+  if (!moderatorUid || !isModeratorClaim) {
+    throw buildAppError("permission-denied", APP_ERROR_CODES.FORBIDDEN, "Moderator or administrator privileges required.");
+  }
+  if (!reportId || !["reviewing", "resolved", "dismissed"].includes(status)) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "Valid reportId and status required.");
+  }
+  const reportRef = db.collection("reports").doc(String(reportId));
+  const reportSnap = await reportRef.get();
+  if (!reportSnap.exists) {
+    throw buildAppError("not-found", APP_ERROR_CODES.NOT_FOUND, "Report not found.");
+  }
+  const report = reportSnap.data() || {};
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+
+  batch.update(reportRef, {
+    status,
+    moderatorNote: String(moderatorNote || "").slice(0, 500),
+    resolvedBy: moderatorUid,
+    resolvedAt: now,
+  });
+
+  const targetType = String(report.targetType || "");
+  const targetId = String(report.targetId || "");
+  const parentTargetId = String(report.parentTargetId || "");
+
+  if (action === "hide_content" && targetId) {
+    if (targetType === "post") {
+      batch.set(db.collection("posts").doc(targetId), { moderationStatus: "hidden", updatedAt: now }, { merge: true });
+    } else if (targetType === "story") {
+      batch.set(db.collection("stories").doc(targetId), { moderationStatus: "hidden" }, { merge: true });
+    } else if (targetType === "comment" && parentTargetId) {
+      batch.delete(db.collection("posts").doc(parentTargetId).collection("comments").doc(targetId));
+    } else if (targetType === "message" && parentTargetId) {
+      batch.set(
+        db.collection("conversations").doc(parentTargetId).collection("messages").doc(targetId),
+        { deleted: true, text: "[Removed by moderation]", editedAt: now },
+        { merge: true }
+      );
+    } else if (targetType === "project") {
+      batch.set(db.collection("projects").doc(targetId), { status: "archived", updatedAt: now }, { merge: true });
+    } else if (targetType === "opportunity") {
+      batch.set(db.collection("opportunities").doc(targetId), { status: "closed", updatedAt: now }, { merge: true });
+    } else if (targetType === "community") {
+      batch.set(db.collection("communities").doc(targetId), { visibility: "private", updatedAt: now }, { merge: true });
+    }
+  } else if ((action === "suspend_user" || action === "restrict_user") && targetId) {
+    // IMPORTANT: Suspension is an account restriction, NEVER account deletion.
+    batch.set(
+      db.collection("users").doc(targetId),
+      { accountStatus: "suspended", updatedAt: now },
+      { merge: true }
+    );
+    batch.set(
+      db.collection("publicProfiles").doc(targetId),
+      { accountStatus: "suspended", discoverable: false, updatedAt: now },
+      { merge: true }
+    );
+    const restrictionRef = db.collection("accountRestrictions").doc();
+    batch.set(restrictionRef, {
+      restrictionId: restrictionRef.id,
+      userId: targetId,
+      reportId: String(reportId),
+      type: action === "suspend_user" ? "account_suspension" : "feature_restriction",
+      reason: String(moderatorNote || report.reason || "Community Guidelines violation").slice(0, 500),
+      status: "active",
+      issuedBy: moderatorUid,
+      createdAt: now,
+    });
+  }
+
+  const actionRef = db.collection("moderationActions").doc();
+  batch.set(actionRef, {
+    actionId: actionRef.id,
+    reportId: String(reportId),
+    moderatorUid,
+    targetType,
+    targetId,
+    action: String(action || "none"),
+    status,
+    note: String(moderatorNote || "").slice(0, 500),
+    createdAt: now,
+  });
+
+  batch.set(db.collection("auditLogs").doc(), {
+    action: "report_moderated",
+    actorUid: moderatorUid,
+    reportId: String(reportId),
+    targetType,
+    targetId,
+    status,
+    moderationAction: String(action || "none"),
+    createdAt: now,
+  });
+
+  await batch.commit();
+  return { ok: true, reportId: String(reportId), actionId: actionRef.id, status };
+}
+
+async function submitModerationAppealHandler({
+  db,
+  FieldValue,
+  appellantUid,
+  restrictionId = "",
+  actionId = "",
+  targetType = "account",
+  targetId = "",
+  reason,
+}) {
+  if (!appellantUid) {
+    throw buildAppError("unauthenticated", APP_ERROR_CODES.AUTH_REQUIRED, "Sign in required.");
+  }
+  const cleanReason = String(reason || "").trim().slice(0, 1500);
+  if (cleanReason.length < 10) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "Appeal explanation must be at least 10 characters.");
+  }
+  const appealRef = db.collection("moderationAppeals").doc();
+  const now = FieldValue.serverTimestamp();
+  await appealRef.set({
+    appellantUid,
+    restrictionId: String(restrictionId || "").trim().slice(0, 128),
+    actionId: String(actionId || "").trim().slice(0, 128),
+    targetType: String(targetType || "account").trim().slice(0, 40),
+    targetId: String(targetId || appellantUid).trim().slice(0, 128),
+    reason: cleanReason,
+    status: "open",
+    createdAt: now,
+  });
+  return { ok: true, appealId: appealRef.id, status: "open" };
+}
+
+async function resolveModerationAppealHandler({
+  db,
+  FieldValue,
+  moderatorUid,
+  isModeratorClaim = false,
+  appealId,
+  decision,
+  reviewerNote = "",
+}) {
+  if (!moderatorUid || !isModeratorClaim) {
+    throw buildAppError("permission-denied", APP_ERROR_CODES.FORBIDDEN, "Moderator or administrator privileges required.");
+  }
+  if (!appealId || !["upheld", "overturned", "reviewing"].includes(decision)) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, "Valid appealId and decision required.");
+  }
+  const appealRef = db.collection("moderationAppeals").doc(String(appealId));
+  const appealSnap = await appealRef.get();
+  if (!appealSnap.exists) {
+    throw buildAppError("not-found", APP_ERROR_CODES.NOT_FOUND, "Moderation appeal not found.");
+  }
+  const appeal = appealSnap.data() || {};
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+
+  batch.update(appealRef, {
+    status: decision,
+    reviewerNote: String(reviewerNote || "").slice(0, 1000),
+    resolvedBy: moderatorUid,
+    resolvedAt: now,
+  });
+
+  if (decision === "overturned" && appeal.appellantUid) {
+    batch.set(
+      db.collection("users").doc(appeal.appellantUid),
+      { accountStatus: "active", updatedAt: now },
+      { merge: true }
+    );
+    batch.set(
+      db.collection("publicProfiles").doc(appeal.appellantUid),
+      { accountStatus: "active", discoverable: true, updatedAt: now },
+      { merge: true }
+    );
+    if (appeal.restrictionId) {
+      batch.set(
+        db.collection("accountRestrictions").doc(appeal.restrictionId),
+        { status: "lifted", liftedBy: moderatorUid, liftedAt: now },
+        { merge: true }
+      );
+    }
+  }
+
+  batch.set(db.collection("auditLogs").doc(), {
+    action: "moderation_appeal_resolved",
+    actorUid: moderatorUid,
+    appealId: String(appealId),
+    appellantUid: String(appeal.appellantUid || ""),
+    decision,
+    createdAt: now,
+  });
+
+  await batch.commit();
+  return { ok: true, appealId: String(appealId), decision };
+}
+
+/**
+ * Privacy-safe operational metric recorder: explicitly rejects/strips message bodies, emails,
+ * phone numbers, or arbitrary user content before writing counters/codes to `_operationalMetrics`.
+ */
+async function recordOperationalMetricHandler({
+  db,
+  FieldValue,
+  actorUid = "",
+  eventCategory,
+  errorCode = "",
+  severity = "info",
+  count = 1,
+  appVersion = "",
+}) {
+  const allowedCategories = [
+    "crash_recovery",
+    "anr_warning",
+    "message_send_failure",
+    "media_upload_failure",
+    "push_delivery_failure",
+    "auth_throttled",
+    "ai_quota_reached",
+    "firestore_permission_denied",
+  ];
+  if (!allowedCategories.includes(eventCategory)) {
+    throw buildAppError("invalid-argument", APP_ERROR_CODES.VALIDATION_FAILED, `Unsupported eventCategory '${eventCategory}'.`);
+  }
+  const safeSeverity = ["info", "warn", "error"].includes(severity) ? severity : "info";
+  const safeCount = Math.max(1, Math.min(1000, Number(count) || 1));
+  const safeErrorCode = String(errorCode || "")
+    .replace(/[^a-zA-Z0-9_.\-]/g, "_")
+    .slice(0, 64);
+  const safeAppVersion = String(appVersion || "")
+    .replace(/[^a-zA-Z0-9_.\-]/g, "")
+    .slice(0, 32);
+
+  const metricRef = db.collection("_operationalMetrics").doc();
+  await metricRef.set({
+    metricId: metricRef.id,
+    actorUidHash: actorUid ? crypto.createHash("sha256").update(String(actorUid)).digest("hex").slice(0, 16) : "",
+    eventCategory,
+    errorCode: safeErrorCode,
+    severity: safeSeverity,
+    count: safeCount,
+    appVersion: safeAppVersion,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return { ok: true, metricId: metricRef.id };
+}
+
 module.exports = {
   APPROVED_ROLES,
   OFFICIAL_PUBLISHER_ROLES,
   EMAIL_AUTO_VERIFY_ROLES,
+  CAREER_OPPORTUNITY_TYPES,
+  ALUMNI_OUTREACH_DAILY_CAP,
+  ABUSE_RATE_LIMITS,
+  MODERATION_TARGET_TYPES,
   APP_ERROR_CODES,
   MEDIA_SCOPE_POLICIES,
   REPUTATION_EVENT_TYPES,
@@ -2984,4 +3775,16 @@ module.exports = {
   verifyInstitutionalEmailHandler,
   institutionAdminReviewMemberHandler,
   submitAnonymousQuestionHandler,
+  validateApplicationStatusTransition,
+  notifyApplicationStatusChangeHandler,
+  sendAlumniNetworkingRequestHandler,
+  reviewProjectApplicationHandler,
+  classifyReportPriority,
+  enforceActionRateLimitHandler,
+  detectFraudSignalsHandler,
+  submitModerationReportHandler,
+  moderatorResolveReportHandler,
+  submitModerationAppealHandler,
+  resolveModerationAppealHandler,
+  recordOperationalMetricHandler,
 };

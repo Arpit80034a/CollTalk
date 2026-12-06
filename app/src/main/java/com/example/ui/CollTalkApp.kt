@@ -75,6 +75,7 @@ sealed interface ActiveOverlay {
     data object UniversalSearch : ActiveOverlay
     data object ContactsAndDiscovery : ActiveOverlay
     data object AccountSecurity : ActiveOverlay
+    data object SafetyModeration : ActiveOverlay
     data object Notifications : ActiveOverlay
     data object AppearanceSettings : ActiveOverlay
     data object EditProfile : ActiveOverlay
@@ -172,7 +173,28 @@ fun CollTalkRoot(
             key = "ai_${user.uid}",
             factory = viewModelFactory {
                 initializer {
-                    AiAssistantViewModel(AiAssistantRepository())
+                    val app = checkNotNull(this[APPLICATION_KEY])
+                    AiAssistantViewModel(
+                        repository = AiAssistantRepository(),
+                        appContext = app.applicationContext,
+                        userId = user.uid,
+                    )
+                }
+            }
+        )
+
+        val safetyViewModel: com.example.ui.viewmodel.SafetyModerationViewModel = viewModel(
+            key = "safety_${user.uid}",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY])
+                    val db = FirebaseFirestore.getInstance(
+                        app.getString(R.string.firestore_database_id)
+                    )
+                    com.example.ui.viewmodel.SafetyModerationViewModel(
+                        repository = com.example.data.repository.SafetyModerationRepository(db),
+                        currentUid = user.uid,
+                    )
                 }
             }
         )
@@ -252,7 +274,8 @@ fun CollTalkRoot(
                             collTalkViewModel.setThemeMode(mode.storageKey)
                         },
                         collTalkViewModel = collTalkViewModel,
-                        aiViewModel = aiViewModel
+                        aiViewModel = aiViewModel,
+                        safetyViewModel = safetyViewModel
                     )
                 }
             }
@@ -270,7 +293,8 @@ private fun CollTalkMainShell(
     onChatDeepLinkConsumed: () -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
     collTalkViewModel: CollTalkViewModel,
-    aiViewModel: AiAssistantViewModel
+    aiViewModel: AiAssistantViewModel,
+    safetyViewModel: com.example.ui.viewmodel.SafetyModerationViewModel
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -658,18 +682,97 @@ private fun CollTalkMainShell(
                                 initialOpportunity = overlay.opportunity,
                                 initialProject = overlay.project,
                                 onBack = { activeOverlay = ActiveOverlay.None },
-                                onApplyOpportunity = { opp, note -> collTalkViewModel.applyToOpportunity(opp, note) },
-                                onToggleSave = { id, title, subtitle, category ->
-                                    collTalkViewModel.toggleSaved(id, title, subtitle, category)
+                                onSwitchModule = { nextMod ->
+                                    activeOverlay = ActiveOverlay.CareerModule(module = nextMod)
                                 },
-                                onApplyProject = { proj, role, pitch ->
-                                    collTalkViewModel.applyToProject(proj, role, pitch)
+                                onPublishOpportunity = { title, org, type, desc, elig, progs, skills, loc, mode, deadline, dur, comp, method, url ->
+                                    collTalkViewModel.publishOpportunity(
+                                        title, org, type, desc, elig, progs, skills, loc, mode, deadline, dur, comp, method, url,
+                                    )
                                 },
-                                onRequestMentorship = { mentor, obj ->
-                                    collTalkViewModel.requestMentorship(mentor, obj)
+                                onSubmitOpportunityApplication = { opp, note, portfolio, resumeUri, asDraft, existing ->
+                                    collTalkViewModel.submitCareerOpportunityApplication(
+                                        context, opp, note, portfolio, resumeUri, asDraft, existing,
+                                    )
                                 },
-                                onSubmitSponsorship = { sponsor, eventName, details ->
-                                    collTalkViewModel.submitSponsorshipProposal(sponsor, eventName, details)
+                                onUpdateApplicationStatus = { oppId, app, nextStatus, reviewNote, isReviewer ->
+                                    collTalkViewModel.updateCareerApplicationStatus(oppId, app, nextStatus, reviewNote, isReviewer)
+                                },
+                                onLoadOpportunityApplicants = { collTalkViewModel.loadOpportunityApplicants(it) },
+                                onPublishPlacementDrive = { title, role, comp, desc, web, ind, elig, pkg, sched, dl ->
+                                    collTalkViewModel.publishPlacementDrive(title, role, comp, desc, web, ind, elig, pkg, sched, dl)
+                                },
+                                onRegisterForDrive = { drive, cgpa, note, resumeUri ->
+                                    collTalkViewModel.registerForPlacementDrive(context, drive, cgpa, note, resumeUri)
+                                },
+                                onLoadDriveApplicants = { collTalkViewModel.loadPlacementDriveApplicants(it) },
+                                onReviewDriveApplicant = { driveId, app, nextStatus, slot, loc, note ->
+                                    collTalkViewModel.reviewPlacementDriveApplicant(driveId, app, nextStatus, slot, loc, note)
+                                },
+                                onSendAlumniNetworkingRequest = { alumni, topic, note ->
+                                    collTalkViewModel.sendAlumniNetworkingRequest(alumni, topic, note)
+                                },
+                                onRespondAlumniNetworkingRequest = { reqId, decision, note ->
+                                    collTalkViewModel.respondAlumniNetworkingRequest(reqId, decision, note)
+                                },
+                                onSendMentorshipRequest = { mentor, topic, msg, slot ->
+                                    collTalkViewModel.sendCareerMentorshipRequest(mentor, topic, msg, slot)
+                                },
+                                onRespondMentorshipRequest = { reqId, decision, note ->
+                                    collTalkViewModel.respondCareerMentorshipRequest(reqId, decision, note)
+                                },
+                                onScheduleMentorshipSession = { req, timeMs, notes, link ->
+                                    collTalkViewModel.scheduleCareerMentorshipSession(req, timeMs, notes, link)
+                                },
+                                onUpdateMentorshipSession = { sessId, status, notes, res ->
+                                    collTalkViewModel.updateCareerMentorshipSession(sessId, status, notes, res)
+                                },
+                                onCreateProject = { title, cat, desc, obj, skills, roles, dur, repo, policy, mediaUri ->
+                                    collTalkViewModel.createCareerProject(
+                                        context, title, cat, desc, obj, skills, roles, dur, repo, policy, mediaUri,
+                                    )
+                                },
+                                onApplyToProject = { projId, role, pitch, portfolio ->
+                                    collTalkViewModel.applyToCareerProject(projId, role, pitch, portfolio)
+                                },
+                                onReviewProjectApplication = { proj, app, accept, note ->
+                                    collTalkViewModel.reviewCareerProjectApplication(proj, app, accept, note)
+                                },
+                                onLoadProjectWorkspace = { collTalkViewModel.loadCareerProjectWorkspace(it) },
+                                onAddProjectMilestone = { projId, title, desc, due ->
+                                    collTalkViewModel.addCareerProjectMilestone(projId, title, desc, due)
+                                },
+                                onToggleProjectMilestone = { projId, ms ->
+                                    collTalkViewModel.toggleCareerProjectMilestone(projId, ms)
+                                },
+                                onAddProjectResource = { projId, title, desc, url, fileUri ->
+                                    collTalkViewModel.addCareerProjectResource(context, projId, title, desc, url, fileUri)
+                                },
+                                onPublishProjectUpdate = { projId, headline, body ->
+                                    collTalkViewModel.publishCareerProjectUpdate(projId, headline, body)
+                                },
+                                onSubmitClubProposal = { sponsor, clubId, clubName, eventTitle, summary, tier, audience, budget ->
+                                    collTalkViewModel.submitClubSponsorshipProposal(
+                                        sponsor, clubId, clubName, eventTitle, summary, tier, audience, budget,
+                                    )
+                                },
+                                onUpdateProposalStatus = { propId, nextStatus, note ->
+                                    collTalkViewModel.updateSponsorshipProposalStatus(propId, nextStatus, note)
+                                },
+                                onToggleSaveCareer = { id, targetType, title, subtitle ->
+                                    collTalkViewModel.toggleSavedCareerItem(id, targetType, title, subtitle)
+                                },
+                                onOpenPeerProfile = { targetUid ->
+                                    activeOverlay = ActiveOverlay.OtherUserProfile(targetUid)
+                                },
+                                onStartChatWithUser = { targetUid ->
+                                    val peer = uiState.verifiedAlumniProfiles.firstOrNull { it.uid == targetUid }
+                                        ?: uiState.availableMentorProfiles.firstOrNull { it.uid == targetUid }
+                                        ?: uiState.discoverableUsers.firstOrNull { it.uid == targetUid }
+                                        ?: PublicProfileDoc(uid = targetUid, displayName = "CollTalk Member")
+                                    collTalkViewModel.startDirectChatWithUser(peer) { convId ->
+                                        openConversation(convId, isExpanded)
+                                    }
                                 },
                                 onOpenChatById = { openConversation(it, isExpanded) },
                                 onShareToChat = { title, subtitle, type, refId ->
@@ -681,18 +784,33 @@ private fun CollTalkMainShell(
                                             attachmentType = type,
                                             attachmentTitle = title,
                                             attachmentSubtitle = subtitle,
-                                            attachmentRefId = refId
+                                            attachmentRefId = refId,
                                         )
                                         openConversation(targetConvId, isExpanded)
                                     }
-                                }
+                                },
                             )
                         }
 
                         ActiveOverlay.AiAssistant -> {
+                            val groundingSnapshot = remember(
+                                uiState.profile,
+                                uiState.opportunities,
+                                uiState.projects,
+                                uiState.communities,
+                                uiState.officialNotices
+                            ) {
+                                AiGroundingSnapshot(
+                                    profile = uiState.profile,
+                                    opportunities = uiState.opportunities,
+                                    projects = uiState.projects,
+                                    communities = uiState.communities,
+                                    officialNotices = uiState.officialNotices,
+                                )
+                            }
                             AiAssistantScreen(
                                 viewModel = aiViewModel,
-                                studentContextSummary = studentContextSummary,
+                                groundingSnapshot = groundingSnapshot,
                                 onBack = { activeOverlay = ActiveOverlay.None }
                             )
                         }
@@ -777,6 +895,7 @@ private fun CollTalkMainShell(
                                 onSavePrivacy = { discoverable, phoneDisc, dmPolicy ->
                                     collTalkViewModel.updatePrivacyPreferences(discoverable, phoneDisc, dmPolicy)
                                 },
+                                onOpenSafetyModeration = { activeOverlay = ActiveOverlay.SafetyModeration },
                                 onSignOut = {
                                     scope.launch {
                                         collTalkViewModel.clearLocalSessionCacheOnLogout()
@@ -789,6 +908,15 @@ private fun CollTalkMainShell(
                                         signOutUser(credentialManager = credentialManager, scope = scope)
                                     }
                                 }
+                            )
+                        }
+
+                        ActiveOverlay.SafetyModeration -> {
+                            SafetyModerationScreen(
+                                viewModel = safetyViewModel,
+                                currentInstitutionId = uiState.profile.verifiedInstitutionId.ifBlank { uiState.profile.institutionId },
+                                blockedCount = uiState.blockedUserIds.size,
+                                onBack = { activeOverlay = ActiveOverlay.None }
                             )
                         }
 
@@ -1275,11 +1403,11 @@ private fun CollTalkMainShell(
                                             )
                                         },
                                         onToggleSaveOpportunity = { opp ->
-                                            collTalkViewModel.toggleSaved(
+                                            collTalkViewModel.toggleSavedCareerItem(
                                                 targetId = opp.id,
+                                                targetType = "opportunity",
                                                 title = opp.title,
                                                 subtitle = opp.organization,
-                                                category = "Opportunity"
                                             )
                                         }
                                     )
@@ -1296,6 +1424,7 @@ private fun CollTalkMainShell(
                                         onOpenPrivacySettings = { activeOverlay = ActiveOverlay.PrivacySettings },
                                         onOpenAppearance = { activeOverlay = ActiveOverlay.AppearanceSettings },
                                         onOpenAccountSecurity = { activeOverlay = ActiveOverlay.AccountSecurity },
+                                        onOpenSafetyModeration = { activeOverlay = ActiveOverlay.SafetyModeration },
                                         onOpenContactsDiscovery = { activeOverlay = ActiveOverlay.ContactsAndDiscovery },
                                         onOpenDiagnostics = if (FeatureFlags.diagnosticsEnabled) {
                                             { activeOverlay = ActiveOverlay.DevDiagnostics }

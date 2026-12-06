@@ -113,10 +113,10 @@ Status tags: `Implemented` | `Partial` | `Backend-Only (Undeployed)` | `Not Star
 ### 3.7 Career Hub & Collaboration (`FR-CAREER`)
 | ID | Requirement | Priority | Baseline Status |
 |---|---|---|---|
-| **FR-CAREER-001** | Browse and apply to real `opportunities/{id}` and `placementDrives/{id}` (`applications/{appId}`) with real status tracking (`submitted`, `reviewing`, `shortlisted`, `accepted`, `rejected`). | P1 | `Partial` (Rules exist; Android reads `DemoDataAdapter`) |
-| **FR-CAREER-002** | Create real collaborative `projects/{id}`, manage `members/{uid}`, `applications/{appId}`, and `milestones/{milestoneId}`. | P1 | `Partial` (Rules & project apply exist; creation/management reads `DemoDataAdapter`) |
-| **FR-CAREER-003** | Discover alumni/mentors and submit/respond to `mentorshipRequests/{id}` and `mentorshipSessions/{id}`. | P2 | `Partial` (Rules exist; Android reads `DemoDataAdapter`) |
-| **FR-CAREER-004** | Submit and track `sponsorshipProposals/{id}` linked to real `organizations/{id}` and `sponsors/{id}`. | P2 | `Partial` (Rules exist; Android reads `DemoDataAdapter`) |
+| **FR-CAREER-001** | Browse, filter, recommend (honest eligibility check), save, and apply (internal `Draft -> Submitted -> Under Review -> Shortlisted / Rejected / Accepted / Withdrawn` with private resume upload or external HTTPS source URL) across all 9 canonical `opportunities/{id}` types and institution-scoped `placementDrives/{id}` (`applications/{appId}`). | P1 | `Implemented & Emulator Verified` (Blaze Functions/Storage deploy & physical-device testing pending) |
+| **FR-CAREER-002** | Create real collaborative `projects/{id}` with linked Phase 3 `conversations/{id}` team chat, review `applications/{appId}` atomically granting `members/{uid}` + group chat membership, and collaborate on `milestones`, private `resources`, and `updates`. | P1 | `Implemented & Emulator Verified` (Blaze Functions/Storage deploy & physical-device testing pending) |
+| **FR-CAREER-003** | Discover verified alumni & available mentors, send anti-bulk-messaging-capped `alumniNetworkingRequests/{id}` (5/24h), and complete participant-approved `mentorshipRequests/{id}` & `mentorshipSessions/{id}` with completion & follow-up resources. | P2 | `Implemented & Emulator Verified` (Blaze Functions/Storage deploy & physical-device testing pending) |
+| **FR-CAREER-004** | Browse verified `sponsors/{id}`, submit authorized club `sponsorshipProposals/{id}`, review partnership status (`submitted -> reviewing -> approved -> partnered`), and communicate via Phase 3 messaging with zero in-app payment processing. | P2 | `Implemented & Emulator Verified` (Blaze Functions/Storage deploy & physical-device testing pending) |
 
 ### 3.8 Notifications, Moderation & AI (`FR-OPS`)
 | ID | Requirement | Priority | Baseline Status |

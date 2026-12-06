@@ -44,6 +44,7 @@ fun AccountSecurityScreen(
     onCheckUsername: (String) -> Unit,
     onChangeUsername: (String, (Boolean, String) -> Unit) -> Unit,
     onSavePrivacy: (Boolean, Boolean, String) -> Unit,
+    onOpenSafetyModeration: () -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit
 ) {
@@ -92,6 +93,9 @@ fun AccountSecurityScreen(
 
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deleteReauthPassword by remember { mutableStateOf("") }
+    var deleteConfirmPhrase by remember { mutableStateOf("") }
+    var deleteOtpSession by remember { mutableStateOf<PhoneOtpSession?>(null) }
+    var deleteOtpCode by remember { mutableStateOf("") }
 
     fun refreshProviders() {
         scope.launch {
@@ -388,8 +392,31 @@ fun AccountSecurityScreen(
                 }
             }
 
-            // 5. Session & Account Deletion
+            // 5. Transport Security, Safety & Legal
+            SecuritySectionCard(title = "Encryption, Safety & Moderation") {
+                Text(
+                    text = "Transport & Storage Protection: All data is encrypted in transit (HTTPS/TLS) and protected by server-side Firestore and Storage access controls. Messages are not end-to-end encrypted (E2EE) in this release.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.textSecondary
+                )
+                OutlinedButton(
+                    onClick = onOpenSafetyModeration,
+                    modifier = Modifier.fillMaxWidth().testTag("security_open_safety_center_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Safety, Moderation, Appeals & Legal Docs")
+                }
+            }
+
+            // 6. Session & Permanent Account Deletion
             SecuritySectionCard(title = "Session & Account Control") {
+                Text(
+                    text = "Account suspension (reversible moderation restriction) is distinct from permanent account deletion. You can also submit a web deletion request at /legal/account-deletion.html.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.textSecondary
+                )
                 OutlinedButton(
                     onClick = onSignOut,
                     modifier = Modifier.fillMaxWidth().testTag("security_sign_out_button"),
@@ -401,7 +428,13 @@ fun AccountSecurityScreen(
                 }
 
                 Button(
-                    onClick = { showDeleteDialog = true },
+                    onClick = {
+                        deleteReauthPassword = ""
+                        deleteConfirmPhrase = ""
+                        deleteOtpSession = null
+                        deleteOtpCode = ""
+                        showDeleteDialog = true
+                    },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
@@ -710,15 +743,17 @@ fun AccountSecurityScreen(
         )
     }
 
-    // Reauthenticated Permanent Account Deletion Dialog
+    // Reauthenticated Permanent Account Deletion Dialog (Email/Password, Google, or Phone OTP + DELETE confirmation)
     if (showDeleteDialog) {
+        val phoneOnlyAccount = providers.hasPhone && !providers.hasEmailPassword && !providers.hasGoogle
+        val typedConfirmed = deleteConfirmPhrase.trim().equals("DELETE", ignoreCase = false)
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Delete CollTalk Account?") },
+            title = { Text("Delete CollTalk Account Permanently?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "This permanently removes your profile, @username reservation, device tokens, phone discovery index, and personal data. Reauthentication is required.",
+                        "This permanently deletes your Firebase Auth account, public/private profile, @username reservation, device tokens, phone discovery index, portfolio items, and uploaded files. Shared conversation history is retained per Data Retention Policy with your membership removed. Reauthentication is required.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     if (providers.hasEmailPassword) {
@@ -728,13 +763,73 @@ fun AccountSecurityScreen(
                             label = { Text("Confirm Password") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("delete_reauth_password_input")
+                        )
+                    } else if (phoneOnlyAccount) {
+                        val phoneStr = providers.phoneNumber.orEmpty()
+                        if (deleteOtpSession == null) {
+                            OutlinedButton(
+                                enabled = !busy && phoneStr.isNotBlank(),
+                                onClick = {
+                                    val host = activity ?: return@OutlinedButton
+                                    busy = true
+                                    AuthRepository.requestPhoneOtp(
+                                        activity = host,
+                                        e164Phone = phoneStr,
+                                        onCodeSent = { session ->
+                                            busy = false
+                                            deleteOtpSession = session
+                                        },
+                                        onAutoVerified = {
+                                            busy = false
+                                            statusBanner = "Phone verified for deletion."
+                                        },
+                                        onFailed = { msg ->
+                                            busy = false
+                                            errorBanner = msg
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Send Verification OTP to $phoneStr")
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = deleteOtpCode,
+                                onValueChange = { deleteOtpCode = it.filter(Char::isDigit).take(6) },
+                                label = { Text("Enter 6-digit SMS OTP") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("delete_reauth_otp_input")
+                            )
+                        }
+                    } else if (providers.hasGoogle) {
+                        Text(
+                            "Tap below to verify your Google account before permanent deletion.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.textSecondary
                         )
                     }
+
+                    OutlinedTextField(
+                        value = deleteConfirmPhrase,
+                        onValueChange = { deleteConfirmPhrase = it.take(12) },
+                        label = { Text("Type DELETE to confirm") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("delete_confirm_phrase_input")
+                    )
                 }
             },
             confirmButton = {
+                val canProceed = !busy && typedConfirmed && (
+                    (providers.hasEmailPassword && deleteReauthPassword.isNotBlank()) ||
+                        providers.hasGoogle ||
+                        (phoneOnlyAccount && deleteOtpSession != null && deleteOtpCode.length == 6) ||
+                        (!providers.hasEmailPassword && !providers.hasGoogle && !phoneOnlyAccount)
+                    )
                 Button(
+                    enabled = canProceed,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         busy = true
@@ -744,7 +839,9 @@ fun AccountSecurityScreen(
                                     AuthRepository.reauthenticateWithEmail(providers.email.orEmpty(), deleteReauthPassword)
                                 providers.hasGoogle ->
                                     AuthRepository.reauthenticateWithGoogle(context, credentialManager)
-                                else -> Result.success(Unit)
+                                phoneOnlyAccount && deleteOtpSession != null ->
+                                    AuthRepository.reauthenticateWithPhoneCode(deleteOtpSession!!.verificationId, deleteOtpCode)
+                                else -> Result.failure(IllegalStateException("Fresh reauthentication is required before deleting your account."))
                             }
                             busy = false
                             reauthResult.onSuccess {
@@ -754,7 +851,8 @@ fun AccountSecurityScreen(
                                 errorBanner = err.message
                             }
                         }
-                    }
+                    },
+                    modifier = Modifier.testTag("confirm_reauth_delete_button")
                 ) { Text("Reauthenticate & Delete") }
             },
             dismissButton = {

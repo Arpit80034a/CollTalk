@@ -19,29 +19,30 @@
   <main class="container">
     <p><a href="index.html">&larr; Back to Legal Hub</a></p>
     <h1>CollTalk Child Safety Standards</h1>
-    <p>Published in alignment with Google Play Child Safety Standards for social and communication applications.</p>
+    <p>Effective Date: 2026-12-06 &middot; Published in alignment with Google Play Child Safety Standards for social and communication applications.</p>
 
     <div class="alert">
       <strong>Zero-Tolerance Policy:</strong> CollTalk strictly prohibits Child Sexual Abuse Material (CSAM) and Child Sexual Exploitation and Abuse (CSAE) in any form across messages, posts, stories, profiles, media attachments, or external links.
     </div>
 
     <h2>1. Strict 18+ Audience Restriction</h2>
-    <p>CollTalk is designed exclusively for higher-education students, faculty, alumni, and researchers aged <strong>18 and older</strong>. Onboarding requires explicit 18+ age confirmation, backend security rules reject underage role registrations, and minor-facing features ("School Bridge") remain disabled in production releases.</p>
+    <p>CollTalk is designed exclusively for higher-education students, faculty, alumni, and researchers aged <strong>18 and older</strong>. Onboarding requires explicit 18+ age confirmation, backend Firestore security rules reject underage role registrations (including <code>School Student</code>), and the planned "School Bridge" module remains permanently disabled across builds (<code>FeatureFlags.schoolBridgeEnabled = false</code>) until dedicated minor-safety compliance and parental consent controls are independently audited.</p>
 
-    <h2>2. In-App Reporting &amp; Rapid Moderation</h2>
+    <h2>2. In-App Reporting &amp; Rapid Human Moderation</h2>
     <ul>
-      <li>Users can report any account, post, comment, or message directly inside the CollTalk Android app.</li>
-      <li>Users can also report urgent child safety concerns immediately via email to our designated Child Safety Point of Contact: <strong>[CHILD_SAFETY_EMAIL]</strong>.</li>
-      <li>Upon receiving a credible CSAM/CSAE report, moderators immediately disable the offending account, quarantine/remove the offending content, and preserve evidence as legally required.</li>
+      <li>Users can report any account, message, post, comment, story, project, opportunity, or community directly inside the CollTalk Android app.</li>
+      <li>Child-safety reports are automatically tagged as <strong>Critical</strong> priority for immediate human moderator response (&lt; 1 hour target).</li>
+      <li>Users can also report urgent child safety concerns immediately via email to our designated Child Safety Point of Contact: <strong>arpitsuman17@gmail.com</strong>.</li>
+      <li>Upon receiving a credible CSAM/CSAE report, human moderators immediately suspend the offending account, quarantine/remove offending content, and preserve evidence as legally required.</li>
     </ul>
 
     <h2>3. External Reporting &amp; Law Enforcement Cooperation</h2>
     <p>CollTalk complies with all applicable child safety laws and reports confirmed CSAM/CSAE incidents to the National Center for Missing &amp; Exploited Children (NCMEC) and relevant regional law enforcement authorities.</p>
 
     <h2>4. Child Safety Point of Contact</h2>
-    <p>Designated Safety Contact: <strong>[CHILD_SAFETY_OFFICER_NAME]</strong><br>
-       Email: <strong>[CHILD_SAFETY_EMAIL]</strong><br>
-       Organization: <strong>[LEGAL_ENTITY_NAME]</strong></p>
+    <p>Designated Safety Contact: <strong>CollTalk Trust &amp; Safety Officer</strong><br>
+       Email: <strong>arpitsuman17@gmail.com</strong><br>
+       Operator: <strong>CollTalk</strong></p>
   </main>
 </body>
 </html>

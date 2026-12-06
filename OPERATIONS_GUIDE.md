@@ -75,4 +75,14 @@ CollTalk intentionally ships with **zero fake seeded official notices, clubs, ev
 2. **Investigation (15–60 min):**
    - Inspect `auditLogs`, `_deletionJobs`, and Cloud Functions error traces (redacting all PII).
 3. **Remediation & Postmortem:**
-   - Add a regression test to `firestore.test.js`, `storage.test.js`, or `functions.test.js`, verify 100% pass in CI, deploy fix, and document root cause in `CHANGELOG.md`.
+   - Add a regression test to `firestore.test.js`, `storage.test.js`, `phase8.security.test.js`, or `functions.test.js`, verify 100% pass in CI, deploy fix, and document root cause in `CHANGELOG.md`.
+
+---
+
+## 6. Phase 8 Production Telemetry, Hosting & App Check Verification
+
+- **Client Privacy-Safe Telemetry (`ReliabilityMonitor.kt` + `FirestoreErrorHandler.kt`):** Tracks crash class names, failed message sends, failed media uploads, push failures, permission-denied counts, and ANR warnings without logging emails, phone numbers, or private message bodies.
+- **Backend Operational Metrics (`_operationalMetrics`):** Strictly admin-read, backend-written via `reportOperationalHealthEvent` with SHA-256 truncated actor hash and sanitized error codes.
+- **App Check Release Separation:** `firebase-appcheck-debug` is scoped to `debugImplementation` and `AppCheckHelper.kt` is split into `app/src/debug/` (debug token + `DebugAppCheckProviderFactory`) and `app/src/release/` (`RecaptchaAppCheckProviderFactory` only, zero debug references).
+- **Legal Documentation Hosting:** Deploy static legal & account-deletion pages (`public/legal/`) with `firebase deploy --only hosting` using the `hosting` config in `firebase.json`.
+

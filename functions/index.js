@@ -45,6 +45,15 @@ const {
   verifyInstitutionalEmailHandler,
   institutionAdminReviewMemberHandler,
   submitAnonymousQuestionHandler,
+  notifyApplicationStatusChangeHandler,
+  sendAlumniNetworkingRequestHandler,
+  reviewProjectApplicationHandler,
+  enforceActionRateLimitHandler,
+  submitModerationReportHandler,
+  moderatorResolveReportHandler,
+  submitModerationAppealHandler,
+  resolveModerationAppealHandler,
+  recordOperationalMetricHandler,
 } = require("./handlers");
 
 admin.initializeApp();
@@ -1075,63 +1084,25 @@ exports.adminPublishOfficialContent = onCall(
 exports.moderatorResolveReport = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    if (!request.auth || (request.auth.token.moderator !== true && request.auth.token.admin !== true)) {
-      throw new HttpsError("permission-denied", "Moderator or administrator privileges required.");
-    }
+    const isMod = Boolean(
+      request.auth &&
+      (request.auth.token.moderator === true || request.auth.token.admin === true)
+    );
     const { reportId, status, moderatorNote, action } = request.data || {};
-    if (!reportId || !["reviewing", "resolved", "dismissed"].includes(status)) {
-      throw new HttpsError("invalid-argument", "Valid reportId and status required.");
-    }
-
-    const reportRef = db.collection("reports").doc(String(reportId));
-    const reportSnap = await reportRef.get();
-    if (!reportSnap.exists) {
-      throw new HttpsError("not-found", "Report not found.");
-    }
-    const report = reportSnap.data();
-    const now = FieldValue.serverTimestamp();
-
-    const batch = db.batch();
-    batch.update(reportRef, {
-      status,
-      moderatorNote: String(moderatorNote || "").slice(0, 500),
-      resolvedBy: request.auth.uid,
-      resolvedAt: now,
-    });
-
-    if (action === "hide_content" && report.targetType === "post" && report.targetId) {
-      batch.update(db.collection("posts").doc(report.targetId), {
-        moderationStatus: "hidden",
-        updatedAt: now,
+    try {
+      return await moderatorResolveReportHandler({
+        db,
+        FieldValue,
+        moderatorUid: request.auth?.uid || "",
+        isModeratorClaim: isMod,
+        reportId,
+        status,
+        moderatorNote: moderatorNote || "",
+        action: action || "none",
       });
-    } else if (action === "hide_content" && report.targetType === "story" && report.targetId) {
-      batch.update(db.collection("stories").doc(report.targetId), {
-        moderationStatus: "hidden",
-      });
-    } else if (action === "suspend_user" && report.targetType === "user" && report.targetId) {
-      batch.set(
-        db.collection("users").doc(report.targetId),
-        { accountStatus: "suspended", updatedAt: now },
-        { merge: true }
-      );
-      batch.set(
-        db.collection("publicProfiles").doc(report.targetId),
-        { accountStatus: "suspended", discoverable: false, updatedAt: now },
-        { merge: true }
-      );
+    } catch (err) {
+      throw mapToHttpsError(err);
     }
-
-    batch.set(db.collection("auditLogs").doc(), {
-      action: "report_moderated",
-      actorUid: request.auth.uid,
-      reportId: String(reportId),
-      status,
-      moderationAction: String(action || "none"),
-      createdAt: now,
-    });
-
-    await batch.commit();
-    return { ok: true, reportId: String(reportId), status };
   }
 );
 
@@ -1366,4 +1337,232 @@ exports.submitAnonymousQuestion = onCall(
     }
   }
 );
+
+// =============================================================================
+// PHASE 7 — CAREER HUB & COLLABORATION TRIGGERS & CALLABLES
+// =============================================================================
+
+exports.mirrorOpportunityAuth = onDocumentWritten(
+  { document: "opportunities/{opportunityId}", database: DATABASE_ID },
+  async (event) => {
+    const after = event.data?.after?.exists ? event.data.after.data() : null;
+    await syncStorageAuthMirrorDoc({
+      mirrorDb,
+      path: `opportunities/${event.params.opportunityId}`,
+      data: after
+        ? {
+            publisherUid: String(after.publisherUid || ""),
+            institutionId: String(after.institutionId || ""),
+            status: String(after.status || "published"),
+          }
+        : null,
+    });
+  }
+);
+
+exports.onOpportunityApplicationStatusChanged = onDocumentWritten(
+  { document: "opportunities/{opportunityId}/applications/{applicationId}", database: DATABASE_ID },
+  async (event) => {
+    const beforeStatus = event.data?.before?.exists ? String(event.data.before.data()?.status || "") : "";
+    const afterData = event.data?.after?.exists ? event.data.after.data() : null;
+    if (!afterData) return;
+    await notifyApplicationStatusChangeHandler({
+      db,
+      FieldValue,
+      opportunityId: event.params.opportunityId,
+      applicationId: event.params.applicationId,
+      beforeStatus,
+      afterData,
+    });
+  }
+);
+
+exports.sendAlumniNetworkingRequest = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const { alumniUid, topic, note } = request.data || {};
+    try {
+      return await sendAlumniNetworkingRequestHandler({
+        db,
+        FieldValue,
+        callerUid: request.auth.uid,
+        alumniUid,
+        topic: topic || "Career Advice",
+        note: note || "",
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.reviewProjectApplication = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const { projectId, applicationId, decision, reviewNote } = request.data || {};
+    try {
+      return await reviewProjectApplicationHandler({
+        db,
+        mirrorDb,
+        FieldValue,
+        actorUid: request.auth.uid,
+        projectId,
+        applicationId,
+        decision,
+        reviewNote: reviewNote || "",
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+// =============================================================================
+// PHASE 8 — ABUSE PREVENTION, MODERATION APPEALS, AI QUOTA & TELEMETRY
+// =============================================================================
+
+exports.enforceActionRateLimit = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const { actionType } = request.data || {};
+    try {
+      return await enforceActionRateLimitHandler({
+        db,
+        FieldValue,
+        actorKey: request.auth.uid,
+        actionType,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.submitModerationReport = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const { targetType, targetId, parentTargetId, institutionId, category, reason, details } =
+      request.data || {};
+    try {
+      return await submitModerationReportHandler({
+        db,
+        FieldValue,
+        reporterUid: request.auth.uid,
+        targetType,
+        targetId,
+        parentTargetId: parentTargetId || "",
+        institutionId: institutionId || "",
+        category: category || "General Safety",
+        reason,
+        details: details || "",
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.submitModerationAppeal = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const { restrictionId, actionId, targetType, targetId, reason } = request.data || {};
+    try {
+      return await submitModerationAppealHandler({
+        db,
+        FieldValue,
+        appellantUid: request.auth.uid,
+        restrictionId: restrictionId || "",
+        actionId: actionId || "",
+        targetType: targetType || "account",
+        targetId: targetId || request.auth.uid,
+        reason,
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.resolveModerationAppeal = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const isMod = Boolean(
+      request.auth &&
+      (request.auth.token.moderator === true || request.auth.token.admin === true)
+    );
+    const { appealId, decision, reviewerNote } = request.data || {};
+    try {
+      return await resolveModerationAppealHandler({
+        db,
+        FieldValue,
+        moderatorUid: request.auth?.uid || "",
+        isModeratorClaim: isMod,
+        appealId,
+        decision,
+        reviewerNote: reviewerNote || "",
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.checkAiAssistantQuota = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    try {
+      return await enforceActionRateLimitHandler({
+        db,
+        FieldValue,
+        actorKey: request.auth.uid,
+        actionType: "ai_assistant_daily",
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
+exports.reportOperationalHealthEvent = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    const { eventCategory, errorCode, severity, count, appVersion } = request.data || {};
+    try {
+      return await recordOperationalMetricHandler({
+        db,
+        FieldValue,
+        actorUid: request.auth.uid,
+        eventCategory,
+        errorCode: errorCode || "",
+        severity: severity || "info",
+        count: count || 1,
+        appVersion: appVersion || "",
+      });
+    } catch (err) {
+      throw mapToHttpsError(err);
+    }
+  }
+);
+
 

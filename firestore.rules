@@ -46,6 +46,15 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(uid())).data.get('accountStatus', 'active') == 'active';
     }
 
+    // Blocks suspended/restricted/deleted accounts from creating content or messages
+    // while permitting onboarding/bootstrap flows before users/{uid} exists.
+    function isNotSuspended() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(uid())) ||
+        get(/databases/$(database)/documents/users/$(uid())).data.get('accountStatus', 'active') == 'active'
+      );
+    }
+
     // Authoritative server-verified institution ID strictly from server-controlled users/{uid}
     // NEVER trusts potentially stale Firebase Auth ID token claims alone after revocation or reassignment!
     function verifiedInstitutionId() {
@@ -93,6 +102,55 @@ service cloud.firestore {
             'Placement Cell',
             'Faculty or Researcher'
           ]
+        )
+      );
+    }
+
+    // Authorized opportunity publishers (verified Recruiters, Placement Cells, Sponsors,
+    // Institution Representatives, Faculty/Researchers, or global admins)
+    function isAuthorizedOpportunityPublisher(instId) {
+      return isSignedIn() && (
+        isAdmin() ||
+        isOfficialPublisherFor(instId) ||
+        (
+          hasActiveAccount() &&
+          get(/databases/$(database)/documents/users/$(uid())).data.get('approvedVerificationStatus', 'Unverified') == 'Verified' &&
+          get(/databases/$(database)/documents/users/$(uid())).data.get('approvedRole', 'Unassigned') in [
+            'Recruiter',
+            'Placement Cell',
+            'Sponsor',
+            'Institution Representative',
+            'Faculty or Researcher'
+          ]
+        )
+      );
+    }
+
+    // Authorized club submitter for sponsorship proposals (verified Club Representative,
+    // approved leader of the referenced club, official publisher of institution, or admin)
+    function isAuthorizedClubSponsorshipSubmitter(clubId, instId) {
+      return isSignedIn() && (
+        isAdmin() ||
+        isOfficialPublisherFor(instId) ||
+        (
+          hasActiveAccount() &&
+          get(/databases/$(database)/documents/users/$(uid())).data.get('approvedVerificationStatus', 'Unverified') == 'Verified' &&
+          get(/databases/$(database)/documents/users/$(uid())).data.get('approvedRole', 'Unassigned') in [
+            'Club Representative',
+            'Institution Representative',
+            'Placement Cell',
+            'Faculty or Researcher'
+          ]
+        ) ||
+        (
+          clubId is string &&
+          clubId.size() >= 2 &&
+          exists(/databases/$(database)/documents/clubs/$(clubId)) &&
+          get(/databases/$(database)/documents/clubs/$(clubId)).data.get('approvalStatus', 'pending') == 'approved' &&
+          (
+            get(/databases/$(database)/documents/clubs/$(clubId)).data.get('createdBy', '') == uid() ||
+            uid() in get(/databases/$(database)/documents/clubs/$(clubId)).data.get('leaderUids', [])
+          )
         )
       );
     }
@@ -1024,7 +1082,7 @@ service cloud.firestore {
         (uid() in resource.data.memberIds) &&
         resource.data.status == 'active';
 
-      allow create: if isSignedIn() &&
+      allow create: if isNotSuspended() &&
         isValidId(conversationId) &&
         incoming().keys().hasAll([
           'conversationId', 'type', 'title', 'createdBy', 'memberIds',
@@ -1178,7 +1236,7 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get, list: if isActiveConversationMember(conversationId);
 
-        allow create: if isSignedIn() &&
+        allow create: if isNotSuspended() &&
           isValidId(messageId) &&
           canPublishInConversation(conversationId) &&
           // Enforce blocking on existing direct conversations too
@@ -1393,7 +1451,7 @@ service cloud.firestore {
         resource.data.authorId == uid()
       );
 
-      allow create: if isSignedIn() &&
+      allow create: if isNotSuspended() &&
         isValidId(postId) &&
         incoming().keys().hasAll([
           'authorId', 'caption', 'category', 'institutionId', 'visibility',
@@ -1486,7 +1544,7 @@ service cloud.firestore {
       match /comments/{commentId} {
         allow get, list: if exists(/databases/$(database)/documents/posts/$(postId)) &&
           canViewPostData(get(/databases/$(database)/documents/posts/$(postId)).data);
-        allow create: if isSignedIn() &&
+        allow create: if isNotSuspended() &&
           isValidId(commentId) &&
           exists(/databases/$(database)/documents/posts/$(postId)) &&
           get(/databases/$(database)/documents/posts/$(postId)).data.moderationStatus == 'active' &&
@@ -1548,7 +1606,7 @@ service cloud.firestore {
         resource.data.authorId == uid()
       );
 
-      allow create: if isSignedIn() &&
+      allow create: if isNotSuspended() &&
         isValidId(storyId) &&
         incoming().keys().hasAll([
           'authorId', 'visibility', 'moderationStatus', 'createdAt', 'expiresAt'
@@ -1993,21 +2051,36 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 6. CAREER HUB: PROJECTS, OPPORTUNITIES, MENTORSHIP & SPONSORS
+    // 6. CAREER HUB: PROJECTS, OPPORTUNITIES, PLACEMENTS, ALUMNI, MENTORSHIP & SPONSORS
     // =========================================================================
     match /projects/{projectId} {
+      function isProjectOwner() {
+        return isSignedIn() &&
+          exists(/databases/$(database)/documents/projects/$(projectId)) &&
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == uid();
+      }
+      function isProjectMember() {
+        return isSignedIn() && (
+          isProjectOwner() ||
+          exists(/databases/$(database)/documents/projects/$(projectId)/members/$(uid()))
+        );
+      }
+
       allow get, list: if isSignedIn();
       allow create: if isSignedIn() &&
         isValidId(projectId) &&
         incoming().keys().hasAll(['ownerId', 'title', 'category', 'createdAt']) &&
         incoming().keys().hasOnly([
-          'ownerId', 'title', 'category', 'description', 'joinPolicy',
-          'institutionId', 'repoUrl', 'skills', 'status', 'createdAt', 'updatedAt'
+          'ownerId', 'ownerName', 'title', 'category', 'description', 'objectives',
+          'joinPolicy', 'institutionId', 'institutionName', 'repoUrl', 'skills',
+          'openRoles', 'mediaPaths', 'mediaUrls', 'linkedConversationId',
+          'duration', 'stage', 'visibility', 'status', 'createdAt', 'updatedAt'
         ]) &&
         incoming().ownerId == uid() &&
         incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120 &&
         (!('joinPolicy' in incoming()) || incoming().joinPolicy in ['approval_required', 'open']) &&
         (!('skills' in incoming()) || isValidStringList10(incoming().skills, 10)) &&
+        (!('openRoles' in incoming()) || isValidStringList10(incoming().openRoles, 10)) &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
       allow update: if isSignedIn() && (existing().ownerId == uid() || isAdmin()) &&
         incoming().ownerId == existing().ownerId &&
@@ -2020,7 +2093,7 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
           isValidId(memberUid) &&
           incoming().keys().hasAll(['uid', 'role', 'joinedAt']) &&
-          incoming().keys().hasOnly(['uid', 'role', 'joinedAt']) &&
+          incoming().keys().hasOnly(['uid', 'displayName', 'role', 'assignedRoleTitle', 'joinedAt']) &&
           incoming().uid == memberUid &&
           incoming().joinedAt is timestamp && incoming().joinedAt <= request.time &&
           (
@@ -2050,7 +2123,7 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
           isValidId(applicationId) &&
           incoming().keys().hasAll(['applicantId', 'role', 'pitch', 'status', 'createdAt']) &&
-          incoming().keys().hasOnly(['applicantId', 'role', 'pitch', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['applicantId', 'applicantName', 'role', 'pitch', 'portfolioUrl', 'status', 'createdAt', 'updatedAt']) &&
           incoming().applicantId == uid() &&
           incoming().role is string && incoming().role.size() >= 1 && incoming().role.size() <= 80 &&
           incoming().pitch is string && incoming().pitch.size() >= 1 && incoming().pitch.size() <= 1000 &&
@@ -2080,17 +2153,50 @@ service cloud.firestore {
         allow delete: if isSignedIn() && (existing().applicantId == uid() || isAdmin());
       }
 
-      // Canonical Phase 1 project milestones
+      // Project milestones: owner and approved project members can collaborate; outsiders cannot write
       match /milestones/{milestoneId} {
         allow get, list: if isSignedIn();
         allow create, update, delete: if isSignedIn() && (
-          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == uid() ||
+          isProjectMember() ||
           isAdmin()
         );
       }
+
+      // Project shared resources: strictly readable & writable by approved project members and owner
+      match /resources/{resourceId} {
+        allow get, list: if isSignedIn() && (isProjectMember() || isAdmin());
+        allow create: if isSignedIn() &&
+          isValidId(resourceId) &&
+          isProjectMember() &&
+          incoming().keys().hasAll(['uploaderUid', 'title', 'createdAt']) &&
+          incoming().keys().hasOnly([
+            'uploaderUid', 'uploaderName', 'title', 'description',
+            'resourceUrl', 'storagePath', 'fileName', 'mimeType', 'createdAt'
+          ]) &&
+          incoming().uploaderUid == uid() &&
+          incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 140 &&
+          (!('resourceUrl' in incoming()) || incoming().resourceUrl == '' || incoming().resourceUrl.matches('^https://[^\\s]+$')) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        allow delete: if isSignedIn() && (existing().uploaderUid == uid() || isProjectOwner() || isAdmin());
+      }
+
+      // Project updates: readable by signed-in users, publishable strictly by approved project members and owner
+      match /updates/{updateId} {
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn() &&
+          isValidId(updateId) &&
+          isProjectMember() &&
+          incoming().keys().hasAll(['authorUid', 'headline', 'body', 'createdAt']) &&
+          incoming().keys().hasOnly(['authorUid', 'authorName', 'headline', 'body', 'milestoneRef', 'createdAt']) &&
+          incoming().authorUid == uid() &&
+          incoming().headline is string && incoming().headline.size() >= 2 && incoming().headline.size() <= 140 &&
+          incoming().body is string && incoming().body.size() >= 2 && incoming().body.size() <= 1500 &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        allow delete: if isSignedIn() && (existing().authorUid == uid() || isProjectOwner() || isAdmin());
+      }
     }
 
-    // Canonical Phase 1 campus placement drives
+    // Canonical campus placement drives (institution-scoped, protects sensitive applicant PII)
     match /placementDrives/{driveId} {
       allow get, list: if isSignedIn() && (
         resource.data.get('visibility', 'institution') == 'public' ||
@@ -2100,12 +2206,16 @@ service cloud.firestore {
       allow create: if isValidId(driveId) &&
         incoming().keys().hasAll(['institutionId', 'publisherUid', 'title', 'companyName', 'status', 'createdAt']) &&
         incoming().keys().hasOnly([
-          'institutionId', 'publisherUid', 'title', 'companyName', 'eligibility',
-          'packageRange', 'deadline', 'visibility', 'status', 'createdAt', 'updatedAt'
+          'institutionId', 'institutionName', 'publisherUid', 'publisherName',
+          'title', 'role', 'companyName', 'companyDescription', 'companyWebsite',
+          'industry', 'eligibility', 'eligibleProgrammes', 'minCgpa', 'packageRange',
+          'scheduleDate', 'interviewScheduleNote', 'selectionResultsSummary',
+          'deadline', 'visibility', 'status', 'createdAt', 'updatedAt'
         ]) &&
         isOfficialPublisherFor(incoming().institutionId) &&
         incoming().publisherUid == uid() &&
-        incoming().status in ['open', 'closed', 'completed'] &&
+        incoming().status in ['open', 'interviewing', 'closed', 'completed'] &&
+        (!('companyWebsite' in incoming()) || incoming().companyWebsite == '' || incoming().companyWebsite.matches('^https://[^\\s]+$')) &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
       allow update, delete: if isOfficialPublisherFor(existing().institutionId);
 
@@ -2124,7 +2234,10 @@ service cloud.firestore {
           isValidId(applicationId) &&
           isVerifiedMemberOf(get(/databases/$(database)/documents/placementDrives/$(driveId)).data.institutionId) &&
           incoming().keys().hasAll(['applicantId', 'status', 'createdAt']) &&
-          incoming().keys().hasOnly(['applicantId', 'resumePath', 'note', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'applicantId', 'applicantName', 'programme', 'graduationYear',
+            'cgpa', 'resumePath', 'note', 'status', 'statusHistory', 'createdAt', 'updatedAt'
+          ]) &&
           incoming().applicantId == uid() &&
           incoming().status == 'submitted' &&
           incoming().createdAt is timestamp && incoming().createdAt <= request.time;
@@ -2133,65 +2246,151 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           (
             (isOfficialPublisherFor(get(/databases/$(database)/documents/placementDrives/$(driveId)).data.institutionId) &&
-              incoming().status in ['shortlisted', 'selected', 'rejected'] &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-            (existing().applicantId == uid() && existing().status == 'submitted' &&
+              incoming().status in ['under_review', 'shortlisted', 'interview_scheduled', 'selected', 'rejected'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'reviewerUid', 'reviewNote', 'interviewSlot', 'interviewLocation', 'statusHistory', 'updatedAt'
+              ])) ||
+            (existing().applicantId == uid() && existing().status in ['submitted', 'under_review', 'shortlisted'] &&
               incoming().status == 'withdrawn' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusHistory', 'updatedAt']))
           );
       }
     }
 
     match /opportunities/{opportunityId} {
+      function isValidOpportunityType(t) {
+        return t in [
+          'internship', 'job', 'research_internship', 'research_assistantship',
+          'scholarship', 'fellowship', 'hackathon', 'competition', 'open_source'
+        ];
+      }
+
       allow get, list: if isSignedIn();
       allow create: if isValidId(opportunityId) &&
         incoming().keys().hasAll(['publisherUid', 'institutionId', 'title', 'organization', 'createdAt']) &&
         incoming().keys().hasOnly([
-          'publisherUid', 'institutionId', 'title', 'organization', 'type',
-          'location', 'skills', 'deadline', 'status', 'createdAt', 'updatedAt'
+          'publisherUid', 'publisherName', 'institutionId', 'institutionName',
+          'title', 'organization', 'type', 'description', 'eligibility',
+          'eligibleProgrammes', 'minGraduationYear', 'maxGraduationYear',
+          'skills', 'interests', 'location', 'workMode', 'deadline', 'duration',
+          'compensation', 'officialSourceUrl', 'applicationMethod',
+          'verificationStatus', 'publicationStatus', 'status', 'createdAt', 'updatedAt'
         ]) &&
-        isOfficialPublisherFor(incoming().institutionId) &&
+        isAuthorizedOpportunityPublisher(incoming().institutionId) &&
         incoming().publisherUid == uid() &&
+        (!('type' in incoming()) || isValidOpportunityType(incoming().type)) &&
+        (!('workMode' in incoming()) || incoming().workMode in ['remote', 'hybrid', 'onsite']) &&
+        (!('applicationMethod' in incoming()) || incoming().applicationMethod in ['internal', 'external']) &&
+        (
+          incoming().get('applicationMethod', 'internal') != 'external' ||
+          (incoming().get('officialSourceUrl', '') is string &&
+            incoming().get('officialSourceUrl', '').matches('^https://[^\\s]+$'))
+        ) &&
+        (!('officialSourceUrl' in incoming()) || incoming().officialSourceUrl == '' || incoming().officialSourceUrl.matches('^https://[^\\s]+$')) &&
+        (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['verified', 'unverified']) &&
+        (!('publicationStatus' in incoming()) || incoming().publicationStatus in ['published', 'draft', 'closed', 'archived']) &&
         (!('skills' in incoming()) || isValidStringList10(incoming().skills, 10)) &&
+        (!('interests' in incoming()) || isValidStringList10(incoming().interests, 10)) &&
+        (!('eligibleProgrammes' in incoming()) || isValidStringList10(incoming().eligibleProgrammes, 10)) &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow update, delete: if isOfficialPublisherFor(existing().institutionId);
+      allow update, delete: if isSignedIn() && (
+        existing().publisherUid == uid() ||
+        isOfficialPublisherFor(existing().institutionId) ||
+        isAdmin()
+      );
 
+      // Internal Opportunity Applications: STRICT privacy — only applicant, publisher/reviewer, or admin!
       match /applications/{applicationId} {
+        function isOpportunityReviewer() {
+          return isSignedIn() && (
+            get(/databases/$(database)/documents/opportunities/$(opportunityId)).data.publisherUid == uid() ||
+            isAdmin()
+          );
+        }
+
         allow get: if isSignedIn() && (
           existing().applicantId == uid() ||
-          get(/databases/$(database)/documents/opportunities/$(opportunityId)).data.publisherUid == uid() ||
-          isAdmin()
+          isOpportunityReviewer()
         );
         allow list: if isSignedIn() && (
           resource.data.applicantId == uid() ||
-          get(/databases/$(database)/documents/opportunities/$(opportunityId)).data.publisherUid == uid() ||
-          isAdmin()
+          isOpportunityReviewer()
         );
         allow create: if isSignedIn() &&
           isValidId(applicationId) &&
           incoming().keys().hasAll(['applicantId', 'status', 'createdAt']) &&
-          incoming().keys().hasOnly(['applicantId', 'coverNote', 'resumePath', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'applicantId', 'applicantName', 'opportunityId', 'opportunityTitle', 'organization',
+            'coverNote', 'resumePath', 'portfolioUrl', 'submissionData',
+            'status', 'statusHistory', 'submittedAt', 'createdAt', 'updatedAt'
+          ]) &&
           incoming().applicantId == uid() &&
-          incoming().status == 'submitted' &&
+          incoming().status in ['draft', 'submitted'] &&
+          (!('portfolioUrl' in incoming()) || incoming().portfolioUrl == '' || incoming().portfolioUrl.matches('^https://[^\\s]+$')) &&
           incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        // Draft -> Submitted -> Under Review -> Shortlisted / Rejected / Accepted / Withdrawn
         allow update: if isSignedIn() &&
           incoming().applicantId == existing().applicantId &&
           incoming().createdAt == existing().createdAt &&
           (
             (
-              get(/databases/$(database)/documents/opportunities/$(opportunityId)).data.publisherUid == uid() &&
-              existing().status in ['submitted', 'shortlisted'] &&
-              incoming().status in ['shortlisted', 'accepted', 'rejected'] &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'updatedAt'])
+              isOpportunityReviewer() &&
+              (
+                (existing().status == 'submitted' && incoming().status in ['under_review', 'shortlisted', 'rejected', 'accepted']) ||
+                (existing().status == 'under_review' && incoming().status in ['shortlisted', 'rejected', 'accepted']) ||
+                (existing().status == 'shortlisted' && incoming().status in ['accepted', 'rejected'])
+              ) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'reviewerUid', 'reviewNote', 'statusHistory', 'updatedAt'
+              ])
             ) ||
             (
               existing().applicantId == uid() &&
-              existing().status in ['submitted', 'shortlisted'] &&
+              existing().status == 'draft' &&
+              incoming().status in ['draft', 'submitted', 'withdrawn'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'coverNote', 'resumePath', 'portfolioUrl', 'submissionData',
+                'status', 'statusHistory', 'submittedAt', 'updatedAt'
+              ])
+            ) ||
+            (
+              existing().applicantId == uid() &&
+              existing().status in ['submitted', 'under_review', 'shortlisted'] &&
               incoming().status == 'withdrawn' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusHistory', 'updatedAt'])
             )
           );
       }
+    }
+
+    // Verified Alumni Networking Requests (approved outreach; prevents unsolicited bulk messaging)
+    match /alumniNetworkingRequests/{requestId} {
+      allow get: if isSignedIn() && (existing().senderUid == uid() || existing().alumniUid == uid() || isAdmin());
+      allow list: if isSignedIn() && (resource.data.senderUid == uid() || resource.data.alumniUid == uid() || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(requestId) &&
+        incoming().keys().hasAll(['senderUid', 'alumniUid', 'note', 'status', 'createdAt']) &&
+        incoming().keys().hasOnly([
+          'senderUid', 'senderName', 'alumniUid', 'alumniName',
+          'topic', 'note', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().senderUid == uid() &&
+        incoming().alumniUid != uid() &&
+        incoming().note is string && incoming().note.size() >= 8 && incoming().note.size() <= 600 &&
+        isMutuallyUnblocked(incoming().alumniUid) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if isSignedIn() &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().alumniUid == existing().alumniUid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (existing().alumniUid == uid() && existing().status == 'pending' && incoming().status in ['accepted', 'declined'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responseNote', 'updatedAt'])) ||
+          (existing().senderUid == uid() && existing().status == 'pending' && incoming().status == 'withdrawn' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
     }
 
     match /mentorshipRequests/{requestId} {
@@ -2200,7 +2399,10 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
         isValidId(requestId) &&
         incoming().keys().hasAll(['studentId', 'mentorId', 'topic', 'status', 'createdAt']) &&
-        incoming().keys().hasOnly(['studentId', 'mentorId', 'requestType', 'topic', 'message', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'studentId', 'studentName', 'mentorId', 'mentorName',
+          'requestType', 'topic', 'message', 'preferredSlot', 'status', 'createdAt', 'updatedAt'
+        ]) &&
         incoming().studentId == uid() &&
         incoming().mentorId != uid() &&
         (!('requestType' in incoming()) || incoming().requestType in ['mentorship', 'guidance']) &&
@@ -2213,7 +2415,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         (
           (existing().mentorId == uid() && existing().status == 'pending' && incoming().status in ['accepted', 'declined'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responseNote', 'updatedAt'])) ||
           (existing().studentId == uid() && existing().status == 'pending' && incoming().status == 'withdrawn' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
@@ -2225,27 +2427,49 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
         isValidId(proposalId) &&
         incoming().keys().hasAll(['submitterId', 'sponsorUid', 'eventTitle', 'status', 'createdAt']) &&
-        incoming().keys().hasOnly(['submitterId', 'sponsorUid', 'eventTitle', 'summary', 'budgetRange', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'submitterId', 'submitterName', 'clubId', 'clubName', 'institutionId',
+          'sponsorId', 'sponsorUid', 'sponsorName', 'eventTitle', 'summary',
+          'budgetRange', 'sponsorshipTier', 'expectedAudience',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
         incoming().submitterId == uid() &&
+        isAuthorizedClubSponsorshipSubmitter(incoming().get('clubId', ''), incoming().get('institutionId', '')) &&
         incoming().status == 'submitted' &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow update: if isSignedIn() && (existing().sponsorUid == uid() || isAdmin()) &&
+      allow update: if isSignedIn() &&
         incoming().submitterId == existing().submitterId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().status in ['submitted', 'reviewing', 'approved', 'declined'] &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        (
+          ((existing().sponsorUid == uid() || isAdmin()) &&
+            incoming().status in ['submitted', 'reviewing', 'approved', 'partnered', 'declined'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'linkedConversationId', 'updatedAt'])) ||
+          (existing().submitterId == uid() && existing().status in ['submitted', 'reviewing'] &&
+            incoming().status == 'withdrawn' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
     }
 
-    // Canonical Phase 1 mentorship sessions, organizations, sponsors, achievements & anonymous Q&A
+    // Genuine participant-approved mentorship sessions (strictly requires accepted mentorshipRequest)
     match /mentorshipSessions/{sessionId} {
       allow get: if isSignedIn() && (existing().studentId == uid() || existing().mentorId == uid() || isAdmin());
       allow list: if isSignedIn() && (resource.data.studentId == uid() || resource.data.mentorId == uid() || isAdmin());
       allow create: if isSignedIn() &&
         isValidId(sessionId) &&
-        incoming().keys().hasAll(['studentId', 'mentorId', 'topic', 'status', 'scheduledAt', 'createdAt']) &&
-        incoming().keys().hasOnly(['studentId', 'mentorId', 'requestId', 'topic', 'notes', 'status', 'scheduledAt', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasAll(['studentId', 'mentorId', 'requestId', 'topic', 'status', 'scheduledAt', 'createdAt']) &&
+        incoming().keys().hasOnly([
+          'studentId', 'studentName', 'mentorId', 'mentorName', 'requestId',
+          'topic', 'notes', 'meetingLink', 'followUpResources',
+          'status', 'scheduledAt', 'createdAt', 'updatedAt'
+        ]) &&
         (incoming().studentId == uid() || incoming().mentorId == uid()) &&
         incoming().studentId != incoming().mentorId &&
+        incoming().requestId is string && incoming().requestId.size() >= 3 &&
+        exists(/databases/$(database)/documents/mentorshipRequests/$(incoming().requestId)) &&
+        get(/databases/$(database)/documents/mentorshipRequests/$(incoming().requestId)).data.status == 'accepted' &&
+        get(/databases/$(database)/documents/mentorshipRequests/$(incoming().requestId)).data.studentId == incoming().studentId &&
+        get(/databases/$(database)/documents/mentorshipRequests/$(incoming().requestId)).data.mentorId == incoming().mentorId &&
+        (!('meetingLink' in incoming()) || incoming().meetingLink == '' || incoming().meetingLink.matches('^https://[^\\s]+$')) &&
         incoming().status == 'scheduled' &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
       allow update: if isSignedIn() &&
@@ -2253,7 +2477,9 @@ service cloud.firestore {
         incoming().studentId == existing().studentId &&
         incoming().mentorId == existing().mentorId &&
         incoming().status in ['scheduled', 'completed', 'cancelled'] &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'scheduledAt', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'notes', 'meetingLink', 'followUpResources', 'scheduledAt', 'updatedAt'
+        ]);
       allow delete: if isAdmin();
     }
 
@@ -2540,22 +2766,27 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
+      // Strict reporter identity protection: only authorized moderators or scoped institution reps may read reports
       allow get, list: if isModerator() ||
         isScopedInstitutionRepresentative(resource.data.get('institutionId', ''));
-      allow create: if isSignedIn() &&
+      allow create: if isNotSuspended() &&
         isValidId(reportId) &&
         incoming().keys().hasAll(['reporterId', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
         incoming().keys().hasOnly([
-          'reporterId', 'targetType', 'targetId', 'institutionId',
-          'reason', 'status', 'createdAt'
+          'reporterId', 'targetType', 'targetId', 'parentTargetId', 'institutionId',
+          'category', 'priority', 'reason', 'details', 'status', 'createdAt'
         ]) &&
         incoming().reporterId == uid() &&
         incoming().targetType in [
-          'user', 'message', 'post', 'story', 'community',
+          'user', 'message', 'post', 'comment', 'story', 'project', 'opportunity', 'community',
           'academic_resource', 'anonymous_question', 'announcement', 'club', 'event',
           'scam', 'impersonation'
         ] &&
         incoming().targetId is string && incoming().targetId.size() >= 1 && incoming().targetId.size() <= 128 &&
+        (!('parentTargetId' in incoming()) || (incoming().parentTargetId is string && incoming().parentTargetId.size() <= 128)) &&
+        (!('category' in incoming()) || (incoming().category is string && incoming().category.size() <= 60)) &&
+        (!('priority' in incoming()) || incoming().priority in ['critical', 'high', 'normal', 'low']) &&
+        (!('details' in incoming()) || (incoming().details is string && incoming().details.size() <= 1000)) &&
         incoming().status == 'open' &&
         incoming().reason is string && incoming().reason.size() >= 3 && incoming().reason.size() <= 1000 &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
@@ -2566,7 +2797,8 @@ service cloud.firestore {
         incoming().reporterId == existing().reporterId &&
         incoming().createdAt == existing().createdAt &&
         incoming().status in ['open', 'reviewing', 'resolved', 'dismissed'] &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'moderatorNote', 'resolvedBy', 'resolvedAt']);
+        (!('priority' in incoming()) || incoming().priority in ['critical', 'high', 'normal', 'low']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'moderatorNote', 'resolvedBy', 'resolvedAt']);
       allow delete: if isAdmin();
     }
 
@@ -2577,7 +2809,47 @@ service cloud.firestore {
 
     match /accountRestrictions/{restrictionId} {
       allow get: if isSignedIn() && (existing().userId == uid() || isModerator());
-      allow list: if isModerator();
+      allow list: if isSignedIn() && (resource.data.userId == uid() || isModerator());
+      allow write: if false; // Trusted backend / Cloud Functions only
+    }
+
+    // Moderation appeals: restricted users can submit & read their own appeals; authorized moderators review/resolve
+    match /moderationAppeals/{appealId} {
+      allow get: if isSignedIn() && (existing().appellantUid == uid() || isModerator());
+      allow list: if isSignedIn() && (resource.data.appellantUid == uid() || isModerator());
+      allow create: if isSignedIn() &&
+        isValidId(appealId) &&
+        incoming().keys().hasAll(['appellantUid', 'reason', 'status', 'createdAt']) &&
+        incoming().keys().hasOnly([
+          'appellantUid', 'restrictionId', 'actionId', 'targetType', 'targetId',
+          'reason', 'status', 'createdAt'
+        ]) &&
+        incoming().appellantUid == uid() &&
+        incoming().status == 'open' &&
+        (!('restrictionId' in incoming()) || (incoming().restrictionId is string && incoming().restrictionId.size() <= 128)) &&
+        (!('actionId' in incoming()) || (incoming().actionId is string && incoming().actionId.size() <= 128)) &&
+        (!('targetType' in incoming()) || (incoming().targetType is string && incoming().targetType.size() <= 40)) &&
+        (!('targetId' in incoming()) || (incoming().targetId is string && incoming().targetId.size() <= 128)) &&
+        incoming().reason is string && incoming().reason.size() >= 10 && incoming().reason.size() <= 1500 &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if isModerator() &&
+        incoming().appellantUid == existing().appellantUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().status in ['open', 'reviewing', 'upheld', 'overturned'] &&
+        (!('reviewerNote' in incoming()) || (incoming().reviewerNote is string && incoming().reviewerNote.size() <= 1000)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewerNote', 'resolvedBy', 'resolvedAt']);
+      allow delete: if isAdmin();
+    }
+
+    // Backend-only fraud & abuse detection signals
+    match /fraudSignals/{signalId} {
+      allow get, list: if isModerator();
+      allow write: if false; // Trusted backend / Cloud Functions only
+    }
+
+    // Privacy-safe operational health metrics (never stores private message content or PII)
+    match /_operationalMetrics/{metricId} {
+      allow get, list: if isAdmin();
       allow write: if false; // Trusted backend / Cloud Functions only
     }
 

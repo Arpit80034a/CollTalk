@@ -357,7 +357,7 @@ service firebase.storage {
          firestore.get(/databases/(default)/documents/stories/$(storyId)).data.authorId == uid());
     }
 
-    // C5. Canonical Project Showcase Media: projects/{projectId}/{mediaId}
+    // C5. Canonical Project Showcase Media & Shared Resources: projects/{projectId}/{mediaId}
     match /projects/{projectId}/{mediaId} {
       allow read: if isSignedIn() && firestore.exists(/databases/(default)/documents/projects/$(projectId));
       allow create: if isSignedIn() &&
@@ -367,7 +367,7 @@ service firebase.storage {
           firestore.get(/databases/(default)/documents/projects/$(projectId)).data.ownerId == uid() ||
           firestore.exists(/databases/(default)/documents/projects/$(projectId)/members/$(uid()))
         ) &&
-        isValidImage(15);
+        isValidMediaOrDoc(20);
       allow update: if false;
       allow delete: if isAdmin() ||
         (isSignedIn() && firestore.exists(/databases/(default)/documents/projects/$(projectId)) &&
@@ -418,6 +418,30 @@ service firebase.storage {
         isValidMediaOrDoc(25);
       allow update: if false;
       allow delete: if isCommunityMember(communityId) || isAdmin();
+    }
+
+    // C10. Phase 7 Private Opportunity & Placement Application Resumes:
+    // applications/{parentId}/{applicantUid}/{mediaId}
+    // Strictly readable by applicant, authorized opportunity/drive publisher, or admin — NEVER public!
+    match /applications/{parentId}/{applicantUid}/{mediaId} {
+      allow read: if isSignedIn() && (
+        isOwner(applicantUid) ||
+        isAdmin() ||
+        (
+          firestore.exists(/databases/(default)/documents/opportunities/$(parentId)) &&
+          firestore.get(/databases/(default)/documents/opportunities/$(parentId)).data.publisherUid == uid()
+        ) ||
+        (
+          firestore.exists(/databases/(default)/documents/placementDrives/$(parentId)) &&
+          isOfficialPublisherFor(firestore.get(/databases/(default)/documents/placementDrives/$(parentId)).data.get('institutionId', ''))
+        )
+      );
+      allow create: if isOwner(applicantUid) &&
+        isValidId(parentId) &&
+        isValidFileName(mediaId) &&
+        isValidMediaOrDoc(10);
+      allow update: if false;
+      allow delete: if isOwner(applicantUid) || isAdmin();
     }
 
     // =========================================================================

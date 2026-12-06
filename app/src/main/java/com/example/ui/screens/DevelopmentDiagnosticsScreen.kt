@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,9 +21,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.FeatureFlags
+import com.example.data.firebase.ReliabilityMonitor
+import com.example.data.firebase.appCheckBuildMode
 import com.example.data.model.BackendHealthSnapshot
 import com.example.ui.components.BackendStatusPill
 import com.example.ui.components.ThinHairlineDivider
@@ -76,10 +80,12 @@ fun DevelopmentDiagnosticsScreen(
             "Firestore Database ID" to context.getString(R.string.firestore_database_id),
             "Storage Bucket" to (options?.storageBucket ?: "Unavailable"),
             "Cloud Functions Region" to "us-central1",
-            "App Check Mode" to if (BuildConfig.DEBUG) "Debug Provider (DEBUG build)" else "Play Integrity",
+            "App Check Mode" to "${appCheckBuildMode()} (release excludes debug provider)",
+            "School Bridge 18+ Lock" to if (FeatureFlags.schoolBridgeEnabled) "ENABLED" else "LOCKED OFF (18+ Adults Only)",
             "Demo Data Fallback" to if (FeatureFlags.includeDemoDataFallback) "ENABLED" else "DISABLED (Production-clean)"
         )
     }
+    val telemetry by ReliabilityMonitor.snapshot.collectAsStateWithLifecycle()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -224,6 +230,28 @@ fun DevelopmentDiagnosticsScreen(
                             ThinHairlineDivider()
                         }
                     }
+                }
+            }
+
+            // Privacy-Safe Reliability Telemetry Card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(0.8.dp, ext.divider),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Client Reliability Counters (No PII / No Message Text)", style = MaterialTheme.typography.titleSmall)
+                    ThinHairlineDivider()
+                    DiagnosticKVRow("Recorded Crashes", "${telemetry.crashCount}" + if (telemetry.lastCrashClass.isNotBlank()) " (last: ${telemetry.lastCrashClass})" else "")
+                    DiagnosticKVRow("Failed Message Sends", telemetry.failedMessageSends.toString())
+                    DiagnosticKVRow("Failed Media Uploads", telemetry.failedMediaUploads.toString())
+                    DiagnosticKVRow("Push Delivery Failures", telemetry.pushDeliveryFailures.toString())
+                    DiagnosticKVRow("Firestore Permission Denied", telemetry.permissionDeniedEvents.toString())
+                    DiagnosticKVRow("ANR / UI Stall Warnings", telemetry.anrWarnings.toString())
                 }
             }
         }

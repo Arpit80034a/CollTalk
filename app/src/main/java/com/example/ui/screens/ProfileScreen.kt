@@ -39,6 +39,7 @@ fun ProfileScreen(
     onOpenPrivacySettings: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
     onOpenAccountSecurity: () -> Unit = {},
+    onOpenSafetyModeration: () -> Unit = {},
     onOpenContactsDiscovery: () -> Unit = {},
     onOpenDiagnostics: (() -> Unit)? = null,
     onOpenOtherUserProfile: (String) -> Unit = {},
@@ -80,7 +81,6 @@ fun ProfileScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var showVerificationDialog by remember { mutableStateOf(false) }
-    var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var editingPortfolioItem by remember { mutableStateOf<PortfolioItemDoc?>(null) }
     var showNewPortfolioDialog by remember { mutableStateOf(false) }
 
@@ -674,11 +674,15 @@ fun ProfileScreen(
                     showSettingsSheet = false
                     onOpenAccountSecurity()
                 }
+                SettingsRowItem(Icons.Outlined.Shield, "Safety, Moderation & Legal", "Report abuse, appeals, policies & standards", "settings_safety_moderation_row") {
+                    showSettingsSheet = false
+                    onOpenSafetyModeration()
+                }
                 SettingsRowItem(Icons.Outlined.PersonSearch, "People Discovery & Contacts", "Find peers by @username, skills, or contacts", "settings_discovery_row") {
                     showSettingsSheet = false
                     onOpenContactsDiscovery()
                 }
-                SettingsRowItem(Icons.Outlined.AutoAwesome, "CollTalk AI Study Assistant", "Academic guidance & explanations", "settings_ai_row") {
+                SettingsRowItem(Icons.Outlined.AutoAwesome, "CollTalk AI Study Assistant", "Academic guidance & grounded insights", "settings_ai_row") {
                     showSettingsSheet = false
                     onOpenAiAssistant()
                 }
@@ -693,32 +697,12 @@ fun ProfileScreen(
                     showSettingsSheet = false
                     onSignOut()
                 }
-                SettingsRowItem(Icons.Outlined.DeleteForever, "Delete Account", "Permanently purge your account and data", "settings_delete_account_row", isDestructive = true) {
+                SettingsRowItem(Icons.Outlined.DeleteForever, "Delete Account", "Requires reauthentication in Account & Security", "settings_delete_account_row", isDestructive = true) {
                     showSettingsSheet = false
-                    showDeleteAccountDialog = true
+                    onOpenAccountSecurity()
                 }
             }
         }
-    }
-
-    if (showDeleteAccountDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteAccountDialog = false },
-            title = { Text("Delete Account?") },
-            text = { Text("This permanently deletes your CollTalk profile, portfolio items, posts, and stored files. This action cannot be undone.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteAccountDialog = false
-                        onDeleteAccount()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Delete Permanently") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteAccountDialog = false }) { Text("Cancel") }
-            }
-        )
     }
 }
 
