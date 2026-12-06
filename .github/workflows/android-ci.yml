@@ -300,6 +300,7 @@ jobs:
             --tests "com.example.Phase7CareerHubTest" \
             --tests "com.example.Phase8SecurityAndPrivacyTest" \
             --tests "com.example.Phase9IntegrationAndCujTest" \
+            --tests "com.example.Phase10ReleaseReadinessTest" \
             --no-daemon --stacktrace
           ./gradlew :app:compileReleaseKotlin --no-daemon --stacktrace
 
@@ -434,6 +435,7 @@ jobs:
           (
             node --test --test-reporter=spec functions.test.js
             node --test --test-reporter=spec config.test.js
+            node --test --test-reporter=spec phase10.release_readiness.test.js
           ) | tee cloud-functions-results.txt
 
       - name: Upload Cloud Functions Test Report

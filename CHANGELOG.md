@@ -2,6 +2,13 @@
 
 All notable changes to **CollTalk** are documented in this file.
 
+## [1.0.0-rc.6-phase10] — 2026-12-06 (Phase 10 — Google Play Release Engineering)
+
+### Manual Signed AAB Pipeline, Store Listing, Policy Declarations & Post-Launch Operations
+- **Hardened Manual Play Release & Hosting Workflows (`.github/workflows/play-release.yml`, `.github/workflows/firebase-deploy.yml`, `.github/workflows/android-ci.yml`):** Upgraded manual `workflow_dispatch`-only Play release workflow to execute all 14 Android test classes and all 11 Firebase Emulator + Functions + Release Readiness suites, validate production `google-services.json`, reject ordinary debug signing certificates, verify `targetSdk >= 36` (Google Play Android 16 mandate), audit release DEX bytecode for zero `DebugAppCheckProviderFactory` symbols and non-debuggable manifest, output signed **`CollTalk-release.aab`** and **`CollTalk-release.apk`** with SHA-256 checksums and full verification reports, shred temporary keystores unconditionally, and strictly prohibit auto-publishing. Added `hosting_only` and `all_including_functions_and_hosting` deploy options to `firebase-deploy.yml`.
+- **Automated Phase 10 Release Policy Tests (`phase10.release_readiness.test.js`, `Phase10ReleaseReadinessTest.kt`):** Added automated checks verifying preserved `applicationId` (`com.aistudio.colltalk.vqxkrm`), `targetSdk >= 36`, `minSdk = 24`, zero prohibited Play permissions, `app_name` <= 30 chars synced with `metadata.json`, verified `512×512` PNG icon and `1024×500` PNG feature graphic, zero-placeholder legal HTML pages, zero committed upload keystores, and release workflow safety invariants.
+- **Complete Google Play Release Engineering & Policy Package (`docs/PLAY_STORE_RELEASE.md`, `docs/PLAY_STORE_LISTING_AND_POLICY.md`, `OPERATIONS_GUIDE.md`, `PRODUCTION_READINESS.md`, `docs/REQUIREMENTS_TRACEABILITY.md`):** Authored end-to-end Play Console release runbook for the existing developer account (`thebrilliantidiot1817@gmail.com` without requesting credentials or creating a new account), permanent package identity decision & migration guide, offline upload keystore + Play App Signing + GitHub `production` Secrets setup, Play-policy-compliant Store Listing copy, SDK-derived Data Safety & all 13 policy declarations, dedicated Reviewer Access template, Internal & Closed Testing (verified 12 testers / 14 continuous days for post-Nov 13, 2023 personal accounts), staged Production rollout (`5% → 20% → 50% → 100%`), and post-launch operations + hard pre-marketing release gate.
+
 ## [1.0.0-rc.5-phase9] — 2026-12-06 (Phase 9 — System Integration, Acceptance Testing & Staging Release Candidate)
 
 ### End-to-End Integration, Robolectric CUJs & Staging Release Candidate

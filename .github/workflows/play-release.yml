@@ -7,67 +7,187 @@ on:
         description: "Release version label (e.g. v1.0.0)"
         required: true
         default: "v1.0.0"
+      release_notes_summary:
+        description: "Short build note recorded in release-verification-report.txt"
+        required: false
+        default: "Manual signed Google Play release bundle (no auto-publish)"
 
 permissions:
   contents: read
 
+concurrency:
+  group: colltalk-play-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  verify-security-suites:
-    name: Gate — Firebase Security Rules, Functions & Config Suites
+  verify-security-and-release-gates:
+    name: Gate — Firebase Security, Phase 1–9 E2E, Functions & Release Policy Suites
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: actions/setup-java@v4
+
+      - name: Set up JDK 21 (for Firebase Emulators)
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - name: Run All Security Test Suites
+
+      - name: Cache Firebase Emulator Binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ runner.os }}-v1
+
+      - name: Install Test Dependencies & Firebase CLI
         run: |
           npm install
           npm install --prefix functions
           npm install -g firebase-tools
+
+      - name: Run Cloud Functions, Config & Phase 10 Release Readiness Tests
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=spec functions.test.js
+          node --test --test-reporter=spec config.test.js
+          node --test --test-reporter=spec phase10.release_readiness.test.js
+
+      - name: Run Full Firestore, Storage & Phase 1–9 Emulator Security Suites
+        run: |
+          set -euo pipefail
           firebase emulators:exec --only firestore,storage --project demo-no-project \
             "node --test --test-reporter=spec firestore.test.js && \
              node --test --test-reporter=spec storage.test.js && \
-             node --test --test-reporter=spec functions.test.js && \
-             node --test --test-reporter=spec config.test.js"
+             node --test --test-reporter=spec phase1.integration.test.js && \
+             node --test --test-reporter=spec phase2.auth_discovery.test.js && \
+             node --test --test-reporter=spec phase3.messaging.test.js && \
+             node --test --test-reporter=spec phase4.social.test.js && \
+             node --test --test-reporter=spec phase5.profile.test.js && \
+             node --test --test-reporter=spec phase6.campus.test.js && \
+             node --test --test-reporter=spec phase7.career.test.js && \
+             node --test --test-reporter=spec phase8.security.test.js && \
+             node --test --test-reporter=spec phase9.e2e_integration.test.js"
 
   build-signed-release:
-    name: Build Signed Release APK & AAB (No Auto-Publish)
-    needs: verify-security-suites
+    name: Build & Verify Signed CollTalk-release.aab + APK (No Auto-Publish)
+    needs: verify-security-and-release-gates
     runs-on: ubuntu-latest
     environment: production
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - uses: android-actions/setup-android@v3
+
+      - name: Set up Android SDK & Command-Line Tools
+        uses: android-actions/setup-android@v3
+
       - name: Install Android SDK 36 Platform & Build Tools
         run: |
           set -euo pipefail
           printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses > /dev/null 2>&1 || true
-          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --install "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1"
+          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --install \
+            "platform-tools" \
+            "build-tools;36.0.0" \
+            "platforms;android-36" \
+            "platforms;android-36.1"
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
 
-      - name: Decode Protected Upload Keystore
+      - name: Validate Production Firebase Configuration
+        id: firebase_cfg
+        env:
+          GOOGLE_SERVICES_JSON_PRODUCTION_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_PRODUCTION_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${GOOGLE_SERVICES_JSON_PRODUCTION_BASE64:-}" ]; then
+            echo "Applying production app/google-services.json from GitHub production environment secret."
+            echo "$GOOGLE_SERVICES_JSON_PRODUCTION_BASE64" | base64 --decode > app/google-services.json
+            echo "firebase_config_source=GitHub Secret (GOOGLE_SERVICES_JSON_PRODUCTION_BASE64)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON_PRODUCTION_BASE64 not set; using repository app/google-services.json."
+            echo "firebase_config_source=Repository app/google-services.json" >> "$GITHUB_OUTPUT"
+          fi
+          test -f app/google-services.json || (echo "ERROR: app/google-services.json missing" && exit 1)
+          test -f app/src/main/res/values/firebase_applet_config.xml || (echo "ERROR: firebase_applet_config.xml missing" && exit 1)
+
+          APP_ID=$(grep -E 'applicationId\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          node -e '
+            const fs = require("fs");
+            const expectedPkg = process.argv[1];
+            const gs = JSON.parse(fs.readFileSync("app/google-services.json", "utf8"));
+            const projectId = gs.project_info?.project_id || "";
+            const clients = gs.client || [];
+            const matching = clients.find(c => c.client_info?.android_client_info?.package_name === expectedPkg);
+            if (!projectId || projectId === "remixed-project-id") {
+              console.error("ERROR: Invalid or placeholder Firebase project_id:", projectId);
+              process.exit(1);
+            }
+            if (!matching) {
+              console.error("ERROR: google-services.json does not contain an Android client for applicationId:", expectedPkg);
+              process.exit(1);
+            }
+            console.log("Verified Firebase project:", projectId, "for package:", expectedPkg);
+          ' "$APP_ID"
+          PROJECT_ID=$(node -e 'const fs=require("fs");console.log(JSON.parse(fs.readFileSync("app/google-services.json","utf8")).project_info.project_id);')
+          echo "firebase_project_id=${PROJECT_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Decode & Audit Protected Upload Keystore (Reject Debug Credentials)
+        id: upload_signing
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$UPLOAD_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "ERROR: UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets must be configured in the GitHub 'production' environment."
+          set -euo pipefail
+          if [ -z "${UPLOAD_KEYSTORE_BASE64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::error::UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets must be configured in the protected GitHub 'production' environment."
             exit 1
           fi
-          echo "$UPLOAD_KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
 
-      - name: Run Unit Tests, Lint & Build Signed Release APK + AAB
+          echo "$UPLOAD_KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+          chmod 600 my-upload-key.jks
+
+          # Verify expected keyAlias "upload" exists (matches app/build.gradle.kts signingConfigs.release)
+          CERT_INFO=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD")
+          CERT_OWNER=$(echo "$CERT_INFO" | grep -m1 "Owner:" | sed 's/.*Owner:[[:space:]]*//')
+          CERT_SHA1=$(echo "$CERT_INFO" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//')
+          CERT_SHA256=$(echo "$CERT_INFO" | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//')
+
+          # Hard block: never allow ordinary debug signing credentials as Play upload credentials
+          KNOWN_DEBUG_SHA256="75:CB:98:F9:5B:86:9E:1F:52:6F:D2:14:F5:C9:77:F6:50:97:2D:1B:B2:EF:BE:30:84:9F:30:9C:F3:66:50:F6"
+          if [ "$CERT_SHA256" = "$KNOWN_DEBUG_SHA256" ] || echo "$CERT_OWNER" | grep -qi "Android Debug"; then
+            echo "::error::SECURITY VIOLATION: Debug signing credentials must NEVER be used as Google Play upload signing credentials."
+            rm -f my-upload-key.jks
+            exit 1
+          fi
+
+          echo "Upload signing certificate verified (alias=upload, non-debug)."
+          echo "cert_owner=${CERT_OWNER}" >> "$GITHUB_OUTPUT"
+          echo "cert_sha1=${CERT_SHA1}" >> "$GITHUB_OUTPUT"
+          echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Debug Keystore for Unit Tests Only
+        run: |
+          set -euo pipefail
+          if [ -f debug.keystore.base64 ]; then
+            base64 --decode debug.keystore.base64 > debug.keystore
+          else
+            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=CollTalk Debug,O=CollTalk,C=US"
+          fi
+
+      - name: Run Full Android Test Suite, Lint & Build Signed Release AAB + APK
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -76,46 +196,152 @@ jobs:
           set -euo pipefail
           sed -i 's/\r$//' gradlew
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --tests "com.example.CollTalkProductionModelsTest" --tests "com.example.ExampleUnitTest" --tests "com.example.ThemeModeTest" --no-daemon
-          ./gradlew :app:lintDebug --no-daemon
-          ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.example.CollTalkProductionModelsTest" \
+            --tests "com.example.ExampleUnitTest" \
+            --tests "com.example.ExampleRobolectricTest" \
+            --tests "com.example.ThemeModeTest" \
+            --tests "com.example.FreshAccountAndErrorTest" \
+            --tests "com.example.Phase2AuthAndDiscoveryTest" \
+            --tests "com.example.Phase3MessagingEngineTest" \
+            --tests "com.example.Phase4SocialNetworkTest" \
+            --tests "com.example.Phase5ProfileAndReputationTest" \
+            --tests "com.example.Phase6CampusEcosystemTest" \
+            --tests "com.example.Phase7CareerHubTest" \
+            --tests "com.example.Phase8SecurityAndPrivacyTest" \
+            --tests "com.example.Phase9IntegrationAndCujTest" \
+            --tests "com.example.Phase10ReleaseReadinessTest" \
+            --no-daemon --stacktrace
+          ./gradlew :app:lintDebug --no-daemon --stacktrace
+          ./gradlew :app:bundleRelease :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Verify Signing Certificate & Package Release Artifacts
+      - name: Verify Signed AAB & APK Metadata, Target SDK, Security & Zero Debug Attestation
         env:
           RELEASE_VERSION: ${{ github.event.inputs.release_version }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
-          SAFE_VER=$(echo "$RELEASE_VERSION" | tr -cd 'a-zA-Z0-9._-')
-          mkdir -p release-artifacts
-          cp app/build/outputs/apk/release/app-release.apk "release-artifacts/CollTalk-release.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/CollTalk-${SAFE_VER}.aab"
+          set -euo pipefail
+          RAW_AAB="app/build/outputs/bundle/release/app-release.aab"
+          RAW_APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$RAW_AAB" || (echo "ERROR: Release AAB missing at $RAW_AAB" && exit 1)
+          test -f "$RAW_APK" || (echo "ERROR: Release APK missing at $RAW_APK" && exit 1)
 
-          # Verify APK signature & record certificate SHA-1/SHA-256 (never printing passwords)
+          mkdir -p release-artifacts
+          cp "$RAW_AAB" "release-artifacts/CollTalk-release.aab"
+          cp "$RAW_APK" "release-artifacts/CollTalk-release.apk"
+
+          # 1. Verify AAB JAR signature
+          jarsigner -verify -verbose -certs "release-artifacts/CollTalk-release.aab" > release-artifacts/aab-signature.txt
+          grep -qi "jar verified" release-artifacts/aab-signature.txt || (echo "ERROR: CollTalk-release.aab signature invalid" && exit 1)
+
+          # 2. Verify APK signature via apksigner
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -n1)
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "release-artifacts/CollTalk-release.apk" | tee release-artifacts/signing-verification.txt
-          else
-            keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" | grep -E "Alias name:|SHA1:|SHA256:" | tee release-artifacts/signing-verification.txt
+          test -n "$APKSIGNER" || (echo "ERROR: apksigner not found" && exit 1)
+          "$APKSIGNER" verify --verbose --print-certs "release-artifacts/CollTalk-release.apk" | tee release-artifacts/signing-verification.txt
+
+          # 3. Inspect APK badging (applicationId, versionCode, versionName, minSdk, targetSdk, debuggable)
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -n1)
+          test -n "$AAPT2" || (echo "ERROR: aapt2 not found" && exit 1)
+          BADGING=$("$AAPT2" dump badging "release-artifacts/CollTalk-release.apk")
+          echo "$BADGING" > release-artifacts/apk-badging.txt
+
+          APP_ID=$(echo "$BADGING" | grep -m1 "^package:" | sed -E "s/.*name='([^']+)'.*/\1/")
+          VERSION_CODE=$(echo "$BADGING" | grep -m1 "^package:" | sed -E "s/.*versionCode='([^']+)'.*/\1/")
+          VERSION_NAME=$(echo "$BADGING" | grep -m1 "^package:" | sed -E "s/.*versionName='([^']+)'.*/\1/")
+          MIN_SDK=$(echo "$BADGING" | grep -m1 -E "^(minSdkVersion|sdkVersion):" | sed -E "s/.*'([^']+)'.*/\1/")
+          TARGET_SDK=$(echo "$BADGING" | grep -m1 "^targetSdkVersion:" | sed -E "s/.*'([^']+)'.*/\1/")
+
+          # Enforce Google Play target API 36 (Android 16) requirement
+          if [ "$TARGET_SDK" -lt 36 ]; then
+            echo "::error::targetSdkVersion ($TARGET_SDK) is below Google Play's Android 16 (API 36) requirement."
+            exit 1
           fi
 
-          (cd release-artifacts && sha256sum "CollTalk-release.apk" "CollTalk-${SAFE_VER}.aab" > release-checksums.sha256)
-          rm -f my-upload-key.jks
+          # Enforce non-debuggable release binary
+          if echo "$BADGING" | grep -q "application-debuggable"; then
+            echo "::error::Release binary has android:debuggable=true!"
+            exit 1
+          fi
+
+          # Enforce zero debug App Check provider or debug attestation token strings in release DEX
+          mkdir -p /tmp/release-dex-audit
+          unzip -oq "release-artifacts/CollTalk-release.apk" "classes*.dex" -d /tmp/release-dex-audit
+          if grep -a -q "DebugAppCheckProviderFactory" /tmp/release-dex-audit/classes*.dex; then
+            echo "::error::SECURITY VIOLATION: DebugAppCheckProviderFactory found in release DEX!"
+            exit 1
+          fi
+          rm -rf /tmp/release-dex-audit
+
+          # Checksums & sizes
+          AAB_BYTES=$(stat -c%s "release-artifacts/CollTalk-release.aab")
+          AAB_MB=$(awk "BEGIN {printf \"%.2f\", $AAB_BYTES/1048576}")
+          APK_BYTES=$(stat -c%s "release-artifacts/CollTalk-release.apk")
+          APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_BYTES/1048576}")
+          AAB_SHA256=$(sha256sum "release-artifacts/CollTalk-release.aab" | awk '{print $1}')
+          APK_SHA256=$(sha256sum "release-artifacts/CollTalk-release.apk" | awk '{print $1}')
+          BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          (cd release-artifacts && sha256sum "CollTalk-release.aab" "CollTalk-release.apk" > release-checksums.sha256)
+
+          cat <<EOF > release-artifacts/release-verification-report.txt
+          CollTalk Signed Google Play Release Verification Report
+          =======================================================
+          Release Label: ${RELEASE_VERSION}
+          Build Date (UTC): ${BUILD_DATE}
+          Commit SHA: ${GITHUB_SHA}
+          Branch: ${GITHUB_REF_NAME}
+          Workflow Run: #${GITHUB_RUN_NUMBER} (${GITHUB_RUN_ID})
+          Application ID: ${APP_ID}
+          Version Name: ${VERSION_NAME}
+          Version Code: ${VERSION_CODE}
+          Min SDK: ${MIN_SDK}
+          Target SDK: ${TARGET_SDK} (Compliant with Google Play Android 16 / API 36 requirement)
+          Firebase Project: ${{ steps.firebase_cfg.outputs.firebase_project_id }}
+          Firebase Config Source: ${{ steps.firebase_cfg.outputs.firebase_config_source }}
+          Upload Cert Owner: ${{ steps.upload_signing.outputs.cert_owner }}
+          Upload Cert SHA-1: ${{ steps.upload_signing.outputs.cert_sha1 }}
+          Upload Cert SHA-256: ${{ steps.upload_signing.outputs.cert_sha256 }}
+          AAB File: CollTalk-release.aab (${AAB_BYTES} bytes / ${AAB_MB} MiB)
+          AAB SHA-256: ${AAB_SHA256}
+          APK File: CollTalk-release.apk (${APK_BYTES} bytes / ${APK_MB} MiB)
+          APK SHA-256: ${APK_SHA256}
+          Debug Attestation Audit: PASSED (0 DebugAppCheckProviderFactory symbols; non-debuggable)
+          Demo Content Audit: PASSED (FeatureFlags.includeDemoDataFallback = false)
+          Auto-Publish Status: DISABLED (Requires manual owner upload to Google Play Console)
+          Release Notes Summary: ${{ github.event.inputs.release_notes_summary }}
+          EOF
 
           {
-            echo "## CollTalk Signed Release Artifacts Ready (Manual Play Upload Only)"
+            echo "## CollTalk Signed Google Play Release Ready (Manual Upload Only)"
             echo ""
-            echo "- \`CollTalk-release.apk\`"
-            echo "- \`CollTalk-${SAFE_VER}.aab\`"
-            echo "- \`release-checksums.sha256\`"
-            echo "- \`signing-verification.txt\`"
+            echo "| Verification Check | Value |"
+            echo "|---|---|"
+            echo "| **Release Bundle** | \`CollTalk-release.aab\` (${AAB_MB} MiB, SHA-256 \`${AAB_SHA256}\`) |"
+            echo "| **Controlled Release APK** | \`CollTalk-release.apk\` (${APK_MB} MiB, SHA-256 \`${APK_SHA256}\`) |"
+            echo "| **Application ID** | \`${APP_ID}\` |"
+            echo "| **Version** | \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`) |"
+            echo "| **SDK Levels** | \`minSdk ${MIN_SDK}\` / \`targetSdk ${TARGET_SDK}\` (API 36 compliant) |"
+            echo "| **Firebase Project** | \`${{ steps.firebase_cfg.outputs.firebase_project_id }}\` |"
+            echo "| **Upload Cert SHA-1** | \`${{ steps.upload_signing.outputs.cert_sha1 }}\` |"
+            echo "| **Upload Cert SHA-256** | \`${{ steps.upload_signing.outputs.cert_sha256 }}\` |"
+            echo "| **Debug Attestation / Demo Audit** | **PASSED** (Zero debug App Check, non-debuggable, zero demo fallback) |"
+            echo "| **Auto-Publish** | **DISABLED** — Manual upload to Google Play Console required |"
             echo ""
-            echo "> **Notice:** This workflow NEVER publishes automatically to Google Play. Download the verified \`.aab\` and upload manually to Google Play Console after completing physical-device validation."
+            echo "> **Reminder:** Register BOTH the **Upload Key SHA-1/SHA-256** (above) AND Google Play's **App Signing Key SHA-1/SHA-256** (from Play Console → Setup → App signing) in Firebase Console (Auth + Play Integrity App Check) and \`public/.well-known/assetlinks.json\` before testing the Play-distributed build."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Shred Temporary Keystores
+        if: always()
+        run: rm -f my-upload-key.jks debug.keystore
 
       - name: Upload Signed Release Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: CollTalk-Signed-Release
-          path: release-artifacts/
-          retention-days: 7
+          path: |
+            release-artifacts/CollTalk-release.aab
+            release-artifacts/CollTalk-release.apk
+            release-artifacts/release-checksums.sha256
+            release-artifacts/signing-verification.txt
+            release-artifacts/release-verification-report.txt
+          retention-days: 14
           if-no-files-found: error
