@@ -2,6 +2,14 @@
 
 All notable changes to **CollTalk** are documented in this file.
 
+## [1.0.0-rc.5-phase9] — 2026-12-06 (Phase 9 — System Integration, Acceptance Testing & Staging Release Candidate)
+
+### End-to-End Integration, Robolectric CUJs & Staging Release Candidate
+- **Full 3-Account Staging E2E, API Contract & Migration Suite (`phase9.e2e_integration.test.js`):** Added end-to-end multi-account (`User A`, `User B`, unauthorized `User C`) integration tests verifying registration, 18+ onboarding, handle reservation, profile sync, connections, direct messaging, monotonic recipient-only receipts, photo/voice Storage isolation, posts/comments/authoritative counter reconciliation, community member removal revocation, project creation/application/approval with team chat handoff, push notification preview privacy, blocking/reporting anonymity, reauthenticated account deletion, all 50 Cloud Functions exports, schema/index integrity, and local emulator harness latency telemetry.
+- **Android Robolectric Integration & Compose UI CUJ Suite (`Phase9IntegrationAndCujTest.kt`):** Added Robolectric (SDK 36) integration tests verifying real Room `MessagingLocalDb` offline outbox queueing, cache, drafts, `markDeletedForSelf`, account-switch isolation (`purgeOtherAccounts`) & logout purge (`purgeAllUserData`), DataStore `ThemePreferences` persistence, enforceable `FeatureFlags` (`includeDemoDataFallback = false`, `schoolBridgeEnabled = false`, `webrtcCallsEnabled = false`, `largeScaleVideoDistributionEnabled = false`), cross-module domain integration, and Compose UI rendering/interaction (`CollTalkEmptyState`, `CollTalkErrorRetryBanner`) in Dark Theme.
+- **CI Release Candidate Packaging & Honest QA Documentation (`.github/workflows/android-ci.yml`, `docs/RELEASE_CANDIDATE_REPORT.md`, `DEVICE_TEST_REPORT.md`, `docs/REQUIREMENTS_TRACEABILITY.md`, `PRODUCTION_READINESS.md`):** Upgraded GitHub Actions CI to execute all 13 Android test classes, `:app:compileReleaseKotlin`, and all 11 Firebase Emulator suites while emitting complete staging RC metadata (version, commit SHA, APK SHA-256, signing cert SHA-1/SHA-256, environment, test results, known issues, and release eligibility).
+- **Verification Summary:** Passed **172 / 172** automated tests (`66 / 66` Android JVM/Robolectric/Compose + `106 / 106` Firebase Emulator/Functions/Config), `:app:compileReleaseKotlin`, **0** blocking Android Lint errors, and verified staging RC APK (`37,957,040` bytes, SHA-256 `0b7440ea18501642e810c586ef766035c701459adbeb0606e16279c95ab26ff0`). Marked honestly as `STAGING RC READY FOR PHYSICAL DEVICE QA` pending external Blaze deploy, physical two-device QA, and final owner approval.
+
 ## [1.0.0-rc.5-phase8] — 2026-12-06 (Phase 8 — Production Security, Privacy & Reliability Hardening)
 
 ### Authorization, Abuse Prevention, UGC Moderation & Reauthenticated Deletion

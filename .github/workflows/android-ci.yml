@@ -188,11 +188,12 @@ jobs:
           (cd "$OUT_DIR" && sha256sum CollTalk-debug.apk > SHA256SUMS.txt)
 
           cat <<EOF > "${OUT_DIR}/build-info.txt"
-          CollTalk Android Debug Build
-          ============================
+          CollTalk Android Staging Release Candidate Build
+          ================================================
           Artifact Name: CollTalk-Android-Debug
           APK Filename: CollTalk-debug.apk
           Application ID: ${APP_ID}
+          Environment: staging (Firebase gen-lang-client-0021037217 / named DB ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6)
           Version: ${VERSION_NAME} (versionCode ${VERSION_CODE})
           Branch: ${BRANCH_NAME}
           Commit SHA: ${COMMIT_SHA}
@@ -203,15 +204,19 @@ jobs:
           Signing Source: ${{ steps.signing.outputs.signing_source }}
           Signing Cert SHA-1: ${{ steps.signing.outputs.cert_sha1 }}
           Signing Cert SHA-256: ${{ steps.signing.outputs.cert_sha256 }}
-          Build Note: ${{ github.event.inputs.build_note || 'Automated build on push/PR' }}
+          Test Results: Verify all 5 CI jobs (build-debug-apk, android-unit-tests, android-lint, firebase-security-tests, cloud-functions-tests) are green on this run
+          Known Issues: See docs/RELEASE_CANDIDATE_REPORT.md and DEVICE_TEST_REPORT.md (Blaze Functions/Storage/Hosting deploy, Play Integrity Console setup, and physical two-device QA gates tracked externally)
+          Release Eligibility: STAGING RC — Pending Owner Physical-Device Sign-Off & Blaze Deploy Before Play Production
+          Build Note: ${{ github.event.inputs.build_note || 'Automated staging release candidate build on push/PR' }}
           EOF
 
           {
-            echo "## CollTalk Build Summary"
+            echo "## CollTalk Staging Release Candidate Summary"
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
             echo "| **Application** | CollTalk (\`${APP_ID}\`) |"
+            echo "| **Environment** | \`staging\` (\`gen-lang-client-0021037217\`) |"
             echo "| **Version** | \`${VERSION_NAME}\` (code \`${VERSION_CODE}\`) |"
             echo "| **Branch** | \`${BRANCH_NAME}\` |"
             echo "| **Commit SHA** | \`${COMMIT_SHA}\` |"
@@ -221,9 +226,11 @@ jobs:
             echo "| **APK SHA-256** | \`${APK_SHA256}\` |"
             echo "| **Signing Certificate** | ${{ steps.signing.outputs.signing_source }} |"
             echo "| **Cert SHA-1** | \`${{ steps.signing.outputs.cert_sha1 }}\` |"
+            echo "| **Cert SHA-256** | \`${{ steps.signing.outputs.cert_sha256 }}\` |"
             echo "| **Artifact Name** | \`CollTalk-Android-Debug\` |"
+            echo "| **Release Eligibility** | \`STAGING RC — Requires Green CI + Blaze Deploy + Physical Device QA + Owner Approval\` |"
             echo ""
-            echo "> **Notice:** Confirm that **Android Unit Tests**, **Android Lint**, **Firebase Security Tests**, and **Cloud Functions & Config Tests** also passed before treating this APK as validated."
+            echo "> **Notice:** Confirm that **Android Unit & Robolectric Tests**, **Android Lint**, **Firebase Security & Phase 9 E2E Tests**, and **Cloud Functions & Config Tests** all pass green before installing this staging RC APK."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK Artifact
@@ -277,11 +284,12 @@ jobs:
             keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=CollTalk Debug,O=CollTalk,C=US"
           fi
 
-      - name: Run Android JVM Unit Tests
+      - name: Run Android JVM & Robolectric Integration Tests + Release Compile Check
         run: |
           ./gradlew :app:testDebugUnitTest \
             --tests "com.example.CollTalkProductionModelsTest" \
             --tests "com.example.ExampleUnitTest" \
+            --tests "com.example.ExampleRobolectricTest" \
             --tests "com.example.ThemeModeTest" \
             --tests "com.example.FreshAccountAndErrorTest" \
             --tests "com.example.Phase2AuthAndDiscoveryTest" \
@@ -291,7 +299,9 @@ jobs:
             --tests "com.example.Phase6CampusEcosystemTest" \
             --tests "com.example.Phase7CareerHubTest" \
             --tests "com.example.Phase8SecurityAndPrivacyTest" \
+            --tests "com.example.Phase9IntegrationAndCujTest" \
             --no-daemon --stacktrace
+          ./gradlew :app:compileReleaseKotlin --no-daemon --stacktrace
 
       - name: Upload Unit Test Reports
         if: always()
@@ -387,11 +397,11 @@ jobs:
           npm install -g firebase-tools
           firebase --version
 
-      - name: Run Firestore, Storage & Phase 1–8 Security Suites
+      - name: Run Firestore, Storage & Phase 1–9 Security and E2E Suites
         run: |
           set -o pipefail
           firebase emulators:exec --only firestore,storage --project demo-no-project \
-            "node --test --test-reporter=spec firestore.test.js && node --test --test-reporter=spec storage.test.js && node --test --test-reporter=spec phase1.integration.test.js && node --test --test-reporter=spec phase2.auth_discovery.test.js && node --test --test-reporter=spec phase3.messaging.test.js && node --test --test-reporter=spec phase4.social.test.js && node --test --test-reporter=spec phase5.profile.test.js && node --test --test-reporter=spec phase6.campus.test.js && node --test --test-reporter=spec phase7.career.test.js && node --test --test-reporter=spec phase8.security.test.js" \
+            "node --test --test-reporter=spec firestore.test.js && node --test --test-reporter=spec storage.test.js && node --test --test-reporter=spec phase1.integration.test.js && node --test --test-reporter=spec phase2.auth_discovery.test.js && node --test --test-reporter=spec phase3.messaging.test.js && node --test --test-reporter=spec phase4.social.test.js && node --test --test-reporter=spec phase5.profile.test.js && node --test --test-reporter=spec phase6.campus.test.js && node --test --test-reporter=spec phase7.career.test.js && node --test --test-reporter=spec phase8.security.test.js && node --test --test-reporter=spec phase9.e2e_integration.test.js" \
             | tee firebase-security-results.txt
 
       - name: Upload Firebase Security Report
