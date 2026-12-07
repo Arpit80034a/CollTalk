@@ -588,8 +588,9 @@ test("P1-09 & P1-10. Canonical Phase 1 Cloud Storage upload/download authorizati
 
   // Immediate revocation: removing User B from conversation revokes Storage read immediately
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("conversations").doc(convId).update({ memberIds: [USER_A] });
-    await ctx.firestore().collection("conversations").doc(convId).collection("members").doc(USER_B).update({ membershipStatus: "removed" });
+    const db = ctx.firestore();
+    await db.collection("conversations").doc(convId).update({ memberIds: [USER_A] });
+    await db.collection("conversations").doc(convId).collection("members").doc(USER_B).update({ membershipStatus: "removed" });
   });
   await assertFails(stB.ref(chatPath).getMetadata());
 });

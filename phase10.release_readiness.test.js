@@ -12,9 +12,10 @@ function readPngDimensions(filePath) {
   return { width, height };
 }
 
-test("P10-01. Permanent application identity, target API 36, minSdk 24, and debug/release App Check isolation", () => {
+test("P10-01a. Source-level application identity, target API 36, minSdk 24, Firebase XML/rc alignment, and debug/release App Check isolation", () => {
   const gradle = fs.readFileSync("./app/build.gradle.kts", "utf8");
-  const googleServices = JSON.parse(fs.readFileSync("./app/google-services.json", "utf8"));
+  const firebaserc = JSON.parse(fs.readFileSync("./.firebaserc", "utf8"));
+  const appletXml = fs.readFileSync("./app/src/main/res/values/firebase_applet_config.xml", "utf8");
 
   // Preserve established applicationId unless an explicit owner migration decision is made
   assert.match(
@@ -22,10 +23,17 @@ test("P10-01. Permanent application identity, target API 36, minSdk 24, and debu
     /applicationId\s*=\s*"com\.aistudio\.colltalk\.vqxkrm"/,
     "applicationId must remain stable until owner explicitly authorizes migration"
   );
-  assert.equal(
-    googleServices.client?.[0]?.client_info?.android_client_info?.package_name,
-    "com.aistudio.colltalk.vqxkrm",
-    "google-services.json package_name must match app/build.gradle.kts applicationId"
+
+  // Repository-tracked .firebaserc and firebase_applet_config.xml must point to an authorized non-placeholder project & named DB
+  const stagingProject = firebaserc.projects?.default || "";
+  assert.ok(
+    stagingProject.length > 0 && stagingProject !== "remixed-project-id",
+    ".firebaserc default project must be a real, non-placeholder Firebase project ID"
+  );
+  assert.match(
+    appletXml,
+    /name="firestore_database_id"[^>]*>ai-studio-android-colltalk-[a-z0-9-]+<\/string>/,
+    "firebase_applet_config.xml must declare the canonical CollTalk named Firestore database ID"
   );
 
   // Google Play Android 16 (API 36) target API compliance (effective Aug 31, 2026)
@@ -47,6 +55,47 @@ test("P10-01. Permanent application identity, target API 36, minSdk 24, and debu
   assert.match(flags, /includeDemoDataFallback:\s*Boolean\s*=\s*false/);
   assert.match(flags, /schoolBridgeEnabled:\s*Boolean\s*=\s*false/);
   assert.match(flags, /webrtcCallsEnabled:\s*Boolean\s*=\s*false/);
+});
+
+test("P10-01b. Authorized google-services.json Firebase Android client registration (strict when file present or REQUIRE_GOOGLE_SERVICES_JSON=true)", (t) => {
+  const gsPath = process.env.GOOGLE_SERVICES_JSON_PATH || "./app/google-services.json";
+  const requireConfig = process.env.REQUIRE_GOOGLE_SERVICES_JSON === "true";
+
+  if (!fs.existsSync(gsPath)) {
+    if (requireConfig) {
+      assert.fail(
+        `Missing required Firebase Android client config at ${gsPath}. Configure GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON_PRODUCTION_BASE64 secret before building or releasing.`
+      );
+    }
+    const warning =
+      `[UNVERIFIED] ${gsPath} is not present in this checkout (and REQUIRE_GOOGLE_SERVICES_JSON!=true). ` +
+      `Configure GitHub Secret GOOGLE_SERVICES_JSON_BASE64 to verify Firebase Android client registration in CI; ` +
+      `no synthetic or unrelated Firebase config is substituted.`;
+    console.warn(warning);
+    t.diagnostic(warning);
+    return;
+  }
+
+  const gradle = fs.readFileSync("./app/build.gradle.kts", "utf8");
+  const appIdMatch = gradle.match(/applicationId\s*=\s*"([^"]+)"/);
+  assert.ok(appIdMatch, "app/build.gradle.kts must define applicationId");
+  const expectedAppId = appIdMatch[1];
+
+  const googleServices = JSON.parse(fs.readFileSync(gsPath, "utf8"));
+  const projectId = googleServices.project_info?.project_id || "";
+  assert.ok(
+    projectId.length > 0 && projectId !== "remixed-project-id",
+    `google-services.json project_id must be a valid non-placeholder Firebase project (got "${projectId}")`
+  );
+
+  const clients = googleServices.client || [];
+  const matchingClient = clients.find(
+    (c) => c.client_info?.android_client_info?.package_name === expectedAppId
+  );
+  assert.ok(
+    matchingClient,
+    `google-services.json must contain an authorized Android client matching applicationId "${expectedAppId}"`
+  );
 });
 
 test("P10-02. Google Play Policy compliance: manifest permissions, backup rules, app title, and no DCL", () => {
@@ -113,15 +162,20 @@ test("P10-03. Store listing graphics (512x512 icon & 1024x500 feature graphic) a
   }
 });
 
-test("P10-04. Manual Play release workflow enforces security gates, rejects debug cert, outputs CollTalk-release.aab, and never auto-publishes", () => {
+test("P10-04. Manual Play release workflow enforces security gates, uses modern SDK action, rejects debug cert, outputs CollTalk-release.aab, and never auto-publishes", () => {
   const workflow = fs.readFileSync("./.github/workflows/play-release.yml", "utf8");
+  const runnerScript = fs.readFileSync("./scripts/run-firebase-emulator-tests.js", "utf8");
 
   assert.match(workflow, /^\s*workflow_dispatch:/m, "play-release.yml must be manual workflow_dispatch only");
   assert.doesNotMatch(workflow, /^\s*push:/m, "play-release.yml must NOT auto-run on push");
   assert.ok(workflow.includes("environment: production"), "play-release.yml must require protected production environment");
+  assert.ok(workflow.includes("./.github/actions/setup-android-sdk"), "play-release.yml must use reusable setup-android-sdk action");
+  assert.equal(workflow.includes("android-actions/setup-android"), false, "play-release.yml must NOT use deprecated android-actions/setup-android");
   assert.ok(workflow.includes("CollTalk-release.aab"), "play-release.yml must generate CollTalk-release.aab");
   assert.ok(workflow.includes("CollTalk-release.apk"), "play-release.yml must generate CollTalk-release.apk");
-  assert.ok(workflow.includes("phase9.e2e_integration.test.js"), "play-release.yml must run Phase 9 E2E gate");
+  assert.ok(workflow.includes("scripts/run-firebase-emulator-tests.js"), "play-release.yml must run full emulator orchestrator");
+  assert.ok(runnerScript.includes("phase9.e2e_integration.test.js"), "emulator orchestrator must run Phase 9 E2E gate");
+  assert.ok(workflow.includes("REQUIRE_GOOGLE_SERVICES_JSON=true"), "play-release.yml must strictly verify production google-services.json");
   assert.ok(workflow.includes("phase10.release_readiness.test.js"), "play-release.yml must run Phase 10 policy gate");
   assert.ok(workflow.includes("DebugAppCheckProviderFactory"), "play-release.yml must audit release DEX for debug App Check");
   assert.ok(workflow.includes("KNOWN_DEBUG_SHA256"), "play-release.yml must reject ordinary debug signing certificates");

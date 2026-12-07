@@ -13,16 +13,16 @@
 
 | Item | Status | Notes |
 |---|---|---|
-| Firebase project & Android app registration (`com.aistudio.colltalk.vqxkrm`) | **Already configured** | Present in `app/google-services.json` and `app/src/main/res/values/firebase_applet_config.xml`. |
-| Named Firestore database (`ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`) | **Already configured** | Aligned across `firebase.json`, `firebase_applet_config.xml`, and `functions/index.js` (verified by `config.test.js`). |
-| Updated `firestore.rules` | **Deployed via RPC** | Deployed with all R1–R6 hardening rules. |
-| Default `(default)` Firestore database for Storage Rules v2 cross-service mirror | **Requires developer action** | Must exist in Firebase Console so Cloud Functions `mirror*Auth` can mirror authorization metadata for `storage.rules`. |
-| `firestore.indexes.json` deployment | **Requires developer action** | Deploy via Firebase CLI (`firebase deploy --only firestore:indexes`). |
-| `storage.rules` deployment | **Requires developer action** | Deploy via Firebase CLI (`firebase deploy --only storage`). |
-| Cloud Functions deployment (`functions/`) | **Requires developer action (Blaze)** | Required for push notifications, counter reconciliation, Storage auth mirror, trusted feeds/stories, moderated media access, and web account deletion. |
+| Firebase project & Android app registration (`com.aistudio.colltalk.vqxkrm`) | **Already configured** | Present locally in `app/google-services.json` and `app/src/main/res/values/firebase_applet_config.xml`. Because AI Studio strips `app/google-services.json` during GitHub sync, store its single-line base64 string in GitHub Secret **`GOOGLE_SERVICES_JSON_BASE64`** for cloud CI builds. |
+| Named Firestore database (`ai-studio-android-colltalk-efa98a9e-d1fb-4603-94c4-f77b5f8e0ac6`) | **Already configured** | Aligned across `.firebaserc`, `firebase.json`, `firebase_applet_config.xml`, and `functions/index.js` (verified by `config.test.js`). |
+| Updated `firestore.rules` (Phase 11 expression-budget hardened) | **Deployed via `deploy_firebase` (`2026-12-07`)** | Deployed with all Phases 0–11 security rules + CEL 1,000-expression optimization (`97/97` emulator tests, `0` expression warnings). |
+| Default `(default)` Firestore database for Storage Rules v2 cross-service mirror | **Requires developer action** | Must exist in Firebase Console so Cloud Functions `mirror*Auth` can mirror non-PII authorization metadata for `storage.rules`. |
+| `firestore.indexes.json` deployment | **Requires developer action** | Deploy via Firebase CLI (`firebase deploy --only firestore:indexes`) or `.github/workflows/firebase-deploy.yml`. |
+| `storage.rules` deployment | **Requires developer action** | Deploy via Firebase CLI (`firebase deploy --only storage`) or `.github/workflows/firebase-deploy.yml`. |
+| Cloud Functions & Legal Hosting deployment (`functions/`, `public/`) | **Requires explicit owner approval (Blaze)** | Required for push notifications, counter reconciliation, Storage auth mirror, trusted feeds/stories, moderated media access, HMAC contact matching, and web account deletion. Do **not** upgrade to Blaze without setting Cloud Billing budget alerts first. |
 | Firebase App Check (Debug + Play Integrity) | **Requires developer action** | Register in Firebase Console before public rollout. |
 | Release Upload Keystore SHA-1 / SHA-256 | **Requires developer action** | Add in Firebase Console → Project Settings after generating your upload keystore. |
-| Cloud Billing Budget Alerts | **Requires developer action** | Set hard notifications in Google Cloud Billing if upgrading to Blaze. |
+| Cloud Billing Budget Alerts | **Requires developer action** | Set hard notifications in Google Cloud Billing before upgrading to Blaze. |
 
 ---
 

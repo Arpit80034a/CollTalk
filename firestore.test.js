@@ -1445,4 +1445,123 @@ test("R7. Fresh clean account creation (blank institution) and owner-only users/
   );
 });
 
+test("32. Phase 11 regression: wide private user profile update and conversation metadata/admin updates stay within Firestore 1,000-expression budget while blocking immutable field tampering", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+
+  // Create full private user record for Alice
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validPrivateProfile(ALICE_UID, now, { username: "alice.p11" }))
+  );
+
+  // Wide multi-field profile update (all tags, portfolio links, privacy & preferences) MUST succeed without hitting 1,000-expression limit
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      fullName: "Alice Verma (CS)",
+      pronouns: "she/her",
+      bio: "Building distributed Android systems and robotics telemetry.",
+      campus: "North Campus",
+      faculty: "Engineering",
+      department: "Computer Science",
+      programme: "B.Tech CSE",
+      graduationYear: "2027",
+      skills: ["Kotlin", "Compose"],
+      interests: ["Systems", "AI"],
+      academicInterests: ["Compilers", "Distributed Systems"],
+      researchInterests: ["Edge ML"],
+      guidanceTopics: ["Internships"],
+      portfolioLinks: [{ label: "GitHub", url: "https://github.com/alice-verma" }],
+      mentorshipAvailable: true,
+      profileVisibility: "institution",
+      messagingAvailability: "connections",
+      hideMessagePreview: true,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Immutable server-controlled fields MUST STILL be strictly rejected on update
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      approvedVerificationStatus: "Verified",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      verifiedInstitutionId: "inst_du",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      accountStatus: "suspended",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Seed group conversation with Alice as owner and Bob as regular member
+  const grpId = "grp_p11_budget_check";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("conversations").doc(grpId).set({
+      conversationId: grpId,
+      type: "group",
+      title: "Systems Study Group",
+      createdBy: ALICE_UID,
+      memberIds: [ALICE_UID, BOB_UID],
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("conversations").doc(grpId).collection("members").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      role: "owner",
+      membershipStatus: "active",
+      joinedAt: now,
+    });
+    await db.collection("conversations").doc(grpId).collection("members").doc(BOB_UID).set({
+      uid: BOB_UID,
+      role: "member",
+      membershipStatus: "active",
+      joinedAt: now,
+    });
+  });
+
+  // Regular active member Bob can update lastMessage metadata only
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(grpId).update({
+      lastMessagePreview: "Uploaded lab 4 notes",
+      lastMessageSenderId: BOB_UID,
+      lastMessageAt: new Date(Date.now() - 1500),
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+  // Regular member Bob CANNOT change group title or memberIds
+  await assertFails(
+    bobDb.collection("conversations").doc(grpId).update({
+      title: "Hijacked Group",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Conversation owner Alice CAN update title, description & memberIds
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(grpId).update({
+      title: "Distributed Systems Lab",
+      description: "Weekly paper reading & benchmark reviews",
+      memberIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  // Even owner CANNOT tamper with immutable conversation type or createdBy
+  await assertFails(
+    aliceDb.collection("conversations").doc(grpId).update({
+      type: "channel",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+
 

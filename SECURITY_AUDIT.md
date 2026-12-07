@@ -1,8 +1,8 @@
 # CollTalk — Independent Security Audit & Verification Report
 
-**Audit Date (UTC):** `2026-12-06` (Phase 8 — Production Security, Privacy & Reliability Hardening)  
+**Audit Date (UTC):** `2026-12-07` (Phase 11 — Confirmed CI Root-Cause Repair & Firestore Rules Expression-Budget Optimization)  
 **Authoritative Security Specification:** `docs/SECURITY_MODEL.md`  
-**Scope:** `firestore.rules`, `firestore.indexes.json`, `storage.rules`, `firebase.json`, `functions/index.js`, `functions/handlers.js`, `app/build.gradle.kts`, `app/src/debug/.../AppCheckHelper.kt`, `app/src/release/.../AppCheckHelper.kt`, `ReliabilityMonitor.kt`, `FirestoreErrorHandler.kt`, `SafetyModerationRepository.kt`, `SafetyModerationScreen.kt`, `AiAssistantRepository.kt`, `AiAssistantScreen.kt`, `AccountSecurityScreen.kt`, `AndroidManifest.xml`, `backup_rules.xml`, `data_extraction_rules.xml`, `public/legal/*.html`, root legal `*.md`, `docs/E2EE_ARCHITECTURE_ROADMAP.md`, `.github/workflows/*.yml`, and all 164 automated tests.
+**Scope:** `firestore.rules`, `firestore.indexes.json`, `storage.rules`, `firebase.json`, `functions/index.js`, `functions/handlers.js`, `app/build.gradle.kts`, `app/src/debug/.../AppCheckHelper.kt`, `app/src/release/.../AppCheckHelper.kt`, `ReliabilityMonitor.kt`, `FirestoreErrorHandler.kt`, `SafetyModerationRepository.kt`, `SafetyModerationScreen.kt`, `AiAssistantRepository.kt`, `AiAssistantScreen.kt`, `AccountSecurityScreen.kt`, `AndroidManifest.xml`, `backup_rules.xml`, `data_extraction_rules.xml`, `public/legal/*.html`, root legal `*.md`, `docs/E2EE_ARCHITECTURE_ROADMAP.md`, `.github/actions/setup-android-sdk/action.yml`, `.github/workflows/*.yml`, `scripts/run-firebase-emulator-tests.js`, and all 181 automated tests.
 
 ---
 
@@ -27,26 +27,23 @@
 | **REL-02** | Out-of-Order Counter Drift | Simple `+1/-1` deltas drifted on out-of-order events. | Authoritative subcollection reconciliation (`reconcilePostCounter`) with event-ID replay skip. | **R9, R10, F13** (PASS) |
 | **REL-03** | Partial Account Deletion Corruption | Partial failures left orphaned auth/username/storage state. | Checkpointed `_deletionJobs/{targetUid}`, `usernameOwners`, `_phoneLookupIndex`, `portfolioItems`, `follows`, `connections`, `presence`, `hiddenContent`, `(default)` mirror & Storage cleanup with idempotent retry. | **R11, R12, F16, SEC8-09** (PASS) |
 | **CHILD-01** | Under-18 Access Guard | Ensure minors (`School Student`) cannot register in v1.0. | Locked `FeatureFlags.schoolBridgeEnabled = false`, enforced 18+ onboarding gate, and rejected `School Student` in `firestore.rules`. | **SEC8-11, Phase8SecurityAndPrivacyTest** (PASS) |
+| **SEC-14** | Firestore Rules CEL 1,000-Expression Budget Risk | Non-short-circuiting `\|\|` field validators on `users/{userId}` update and triple `isActiveConversationMember()` lookups on `conversations/{conversationId}` update emitted `maximum of 1000 expressions` warnings in Workflow #12, risking false-denials on wide legitimate updates. | Refactored `users/{userId}` `allow update` (`canUpdatePrivateUser`, `isValidPrivateUserStrings`, `isValidPrivateUserEnumsAndLists`, `sOk`, `isValidTagList`, `isValidPortfolioLinksList`) to compute `affectedKeys()` once and guard untouched keys with lazy ternary (`?:`) expressions while preserving strict `changed.hasOnly([...])` immutability of server-owned fields (`approvedVerificationStatus`, `approvedRole`, `verifiedInstitutionId`, `schoolBridgeApproved`, `accountStatus`, `userId`, `createdAt`). Refactored `conversations/{conversationId}` `allow update` into single-lookup `isValidConversationUpdate` reading `existing()` and fetching `members/$(uid())` once. Zero security invariants weakened. | **Firestore Test 32** (19-field wide profile update + tamper denial + conversation admin/publisher checks) & **`EXPR_1000_WARNINGS=0`** across all 11 suites (PASS) |
 
 ---
 
-## 2. Reproduced Automated Verification Results (`2026-12-06`)
+## 2. Reproduced Automated Verification Results (`2026-12-07` — Local Dev Container)
 
 | Suite | Command | Result |
 |---|---|---|
-| Firestore Security Rules | `firebase emulators:exec ... "node --test firestore.test.js"` | **21 / 21 PASSED** |
-| Cloud Storage Security Rules | `firebase emulators:exec ... "node --test storage.test.js"` | **4 / 4 PASSED** |
-| Phase 1–7 Integration & Security Suites | `phase1.integration.test.js` .. `phase7.career.test.js` | **63 / 63 PASSED** (`9+5+7+10+10+7+15`) |
-| **Phase 8 Adversarial Security & Privacy Suite** | `firebase emulators:exec ... "node --test phase8.security.test.js"` | **5 / 5 PASSED** (`SEC8-01..SEC8-13`) |
-| Cloud Functions Unit Handlers | `node --test functions.test.js` | **7 / 7 PASSED** |
-| DB & CI Configuration Integrity | `node --test config.test.js` | **3 / 3 PASSED** |
-| **Android JVM & Robolectric Unit Tests** | `gradle :app:testDebugUnitTest --rerun-tasks` | **61 / 61 PASSED** (incl. `Phase8SecurityAndPrivacyTest` 6/6) |
-| **Release Source-Set Compilation** | `gradle :app:compileReleaseKotlin` | **BUILD SUCCESSFUL** (zero `firebase-appcheck-debug`) |
-| Android Lint | `gradle :app:lintDebug` | **0 blocking errors** |
-| Debug APK Assembly | `compile_applet` + `gradle :app:assembleDebug` | **BUILD SUCCESSFUL** (`37,957,040` bytes, SHA-256 `0b7440ea18501642e810c586ef766035c701459adbeb0606e16279c95ab26ff0`) |
-| Live Firestore Rules Deployment | `deploy_firebase` (`gen-lang-client-0021037217`) | **DEPLOYED** |
+| **All 11 Firebase Emulator Suites** | `firebase emulators:exec --only firestore,storage --project demo-no-project "node scripts/run-firebase-emulator-tests.js"` | **11 / 11 suites — 97 / 97 PASSED** (`22` Firestore incl. Test 32, `4` Storage, `9` Ph1, `5` Ph2, `7` Ph3, `10` Ph4, `10` Ph5, `7` Ph6, `15` Ph7, `5` Ph8, `3` Ph9), **`0` 1,000-expression warnings** |
+| **Cloud Functions, Config & Phase 10** | `node --test --test-reporter=spec functions.test.js config.test.js phase10.release_readiness.test.js` | **15 / 15 PASSED** (`7` Functions + `3` Config + `5` Phase 10 `P10-01a/b..P10-04`) |
+| **Android JVM & Robolectric Unit Tests** | `gradle :app:testDebugUnitTest --rerun-tasks --no-daemon` | **14 / 14 classes — 69 / 69 PASSED** (`0` skipped, `0` failed) |
+| **Release Source-Set Compilation** | `gradle :app:compileReleaseKotlin --no-daemon` | **BUILD SUCCESSFUL** (zero `firebase-appcheck-debug`) |
+| Android Lint | `gradle :app:lintDebug --no-daemon` | **0 blocking errors** |
+| Full Applet Compilation | `compile_applet` | **BUILD SUCCEEDED** |
+| Live Staging Firestore Rules Deployment | `deploy_firebase` (`gen-lang-client-0021037217`) | **DEPLOYED (`2026-12-07`)** |
 
-**Combined Automated Pass Rate:** **164 / 164 PASSED (100%)** (`61` Android JVM/Robolectric + `103` Firebase/Node).
+**Combined Local Automated Pass Rate:** **181 / 181 PASSED (100%)** (`69` Android JVM/Robolectric + `97` Firebase Emulator + `15` Functions/Config/Phase 10). Remote GitHub Actions confirmation remains **pending push** of Phase 11 commit to `main`.
 
 ---
 

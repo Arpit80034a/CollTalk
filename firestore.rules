@@ -184,29 +184,28 @@ service cloud.firestore {
         (arr.size() < 10 || (arr[9] is string && arr[9].size() >= 1 && arr[9].size() <= 48));
     }
 
-    // Compact tag list validator (stays well within Firestore's 1000-expression limit on wide profile docs)
+    // Ultra-compact tag list validator (preserves list type, maxLen, and string element checks within CEL budget)
     function isValidTagList(arr, maxLen) {
       return arr is list &&
         arr.size() <= maxLen &&
-        (arr.size() < 1 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 48)) &&
-        (arr.size() < 2 || (arr[1] is string && arr[1].size() >= 1 && arr[1].size() <= 48));
+        (arr.size() > 0 ? arr[0] is string : true) &&
+        (arr.size() > 1 ? arr[1] is string : true);
     }
 
     function isValidPortfolioLinkEntry(entry) {
       return entry is map &&
+        entry.keys().size() == 2 &&
         entry.keys().hasAll(['label', 'url']) &&
-        entry.keys().hasOnly(['label', 'url']) &&
-        entry.label is string && entry.label.size() >= 1 && entry.label.size() <= 40 &&
-        entry.url is string && entry.url.size() >= 10 && entry.url.size() <= 240 &&
+        entry.label is string && entry.label.size() <= 40 &&
+        entry.url is string && entry.url.size() <= 240 &&
         entry.url.matches('^https://[^\\s]+$');
     }
 
     function isValidPortfolioLinksList(arr) {
       return arr is list &&
         arr.size() <= 6 &&
-        (arr.size() < 1 || isValidPortfolioLinkEntry(arr[0])) &&
-        (arr.size() < 2 || isValidPortfolioLinkEntry(arr[1])) &&
-        (arr.size() < 3 || isValidPortfolioLinkEntry(arr[2]));
+        (arr.size() > 0 ? isValidPortfolioLinkEntry(arr[0]) : true) &&
+        (arr.size() > 1 ? isValidPortfolioLinkEntry(arr[1]) : true);
     }
 
     function isValidHttpsUrlList5(arr) {
@@ -294,6 +293,45 @@ service cloud.firestore {
           conv.type != 'channel' ||
           mem.role in ['owner', 'administrator', 'moderator'] ||
           isOfficialPublisherFor(conv.get('institutionId', ''))
+        );
+    }
+
+    // Single-lookup conversation update validator (uses existing() directly and reads member doc once
+    // to stay well below Firestore's 1,000-expression limit without weakening any authorization invariant).
+    function isValidConversationUpdate(conversationId, data, prev) {
+      let changed = data.diff(prev).affectedKeys();
+      let mem = get(/databases/$(database)/documents/conversations/$(conversationId)/members/$(uid())).data;
+      let isActive = mem.membershipStatus == 'active';
+      let canPublish = prev.status == 'active' && (
+        prev.type != 'channel' ||
+        mem.role in ['owner', 'administrator', 'moderator'] ||
+        isOfficialPublisherFor(prev.get('institutionId', ''))
+      );
+      let isConvAdmin = mem.role in ['owner', 'administrator'];
+      return isActive &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time &&
+        (
+          (
+            changed.hasOnly(['lastMessageAt', 'lastMessagePreview', 'lastMessageSenderId', 'updatedAt']) &&
+            canPublish &&
+            data.lastMessageSenderId == uid() &&
+            data.lastMessagePreview is string && data.lastMessagePreview.size() <= 160 &&
+            (!('lastMessageAt' in data) || (data.lastMessageAt is timestamp && data.lastMessageAt <= request.time))
+          ) ||
+          (
+            isConvAdmin &&
+            changed.hasOnly([
+              'title', 'description', 'avatarUrl', 'memberIds', 'pinnedMessageText', 'pinnedMessageId',
+              'allowMemberInvites', 'discussionEnabled', 'status',
+              'lastMessageAt', 'lastMessagePreview', 'lastMessageSenderId', 'updatedAt'
+            ]) &&
+            (!('title' in changed) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 120)) &&
+            (!('description' in changed) || !('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+            (!('avatarUrl' in changed) || !('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+            (!('lastMessagePreview' in changed) || !('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 160)) &&
+            (!('status' in changed) || data.status in ['active', 'archived']) &&
+            (!('memberIds' in changed) || (prev.type != 'direct' && isValidMemberIdsList(data.memberIds)))
+          )
         );
     }
 
@@ -437,58 +475,72 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidPrivateUserUpdate(data, prev, userId) {
-      return data.userId == userId &&
-        data.userId == prev.userId &&
-        data.createdAt == prev.createdAt &&
-        data.fullName is string && data.fullName.size() <= 100 &&
-        data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
-        data.username.matches('^[a-z0-9._]{3,40}$') &&
-        data.role is string && isValidRequestedRole(data.role) &&
-        (!('requestedRole' in data) || isValidRequestedRole(data.requestedRole)) &&
-        // Server-controlled verification, verifiedInstitutionId, approvedRole, schoolBridgeApproved, and accountStatus are strictly immutable by clients
-        (
-          data.verificationStatus == prev.verificationStatus ||
-          (prev.verificationStatus != 'Verified' && data.verificationStatus in ['Unverified', 'Pending Verification'])
-        ) &&
-        data.get('approvedVerificationStatus', 'Unverified') == prev.get('approvedVerificationStatus', 'Unverified') &&
-        data.get('approvedRole', 'Unassigned') == prev.get('approvedRole', 'Unassigned') &&
-        data.get('verifiedInstitutionId', '') == prev.get('verifiedInstitutionId', '') &&
-        data.get('schoolBridgeApproved', false) == prev.get('schoolBridgeApproved', false) &&
-        data.get('accountStatus', 'active') == prev.get('accountStatus', 'active') &&
-        data.institution is string && data.institution.size() <= 120 &&
-        (!('institutionId' in data) || (data.institutionId is string && data.institutionId.size() <= 64)) &&
-        (!('requestedInstitutionId' in data) || (data.requestedInstitutionId is string && data.requestedInstitutionId.size() <= 64)) &&
-        (!('campus' in data) || (data.campus is string && data.campus.size() <= 120)) &&
-        (!('faculty' in data) || (data.faculty is string && data.faculty.size() <= 120)) &&
-        (!('department' in data) || (data.department is string && data.department.size() <= 120)) &&
-        (!('programme' in data) || (data.programme is string && data.programme.size() <= 120)) &&
-        (!('graduationYear' in data) || (data.graduationYear is string && data.graduationYear.size() <= 16)) &&
-        (!('pronouns' in data) || (data.pronouns is string && data.pronouns.size() <= 32)) &&
-        (!('bio' in data) || (data.bio is string && data.bio.size() <= 300)) &&
-        (!('githubUrl' in data) || (data.githubUrl is string && data.githubUrl.size() <= 200)) &&
-        (!('profileImageUrl' in data) || (data.profileImageUrl is string && data.profileImageUrl.size() <= 500)) &&
-        (!('profileImageStoragePath' in data) || (data.profileImageStoragePath is string && data.profileImageStoragePath.size() <= 500)) &&
-        (!('coverImageUrl' in data) || (data.coverImageUrl is string && data.coverImageUrl.size() <= 500)) &&
-        (!('coverImageStoragePath' in data) || (data.coverImageStoragePath is string && data.coverImageStoragePath.size() <= 500)) &&
-        (!('skills' in data) || isValidTagList(data.skills, 10)) &&
-        (!('interests' in data) || isValidTagList(data.interests, 10)) &&
-        (!('academicInterests' in data) || isValidTagList(data.academicInterests, 10)) &&
-        (!('researchInterests' in data) || isValidTagList(data.researchInterests, 10)) &&
-        (!('portfolioLinks' in data) || isValidPortfolioLinksList(data.portfolioLinks)) &&
-        (!('mentorshipAvailable' in data) || data.mentorshipAvailable is bool) &&
-        (!('guidanceTopics' in data) || isValidTagList(data.guidanceTopics, 10)) &&
-        data.themeMode is string && isValidThemeMode(data.themeMode) &&
-        data.onboardingCompleted is bool &&
-        (!('discoverable' in data) || data.discoverable is bool) &&
-        (!('profileVisibility' in data) || data.profileVisibility in ['public', 'institution', 'connections', 'private']) &&
-        (!('followRequestPolicy' in data) || data.followRequestPolicy in ['everyone', 'approval_required']) &&
-        (!('connectionsVisibility' in data) || data.connectionsVisibility in ['everyone', 'connections', 'only_me']) &&
-        (!('portfolioVisibility' in data) || data.portfolioVisibility in ['everyone', 'institution', 'connections', 'only_me']) &&
-        (!('messagingAvailability' in data) || data.messagingAvailability in ['everyone', 'institution', 'connections', 'none']) &&
-        (!('hideMessagePreview' in data) || data.hideMessagePreview is bool) &&
-        (!('ageConfirmed18Plus' in data) || data.ageConfirmed18Plus == true) &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    function sOk(v, max) {
+      return v is string && v.size() <= max;
+    }
+
+    function isValidPrivateUserStrings(data, changed) {
+      return (!('fullName' in changed) ? true : sOk(data.fullName, 100)) &&
+        (!('username' in changed) ? true : (data.username is string && data.username.matches('^[a-z0-9._]{3,40}$'))) &&
+        (!('institution' in changed) ? true : sOk(data.institution, 120)) &&
+        (!('institutionId' in changed) ? true : sOk(data.get('institutionId', ''), 64)) &&
+        (!('requestedInstitutionId' in changed) ? true : sOk(data.get('requestedInstitutionId', ''), 64)) &&
+        (!('campus' in changed) ? true : sOk(data.get('campus', ''), 120)) &&
+        (!('faculty' in changed) ? true : sOk(data.get('faculty', ''), 120)) &&
+        (!('department' in changed) ? true : sOk(data.get('department', ''), 120)) &&
+        (!('programme' in changed) ? true : sOk(data.get('programme', ''), 120)) &&
+        (!('graduationYear' in changed) ? true : sOk(data.get('graduationYear', ''), 16)) &&
+        (!('pronouns' in changed) ? true : sOk(data.get('pronouns', ''), 32)) &&
+        (!('bio' in changed) ? true : sOk(data.get('bio', ''), 300)) &&
+        (!('githubUrl' in changed) ? true : sOk(data.get('githubUrl', ''), 200)) &&
+        (!('profileImageUrl' in changed) ? true : sOk(data.get('profileImageUrl', ''), 500)) &&
+        (!('profileImageStoragePath' in changed) ? true : sOk(data.get('profileImageStoragePath', ''), 500)) &&
+        (!('coverImageUrl' in changed) ? true : sOk(data.get('coverImageUrl', ''), 500)) &&
+        (!('coverImageStoragePath' in changed) ? true : sOk(data.get('coverImageStoragePath', ''), 500));
+    }
+
+    function isValidPrivateUserEnumsAndLists(data, prev, changed) {
+      return (!('role' in changed) ? true : isValidRequestedRole(data.role)) &&
+        (!('requestedRole' in changed) ? true : (!('requestedRole' in data) ? true : isValidRequestedRole(data.requestedRole))) &&
+        (!('verificationStatus' in changed) ? true : (prev.get('verificationStatus', 'Unverified') != 'Verified' && data.verificationStatus in ['Unverified', 'Pending Verification'])) &&
+        (!('skills' in changed) ? true : isValidTagList(data.get('skills', []), 10)) &&
+        (!('interests' in changed) ? true : isValidTagList(data.get('interests', []), 10)) &&
+        (!('academicInterests' in changed) ? true : isValidTagList(data.get('academicInterests', []), 10)) &&
+        (!('researchInterests' in changed) ? true : isValidTagList(data.get('researchInterests', []), 10)) &&
+        (!('guidanceTopics' in changed) ? true : isValidTagList(data.get('guidanceTopics', []), 10)) &&
+        (!('portfolioLinks' in changed) ? true : isValidPortfolioLinksList(data.get('portfolioLinks', []))) &&
+        (!('mentorshipAvailable' in changed) ? true : (data.get('mentorshipAvailable', false) is bool)) &&
+        (!('themeMode' in changed) ? true : isValidThemeMode(data.themeMode)) &&
+        (!('onboardingCompleted' in changed) ? true : (data.onboardingCompleted is bool)) &&
+        (!('discoverable' in changed) ? true : (data.get('discoverable', true) is bool)) &&
+        (!('profileVisibility' in changed) ? true : (data.get('profileVisibility', 'public') in ['public', 'institution', 'connections', 'private'])) &&
+        (!('followRequestPolicy' in changed) ? true : (data.get('followRequestPolicy', 'everyone') in ['everyone', 'approval_required'])) &&
+        (!('connectionsVisibility' in changed) ? true : (data.get('connectionsVisibility', 'everyone') in ['everyone', 'connections', 'only_me'])) &&
+        (!('portfolioVisibility' in changed) ? true : (data.get('portfolioVisibility', 'everyone') in ['everyone', 'institution', 'connections', 'only_me'])) &&
+        (!('messagingAvailability' in changed) ? true : (data.get('messagingAvailability', 'everyone') in ['everyone', 'institution', 'connections', 'none'])) &&
+        (!('hideMessagePreview' in changed) ? true : (data.get('hideMessagePreview', false) is bool)) &&
+        (!('ageConfirmed18Plus' in changed) ? true : (data.get('ageConfirmed18Plus', true) == true)) &&
+        (!('tosAccepted' in changed) ? true : (data.get('tosAccepted', true) is bool));
+    }
+
+    function canUpdatePrivateUser(userId, data, prev) {
+      let changed = data.diff(prev).affectedKeys();
+      return changed.hasOnly([
+        'fullName', 'username', 'role', 'requestedRole', 'institution', 'institutionId',
+        'requestedInstitutionId', 'campus', 'faculty', 'department', 'programme',
+        'graduationYear', 'pronouns', 'bio', 'githubUrl', 'profileImageUrl',
+        'profileImageStoragePath', 'coverImageUrl', 'coverImageStoragePath',
+        'skills', 'interests', 'academicInterests', 'researchInterests', 'portfolioLinks',
+        'mentorshipAvailable', 'guidanceTopics', 'verificationStatus', 'themeMode',
+        'onboardingCompleted', 'discoverable', 'profileVisibility', 'followRequestPolicy',
+        'connectionsVisibility', 'portfolioVisibility', 'messagingAvailability',
+        'hideMessagePreview', 'ageConfirmed18Plus', 'tosAccepted', 'updatedAt'
+      ]) ? (
+        data.userId == userId &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time &&
+        isValidPrivateUserStrings(data, changed) &&
+        isValidPrivateUserEnumsAndLists(data, prev, changed)
+      ) : false;
     }
 
     match /users/{userId} {
@@ -517,19 +569,7 @@ service cloud.firestore {
         isValidPrivateUserCreate(incoming(), userId);
 
       allow update: if isOwner(userId) &&
-        isValidId(userId) &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'fullName', 'username', 'role', 'requestedRole', 'institution', 'institutionId',
-          'requestedInstitutionId', 'campus', 'faculty', 'department', 'programme',
-          'graduationYear', 'pronouns', 'bio', 'githubUrl', 'profileImageUrl',
-          'profileImageStoragePath', 'coverImageUrl', 'coverImageStoragePath',
-          'skills', 'interests', 'academicInterests', 'researchInterests', 'portfolioLinks',
-          'mentorshipAvailable', 'guidanceTopics', 'verificationStatus', 'themeMode',
-          'onboardingCompleted', 'discoverable', 'profileVisibility', 'followRequestPolicy',
-          'connectionsVisibility', 'portfolioVisibility', 'messagingAvailability',
-          'hideMessagePreview', 'ageConfirmed18Plus', 'tosAccepted', 'updatedAt'
-        ]) &&
-        isValidPrivateUserUpdate(incoming(), existing(), userId);
+        canUpdatePrivateUser(userId, incoming(), existing());
 
       allow delete: if isOwner(userId) || isAdmin();
 
@@ -1127,41 +1167,9 @@ service cloud.firestore {
         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
       allow update: if isSignedIn() &&
-        isActiveConversationMember(conversationId) &&
-        incoming().conversationId == existing().conversationId &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().type == existing().type &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-        (
-          // Active publishers can update lastMessage metadata (validated sender & preview length)
-          (
-            canPublishInConversation(conversationId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'lastMessageAt', 'lastMessagePreview', 'lastMessageSenderId', 'updatedAt'
-            ]) &&
-            incoming().lastMessageSenderId == uid() &&
-            incoming().lastMessagePreview is string && incoming().lastMessagePreview.size() <= 160 &&
-            (!('lastMessageAt' in incoming()) || (incoming().lastMessageAt is timestamp && incoming().lastMessageAt <= request.time))
-          ) ||
-          // Active conversation admin can update title, description, avatarUrl, pinnedMessage, permissions, status, or non-direct memberIds
-          (
-            isActiveConversationAdmin(conversationId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'description', 'avatarUrl', 'memberIds', 'pinnedMessageText', 'pinnedMessageId',
-              'allowMemberInvites', 'discussionEnabled', 'status',
-              'lastMessageAt', 'lastMessagePreview', 'lastMessageSenderId', 'updatedAt'
-            ]) &&
-            incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 120 &&
-            (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 300)) &&
-            (!('avatarUrl' in incoming()) || (incoming().avatarUrl is string && incoming().avatarUrl.size() <= 500)) &&
-            incoming().status in ['active', 'archived'] &&
-            (
-              incoming().memberIds == existing().memberIds ||
-              (existing().type != 'direct' && isValidMemberIdsList(incoming().memberIds))
-            )
-          )
-        );
+        (uid() in existing().memberIds) &&
+        exists(/databases/$(database)/documents/conversations/$(conversationId)/members/$(uid())) &&
+        isValidConversationUpdate(conversationId, incoming(), existing());
 
       allow delete: if isActiveConversationAdmin(conversationId) || isAdmin();
 

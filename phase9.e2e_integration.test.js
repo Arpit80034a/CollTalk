@@ -289,7 +289,8 @@ test("E2E-01: Full 3-account CollTalk staging journey across Auth, Profile, Disc
   // 4. Canonical direct conversation, send/receive message, unauthorized User C denied
   const dmId = `dm_${USER_A}_${USER_B}`;
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("conversations").doc(dmId).set({
+    const db = ctx.firestore();
+    await db.collection("conversations").doc(dmId).set({
       type: "direct",
       status: "active",
       title: "Alice & Bob",
@@ -299,14 +300,14 @@ test("E2E-01: Full 3-account CollTalk staging journey across Auth, Profile, Disc
       updatedAt: now,
       lastMessagePreview: "",
     });
-    await ctx.firestore().collection("conversations").doc(dmId).collection("members").doc(USER_A).set({
+    await db.collection("conversations").doc(dmId).collection("members").doc(USER_A).set({
       uid: USER_A,
       role: "member",
       status: "active",
       membershipStatus: "active",
       joinedAt: now,
     });
-    await ctx.firestore().collection("conversations").doc(dmId).collection("members").doc(USER_B).set({
+    await db.collection("conversations").doc(dmId).collection("members").doc(USER_B).set({
       uid: USER_B,
       role: "member",
       status: "active",
@@ -405,7 +406,8 @@ test("E2E-01: Full 3-account CollTalk staging journey across Auth, Profile, Disc
   // 8. Join community group chat & verify removed member immediately loses future access
   const grpId = "grp_p9_robotics";
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("conversations").doc(grpId).set({
+    const db = ctx.firestore();
+    await db.collection("conversations").doc(grpId).set({
       type: "community",
       status: "active",
       title: "Robotics Society",
@@ -414,14 +416,14 @@ test("E2E-01: Full 3-account CollTalk staging journey across Auth, Profile, Disc
       createdAt: now,
       updatedAt: now,
     });
-    await ctx.firestore().collection("conversations").doc(grpId).collection("members").doc(USER_A).set({
+    await db.collection("conversations").doc(grpId).collection("members").doc(USER_A).set({
       uid: USER_A,
       role: "admin",
       status: "active",
       membershipStatus: "active",
       joinedAt: now,
     });
-    await ctx.firestore().collection("conversations").doc(grpId).collection("members").doc(USER_B).set({
+    await db.collection("conversations").doc(grpId).collection("members").doc(USER_B).set({
       uid: USER_B,
       role: "member",
       status: "active",
@@ -433,8 +435,9 @@ test("E2E-01: Full 3-account CollTalk staging journey across Auth, Profile, Disc
   await assertSucceeds(bobDb.collection("conversations").doc(grpId).get());
   // Atomic removal of Bob from group
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("conversations").doc(grpId).update({ memberIds: [USER_A] });
-    await ctx.firestore().collection("conversations").doc(grpId).collection("members").doc(USER_B).update({
+    const db = ctx.firestore();
+    await db.collection("conversations").doc(grpId).update({ memberIds: [USER_A] });
+    await db.collection("conversations").doc(grpId).collection("members").doc(USER_B).update({
       status: "removed",
       membershipStatus: "removed",
     });

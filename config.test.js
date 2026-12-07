@@ -73,12 +73,30 @@ test("R14c. Gradle wrapper files, .firebaserc, and GitHub Actions cloud build & 
   assert.equal(fs.existsSync("./.firebaserc"), true, ".firebaserc must map staging/default Firebase project");
 
   const ci = fs.readFileSync("./.github/workflows/android-ci.yml", "utf8");
+  const sdkAction = fs.readFileSync("./.github/actions/setup-android-sdk/action.yml", "utf8");
+  const runnerScript = fs.readFileSync("./scripts/run-firebase-emulator-tests.js", "utf8");
+  const playRelease = fs.readFileSync("./.github/workflows/play-release.yml", "utf8");
+  const prerelease = fs.readFileSync("./.github/workflows/github-prerelease.yml", "utf8");
+
   assert.ok(ci.includes("workflow_dispatch:"), "android-ci.yml must support manual Run workflow button");
   assert.ok(ci.includes("CollTalk-Android-Debug"), "android-ci.yml must upload CollTalk-Android-Debug artifact");
-  assert.ok(ci.includes("chmod +x ./gradlew"), "android-ci.yml must ensure gradlew is executable");
-  assert.ok(ci.includes("android-actions/setup-android"), "android-ci.yml must configure Android SDK in cloud");
+  assert.ok(ci.includes("./.github/actions/setup-android-sdk"), "android-ci.yml must use reusable setup-android-sdk composite action");
+  assert.equal(ci.includes("android-actions/setup-android"), false, "android-ci.yml must NOT use deprecated android-actions/setup-android");
+  assert.equal(playRelease.includes("android-actions/setup-android"), false, "play-release.yml must NOT use deprecated android-actions/setup-android");
+  assert.equal(prerelease.includes("android-actions/setup-android"), false, "github-prerelease.yml must NOT use deprecated android-actions/setup-android");
+  assert.ok(sdkAction.includes("chmod +x ./gradlew"), "setup-android-sdk action must ensure gradlew is executable");
+  assert.ok(sdkAction.includes("platforms;android-36.1"), "setup-android-sdk action must install platforms;android-36.1");
+  assert.equal(/sdkmanager["']?\s+tools\b/.test(sdkAction), false, "setup-android-sdk action must NOT invoke removed legacy 'tools' package");
   assert.ok(ci.includes("config.test.js"), "android-ci.yml must run database/config consistency tests");
-  assert.ok(ci.includes("phase1.integration.test.js"), "android-ci.yml must run Phase 1 3-user integration tests");
+  assert.ok(ci.includes("scripts/run-firebase-emulator-tests.js"), "android-ci.yml must invoke the full 11-suite Firebase emulator runner");
+  for (const suite of [
+    "firestore.test.js",
+    "storage.test.js",
+    "phase1.integration.test.js",
+    "phase9.e2e_integration.test.js",
+  ]) {
+    assert.ok(runnerScript.includes(suite), `run-firebase-emulator-tests.js must execute ${suite}`);
+  }
 
   assert.equal(fs.existsSync("./.github/workflows/firebase-deploy.yml"), true, "firebase-deploy.yml must exist");
   assert.equal(fs.existsSync("./.github/workflows/github-prerelease.yml"), true);

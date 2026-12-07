@@ -26,15 +26,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
 
       - name: Set up JDK 21 (for Firebase Emulators)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -62,17 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           firebase emulators:exec --only firestore,storage --project demo-no-project \
-            "node --test --test-reporter=spec firestore.test.js && \
-             node --test --test-reporter=spec storage.test.js && \
-             node --test --test-reporter=spec phase1.integration.test.js && \
-             node --test --test-reporter=spec phase2.auth_discovery.test.js && \
-             node --test --test-reporter=spec phase3.messaging.test.js && \
-             node --test --test-reporter=spec phase4.social.test.js && \
-             node --test --test-reporter=spec phase5.profile.test.js && \
-             node --test --test-reporter=spec phase6.campus.test.js && \
-             node --test --test-reporter=spec phase7.career.test.js && \
-             node --test --test-reporter=spec phase8.security.test.js && \
-             node --test --test-reporter=spec phase9.e2e_integration.test.js"
+            "node scripts/run-firebase-emulator-tests.js"
 
   build-signed-release:
     name: Build & Verify Signed CollTalk-release.aab + APK (No Auto-Publish)
@@ -82,28 +72,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
           cache: gradle
 
-      - name: Set up Android SDK & Command-Line Tools
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 36 Platform & Build Tools
-        run: |
-          set -euo pipefail
-          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses > /dev/null 2>&1 || true
-          printf 'y\n%.0s' {1..50} | sdkmanager --sdk_root="${ANDROID_HOME}" --install \
-            "platform-tools" \
-            "build-tools;36.0.0" \
-            "platforms;android-36" \
-            "platforms;android-36.1"
-          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+      - name: Set up Android SDK & Gradle Wrapper
+        uses: ./.github/actions/setup-android-sdk
 
       - name: Validate Production Firebase Configuration
         id: firebase_cfg
@@ -142,6 +121,7 @@ jobs:
           ' "$APP_ID"
           PROJECT_ID=$(node -e 'const fs=require("fs");console.log(JSON.parse(fs.readFileSync("app/google-services.json","utf8")).project_info.project_id);')
           echo "firebase_project_id=${PROJECT_ID}" >> "$GITHUB_OUTPUT"
+          REQUIRE_GOOGLE_SERVICES_JSON=true node --test --test-reporter=spec phase10.release_readiness.test.js
 
       - name: Decode & Audit Protected Upload Keystore (Reject Debug Credentials)
         id: upload_signing

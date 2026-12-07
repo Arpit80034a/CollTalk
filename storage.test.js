@@ -122,9 +122,9 @@ test("S1 & R13. Private conversation attachments enforce active membership, revo
 
   // R13: Removing Bob's active membership immediately revokes attachment read & upload access!
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("conversations").doc(convId).update({ memberIds: [ALICE_UID] });
-    await ctx
-      .firestore()
+    const db = ctx.firestore();
+    await db.collection("conversations").doc(convId).update({ memberIds: [ALICE_UID] });
+    await db
       .collection("conversations")
       .doc(convId)
       .collection("members")

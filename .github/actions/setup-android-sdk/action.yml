@@ -1,0 +1,114 @@
+name: Set up Android SDK & Gradle Wrapper (CollTalk)
+description: >-
+  Discovers the preinstalled Android cmdline-tools sdkmanager on GitHub-hosted Ubuntu runners
+  without invoking the removed legacy 'tools' package, installs required API 36 / 36.1 platform
+  and build-tools packages, writes CI local.properties, and prepares ./gradlew.
+
+inputs:
+  build_tools_version:
+    description: "Android SDK Build-Tools version to install and verify"
+    required: false
+    default: "36.0.0"
+  platform_packages:
+    description: "Space-separated sdkmanager platform packages required by compileSdk"
+    required: false
+    default: "platforms;android-36 platforms;android-36.1"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Verify JDK & Discover Android SDK Command-Line Tools
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        echo "=== Verifying JDK ==="
+        java -version
+        javac -version
+
+        SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        if [ ! -d "$SDK_ROOT" ]; then
+          echo "::error::Android SDK directory not found at ANDROID_HOME/ANDROID_SDK_ROOT (${SDK_ROOT})."
+          exit 1
+        fi
+
+        echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+        echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+
+        SDKMANAGER=""
+        if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+        else
+          CANDIDATE=$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$CANDIDATE" ] && [ -x "$CANDIDATE" ]; then
+            SDKMANAGER="$CANDIDATE"
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+        fi
+
+        if [ -z "$SDKMANAGER" ]; then
+          echo "::error::Unable to locate sdkmanager under ${SDK_ROOT}/cmdline-tools or PATH."
+          ls -la "${SDK_ROOT}" || true
+          exit 1
+        fi
+
+        SDKMANAGER_DIR="$(dirname "$SDKMANAGER")"
+        echo "Discovered sdkmanager: ${SDKMANAGER}"
+        "$SDKMANAGER" --version || true
+        echo "${SDKMANAGER_DIR}" >> "$GITHUB_PATH"
+        echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
+        echo "SDKMANAGER_BIN=${SDKMANAGER}" >> "$GITHUB_ENV"
+
+    - name: Accept SDK Licenses & Install Required API 36 Packages
+      shell: bash
+      env:
+        BUILD_TOOLS_VERSION: ${{ inputs.build_tools_version }}
+        PLATFORM_PACKAGES: ${{ inputs.platform_packages }}
+      run: |
+        set -euo pipefail
+
+        echo "=== Reading compileSdk declaration from app/build.gradle.kts ==="
+        grep -n -A2 "compileSdk" app/build.gradle.kts || true
+
+        echo "=== Accepting Android SDK licenses ==="
+        set +o pipefail
+        yes | "${SDKMANAGER_BIN}" --sdk_root="${ANDROID_HOME}" --licenses > /dev/null 2>&1 || true
+        set -o pipefail
+
+        PACKAGES=("platform-tools" "build-tools;${BUILD_TOOLS_VERSION}")
+        for pkg in ${PLATFORM_PACKAGES}; do
+          PACKAGES+=("$pkg")
+        done
+
+        echo "=== Installing Android SDK packages: ${PACKAGES[*]} ==="
+        set +o pipefail
+        yes | "${SDKMANAGER_BIN}" --sdk_root="${ANDROID_HOME}" --install "${PACKAGES[@]}"
+        INSTALL_STATUS=$?
+        set -o pipefail
+        if [ "$INSTALL_STATUS" -ne 0 ]; then
+          echo "::error::sdkmanager package installation failed with exit code ${INSTALL_STATUS}."
+          exit "$INSTALL_STATUS"
+        fi
+
+        echo "=== Verifying Installed Android SDK Platforms & Build-Tools ==="
+        test -d "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}" || (echo "::error::Missing build-tools;${BUILD_TOOLS_VERSION}" && exit 1)
+        for pkg in ${PLATFORM_PACKAGES}; do
+          DIR_NAME="${pkg#platforms;}"
+          test -f "${ANDROID_HOME}/platforms/${DIR_NAME}/android.jar" || (echo "::error::Missing ${ANDROID_HOME}/platforms/${DIR_NAME}/android.jar" && exit 1)
+        done
+
+        echo "sdk.dir=${ANDROID_HOME}" > local.properties
+        echo "Generated CI local.properties -> sdk.dir=${ANDROID_HOME}"
+        ls -la "${ANDROID_HOME}/platforms" "${ANDROID_HOME}/build-tools"
+
+    - name: Prepare & Verify Gradle Wrapper
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -f gradlew || (echo "::error::gradlew missing from repository root" && exit 1)
+        test -f gradle/wrapper/gradle-wrapper.jar || (echo "::error::gradle/wrapper/gradle-wrapper.jar missing" && exit 1)
+        test -f gradle/wrapper/gradle-wrapper.properties || (echo "::error::gradle/wrapper/gradle-wrapper.properties missing" && exit 1)
+        sed -i 's/\r$//' gradlew
+        chmod +x ./gradlew
+        ./gradlew --version
